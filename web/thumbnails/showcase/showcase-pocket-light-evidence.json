@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "publication": "captured-preview",
+  "captureRevision": "e72cc2f1fe6e7914dc6f60632a8752ecaf4b5d55",
+  "backend": "webgpu",
+  "runtimeBuildIdentity": {
+    "schema": 1,
+    "sourceRevision": "e72cc2f1fe6e7914dc6f60632a8752ecaf4b5d55",
+    "files": {
+      "worker": {
+        "path": "./python-worker.js",
+        "sha256": "283ae62a3279794485bf1de97668100f5bf2f24bcaef5f91864f879a5175d282"
+      },
+      "wasm": {
+        "path": "./pkg/noon_web_bg.wasm",
+        "sha256": "9d7176f3588a9b7b3e9b035972ff858d017cb039c961bce351949ba8bd6e6a4d"
+      },
+      "glue": {
+        "path": "./pkg/noon_web.js",
+        "sha256": "e28224a22ee265c76baaac26a9a79472438d91a4bc23628656c129d1c7a888f2"
+      },
+      "verifier": {
+        "path": "./runtime-build-verifier.js",
+        "sha256": "47fe51ed36b24c81e11a6508130e0964f89a20c7d9ad3b9522e495afe63fbb4d"
+      }
+    },
+    "buildId": "19ebc00be0b252bd24141df6b00beb31fad3260334e588e93299aa8febf0f5c6"
+  },
+  "posters": [
+    {
+      "id": "showcase-pocket-light",
+      "captureBuildId": "19ebc00be0b252bd24141df6b00beb31fad3260334e588e93299aa8febf0f5c6",
+      "sourceSha256": "10822062314c0274b59598a4cfef5c3626f2ce7cbda53f61e2db94fdaf1497d9",
+      "thumbnailTime": 12,
+      "image": {
+        "width": 960,
+        "height": 540,
+        "foregroundPixels": 372117,
+        "pngSha256": "db778194b56e1bc9d5b139d5a3436ad38c8666136f93279a0f669648cbf706c5",
+        "pixelSha256": "8c14a4e9f4fc9ba45227afcb63d87b234c59b293700d1d92892af9977d7aa2f0"
+      },
+      "sample": {
+        "requestedTime": 12,
+        "publishedTime": 12,
+        "authoredDuration": null,
+        "completionProbe": false
+      }
+    }
+  ]
+}
