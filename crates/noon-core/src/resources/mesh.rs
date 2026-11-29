@@ -218,7 +218,7 @@ impl MeshResource {
     /// once; normalized UVs are implicit in the vertex index.
     pub fn with_grid_cells(mut self, cells: [u32; 2]) -> Result<Self, MeshResourceError> {
         if self.topology != MeshTopology::Triangles
-            || !Self::valid_grid_cells(cells, self.positions.len())
+            || !Self::valid_grid_cells(cells, self.positions.len(), &self.indices)
         {
             return Err(MeshResourceError::InvalidParameterGrid);
         }
@@ -226,8 +226,25 @@ impl MeshResource {
         Ok(self)
     }
 
-    pub fn valid_grid_cells([u, v]: [u32; 2], vertices: usize) -> bool {
-        u > 0 && v > 0 && (u64::from(u) + 1).checked_mul(u64::from(v) + 1) == Some(vertices as u64)
+    /// Grid interpolation uses the diagonal joining (u+1, v) and (u, v+1).
+    /// Verify that the indexed triangles actually describe that surface.
+    pub fn valid_grid_cells([u, v]: [u32; 2], vertices: usize, indices: &[u32]) -> bool {
+        let (u, v) = (u64::from(u), u64::from(v));
+        u > 0
+            && v > 0
+            && (u + 1).checked_mul(v + 1) == Some(vertices as u64)
+            && (u * v).checked_mul(6) == Some(indices.len() as u64)
+            && indices
+                .as_chunks::<6>()
+                .0
+                .iter()
+                .enumerate()
+                .all(|(cell, actual)| {
+                    let cell = cell as u64;
+                    let a = cell / v * (v + 1) + cell % v;
+                    let b = a + v + 1;
+                    actual.map(u64::from) == [a, b, a + 1, b, b + 1, a + 1]
+                })
     }
 
     pub fn grid_cells(&self) -> Option<[u32; 2]> {
@@ -360,6 +377,21 @@ mod tests {
             vec![0, 1, 2],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn parameter_grid_rejects_a_different_cell_diagonal_even_with_matching_dimensions() {
+        let points = vec![SemanticVec3::ZERO; 4];
+        let quad = |indices| {
+            MeshResource::new(points.clone(), None, indices)
+                .unwrap()
+                .with_grid_cells([1, 1])
+        };
+        assert!(quad(vec![0, 2, 1, 2, 3, 1]).is_ok());
+        assert_eq!(
+            quad(vec![0, 2, 3, 0, 3, 1]),
+            Err(MeshResourceError::InvalidParameterGrid)
+        );
     }
 
     #[test]

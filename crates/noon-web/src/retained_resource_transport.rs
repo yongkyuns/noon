@@ -936,7 +936,7 @@ impl RetainedResourceBundle {
                     || !topology.valid_index_count(indices.len())
                     || grid_cells.is_some_and(|cells| {
                         *topology != noon_core::MeshTopology::Triangles
-                            || !MeshResource::valid_grid_cells(cells, positions.len())
+                            || !MeshResource::valid_grid_cells(cells, positions.len(), indices)
                     })
                     || positions.iter().any(|position| !position.is_finite())
                     || normals.as_ref().is_some_and(|values| {
