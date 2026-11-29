@@ -458,7 +458,8 @@ jobs:
           pactl info
           pactl list short sinks
       - name: Qualify the full gallery shard, including portable no-JSPI controls
-        timeout-minutes: ${{ matrix.browser == 'firefox' && 25 || 20 }}
+        # The longest Firefox shard can use 25 minutes before browser cleanup.
+        timeout-minutes: ${{ matrix.browser == 'firefox' && 30 || 20 }}
         env:
           NOON_PLAYGROUND_BROWSER: ${{ matrix.browser }}
           NOON_PLAYGROUND_PROFILE: ${{ matrix.profile }}
