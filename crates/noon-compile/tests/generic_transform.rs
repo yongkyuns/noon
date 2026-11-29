@@ -73,7 +73,7 @@ fn path_transform_compiles_to_one_prepared_geometry_pair() {
         .find(|candidate| candidate.id == track)
         .unwrap();
     assert_eq!(compiled_track.property, Property::Transform);
-    let Some(TransformGeometryPlan::PathPair { geometry, .. }) =
+    let Some(TransformGeometryPlan::Paired { geometry, .. }) =
         compiled_track.transform_geometry_plan.as_ref()
     else {
         panic!("path Transform must carry a prepared path pair");
@@ -164,7 +164,7 @@ fn circle_to_rectangle_transform_uses_renderer_only_path_pair() {
         .iter()
         .find(|candidate| candidate.id == track)
         .unwrap();
-    let Some(TransformGeometryPlan::PathPair { geometry, .. }) =
+    let Some(TransformGeometryPlan::Paired { geometry, .. }) =
         compiled_track.transform_geometry_plan.as_ref()
     else {
         panic!("cross-kind closed analytic Transform must use a prepared path pair");
@@ -327,7 +327,7 @@ fn certified_closed_filled_path_transform_compiles() {
         .expect("certified filled path Transform");
     assert!(matches!(
         compiled.tracks()[0].transform_geometry_plan,
-        Some(TransformGeometryPlan::PathPair { .. })
+        Some(TransformGeometryPlan::Paired { .. })
     ));
 }
 

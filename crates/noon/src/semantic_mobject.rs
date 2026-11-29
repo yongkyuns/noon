@@ -500,9 +500,9 @@ impl ManimGeometryOptions {
                 state.set_draw_enabled(draw_enabled);
                 publish(store, state)
             }),
-            GeometryRef::External(_) => Err(AuthoringError::Unsupported(
-                crate::UnsupportedAuthoringOperation::ExternalGeometry,
-            )),
+            GeometryRef::MeshMorph(_) | GeometryRef::External(_) => Err(
+                AuthoringError::Unsupported(crate::UnsupportedAuthoringOperation::ExternalGeometry),
+            ),
         }
     }
 
@@ -583,7 +583,7 @@ impl ManimGeometryOptions {
                 end: *end,
             },
             GeometryRef::VectorPath(_) => return Ok(None),
-            GeometryRef::External(_) => {
+            GeometryRef::MeshMorph(_) | GeometryRef::External(_) => {
                 return Err(AuthoringError::Unsupported(
                     crate::UnsupportedAuthoringOperation::ExternalGeometry,
                 ));
@@ -1794,7 +1794,7 @@ pub(crate) fn import_geometry(
         GeometryRef::VectorPath(path) => {
             Ok(StoredGeometry::Resource(store.insert_geometry_path(path)?))
         }
-        GeometryRef::External(_) => Err(AuthoringError::Unsupported(
+        GeometryRef::MeshMorph(_) | GeometryRef::External(_) => Err(AuthoringError::Unsupported(
             crate::UnsupportedAuthoringOperation::ExternalGeometry,
         )),
     }

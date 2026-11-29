@@ -44,7 +44,7 @@ pub(crate) fn analytic_outline_key(geometry: &GeometryRef) -> Option<AnalyticRev
             end.x.to_bits(),
             end.y.to_bits(),
         ])),
-        GeometryRef::VectorPath(_) | GeometryRef::External(_) => None,
+        GeometryRef::VectorPath(_) | GeometryRef::MeshMorph(_) | GeometryRef::External(_) => None,
     }
 }
 
@@ -55,7 +55,10 @@ pub(crate) fn analytic_reveal_key(geometry: &GeometryRef) -> Option<AnalyticReve
             size.x.to_bits(),
             size.y.to_bits(),
         )),
-        GeometryRef::Line { .. } | GeometryRef::VectorPath(_) | GeometryRef::External(_) => None,
+        GeometryRef::Line { .. }
+        | GeometryRef::VectorPath(_)
+        | GeometryRef::MeshMorph(_)
+        | GeometryRef::External(_) => None,
     }
 }
 

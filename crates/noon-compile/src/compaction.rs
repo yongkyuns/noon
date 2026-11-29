@@ -319,7 +319,7 @@ impl CompiledScene {
                     .transform_geometry_plan
                     .as_ref()
                     .and_then(|plan| match plan {
-                        TransformGeometryPlan::PathPair { geometry, .. } => Some(geometry.as_ref()),
+                        TransformGeometryPlan::Paired { geometry, .. } => Some(geometry.as_ref()),
                         _ => None,
                     }),
             ) {

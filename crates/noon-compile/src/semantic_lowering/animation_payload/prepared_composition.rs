@@ -734,7 +734,7 @@ where
                         error,
                     }
                 })?;
-                validate_affine_payload(source, target, leaf.options)
+                validate_affine_payload(prepared.store(), source, target, leaf.options)
                     .map_err(|issue| prepared_payload_error(leaf, target_state, issue))?;
                 let from = capture_effective(
                     leaf,

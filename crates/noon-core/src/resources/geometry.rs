@@ -221,6 +221,7 @@ impl GeometryResourceArena {
                 start: *start,
                 end: *end,
             },
+            GeometryRef::MeshMorph(_) => return Err(GeometryResourceError::PreparedRenderGeometry),
             GeometryRef::VectorPath(path) => {
                 StoredGeometry::Resource(self.insert(GeometryResource::VectorPath(path.clone())))
             }
@@ -558,6 +559,7 @@ fn geometry_resource_slot(id: GeometryId) -> usize {
 pub enum GeometryResourceError {
     /// A path rejected before resource allocation contains non-finite points.
     NonFinitePath,
+    PreparedRenderGeometry,
     UnknownResource(GeometryId),
     VersionExhausted(GeometryId),
     RevisionExhausted,
@@ -572,6 +574,9 @@ pub enum GeometryResourceError {
 impl std::fmt::Display for GeometryResourceError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::PreparedRenderGeometry => {
+                formatter.write_str("prepared morph geometry cannot be authored as object content")
+            }
             Self::NonFinitePath => formatter.write_str("geometry path contains non-finite points"),
             Self::UnknownResource(id) => {
                 write!(formatter, "unknown geometry resource {}", id.get())

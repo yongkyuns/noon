@@ -1794,6 +1794,11 @@ Unlit and point-lit triangle meshes accept an opaque bitmap through the existing
 The renderer shares bitmap residency and sampling with planar fills. Camera and
 object motion reuse the bitmap and UVs. Clamp and repeat addressing are supported.
 
+For matching indexed, solid triangle meshes, `Transform(source, target)` prepares
+one pair of local position and normal buffers. The existing morph timeline samples
+their interpolation factor. Seeking and export use the same shader and resource
+lifetime. Completion installs the target geometry on the original scene object.
+
 Sampled `Surface` cell families retain UV roles on ordinary semantic mesh
 objects. The default `shade_in_3d=True` path records Cairo-compatible endpoint
 appearance from the sampled parametric control points; `point_lit=True` selects

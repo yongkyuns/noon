@@ -54,6 +54,7 @@ pub enum SpatialPrepareError {
     PointLitMeshNeedsNormals(usize),
     MissingCairoAppearance(usize),
     SpatialPath(SpatialPathError),
+    InvalidMeshMorph(usize),
     BufferLimit,
     StalePublication,
 }
@@ -97,6 +98,7 @@ struct Draw {
     instance: usize,
     material: SemanticSpatialMaterial,
     transparent: bool,
+    morph: Option<(Arc<noon_core::MeshMorph>, TriangleBuffers)>,
     textured: bool,
     center: SemanticVec3,
     stroke: Option<Instance>,
@@ -107,6 +109,7 @@ struct StagedDraw {
     instance: Instance,
     material: SemanticSpatialMaterial,
     transparent: bool,
+    morph: Option<Arc<noon_core::MeshMorph>>,
     textured: bool,
     center: SemanticVec3,
     stroke: Option<Instance>,
@@ -168,7 +171,7 @@ pub(super) struct SpatialGpuState {
     mesh_instances: BTreeMap<GeometryResourceHandle, InstanceRanges>,
     depth_ordered_draws: BTreeSet<usize>,
     opaque_cairo_faces: usize,
-    textured_draws: BTreeSet<usize>,
+    material_draws: BTreeSet<usize>,
     opaque_lines: BTreeSet<usize>,
     depth_order: Vec<DepthOrderEntry>,
     stroked_draws: BTreeSet<usize>,
@@ -475,6 +478,27 @@ impl SpatialGpuState {
                             staged.push((index, None));
                             continue;
                         }
+                        let morph = match frame.render_geometries[index].as_deref() {
+                            None => None,
+                            Some(GeometryRef::MeshMorph(pair))
+                                if stroke.is_none()
+                                    && alpha == 1.0
+                                    && !is_cairo(spatial.material)
+                                    && object.fill_paint.is_none()
+                                    && (0.0..=1.0).contains(&frame.morph(index)) =>
+                            {
+                                if size_of_val(pair.vertices()) as u64
+                                    > device.limits().max_buffer_size
+                                    || size_of_val(pair.indices()) as u64
+                                        > device.limits().max_buffer_size
+                                    || u32::try_from(pair.indices().len()).is_err()
+                                {
+                                    return Err(SpatialPrepareError::BufferLimit);
+                                }
+                                Some(pair.clone())
+                            }
+                            Some(_) => return Err(SpatialPrepareError::InvalidMeshMorph(index)),
+                        };
                         let bounds = mesh.bounds();
                         let local_center = SemanticVec3::new(
                             bounds.min.x * 0.5 + bounds.max.x * 0.5,
@@ -485,13 +509,17 @@ impl SpatialGpuState {
                             .world
                             .transform_point(local_center)
                             .ok_or(SpatialPrepareError::InvalidWorld(index))?;
-                        let instance = instance(
+                        let mut instance = instance(
                             spatial.world,
                             [color.red, color.green, color.blue, alpha],
                             spatial.material,
                         )
                         .ok_or(SpatialPrepareError::InvalidWorld(index))?;
+                        if morph.is_some() {
+                            instance.normals[1][3] = frame.morph(index);
+                        }
                         draw = Some(StagedDraw {
+                            morph,
                             handle,
                             mesh: mesh.clone(),
                             instance,
@@ -803,7 +831,7 @@ impl SpatialGpuState {
         let mut dirty = BTreeSet::new();
         let mut released = BTreeSet::new();
         for (index, staged) in staged {
-            let previous = self.draws.remove(&index);
+            let mut previous = self.draws.remove(&index);
             if previous
                 .as_ref()
                 .is_some_and(|d| is_cairo(d.material) && !d.transparent)
@@ -831,20 +859,23 @@ impl SpatialGpuState {
             self.depth_ordered_draws.remove(&index);
             self.stroked_draws.remove(&index);
             self.opaque_lines.remove(&index);
-            self.textured_draws.remove(&index);
+            self.material_draws.remove(&index);
             let same_opaque_membership =
                 previous
                     .as_ref()
                     .zip(staged.as_ref())
                     .is_some_and(|(old, new)| {
                         old.handle == new.handle
+                            && old.morph.is_none()
                             && !old.textured
+                            && new.morph.is_none()
                             && !new.textured
                             && !uses_depth_order(old.material, old.transparent)
                             && !uses_depth_order(new.material, new.transparent)
                     });
             if let Some(old) = previous.as_ref().filter(|old| {
-                !old.textured
+                old.morph.is_none()
+                    && !old.textured
                     && !uses_depth_order(old.material, old.transparent)
                     && !same_opaque_membership
             }) {
@@ -861,6 +892,34 @@ impl SpatialGpuState {
                 released.insert(old.handle);
             }
             if let Some(staged) = staged {
+                let morph = staged.morph.map(|pair| {
+                    if let Some((old, buffers)) = previous.as_mut().and_then(|d| d.morph.take()) {
+                        if Arc::ptr_eq(&old, &pair) {
+                            return (pair, buffers);
+                        }
+                    }
+                    let vertices = bytemuck::cast_slice(pair.vertices());
+                    let indices = bytemuck::cast_slice(pair.indices());
+                    stats.geometry_bytes += vertices.len() + indices.len();
+                    let buffers = TriangleBuffers {
+                        vertices: create_buffer_with_data(
+                            device,
+                            queue,
+                            Some("Noon paired mesh endpoints"),
+                            vertices,
+                            wgpu::BufferUsages::VERTEX,
+                        ),
+                        indices: create_buffer_with_data(
+                            device,
+                            queue,
+                            Some("Noon paired mesh indices"),
+                            indices,
+                            wgpu::BufferUsages::INDEX,
+                        ),
+                        index_count: pair.indices().len() as u32,
+                    };
+                    (pair, buffers)
+                });
                 let slot = previous.map(|old| old.instance).unwrap_or_else(|| {
                     self.free_instances.pop().unwrap_or_else(|| {
                         self.instances.push(Instance::zeroed());
@@ -877,7 +936,8 @@ impl SpatialGpuState {
                         .expect("staged mesh")
                         .users += 1;
                 }
-                if !staged.textured
+                if morph.is_none()
+                    && !staged.textured
                     && !uses_depth_order(staged.material, staged.transparent)
                     && !same_opaque_membership
                 {
@@ -888,8 +948,8 @@ impl SpatialGpuState {
                 }
                 if uses_depth_order(staged.material, staged.transparent) {
                     self.depth_ordered_draws.insert(index);
-                } else if staged.textured {
-                    self.textured_draws.insert(index);
+                } else if staged.textured || morph.is_some() {
+                    self.material_draws.insert(index);
                 }
                 if let Some(stroke) = staged.stroke {
                     self.stroked_draws.insert(index);
@@ -907,6 +967,7 @@ impl SpatialGpuState {
                         instance: slot,
                         material: staged.material,
                         textured: staged.textured,
+                        morph,
                         transparent: staged.transparent,
                         center: staged.center,
                         stroke: staged.stroke,
@@ -1199,9 +1260,15 @@ impl SpatialGpuState {
                 }
             }
         }
-        for &index in &self.textured_draws {
+        for &index in &self.material_draws {
             let draw = &self.draws[&index];
-            if gpu.bind_texture(
+            if let Some((_, triangles)) = &draw.morph {
+                pass.set_pipeline(gpu.pipelines.select(sample_count, PipelineKind::Morph));
+                pass.set_bind_group(0, &gpu.camera_group, &[]);
+                pass.set_vertex_buffer(1, gpu.instances.slice(..));
+                encode_triangles(&mut pass, triangles, draw.instance as u32);
+                draw_calls += 1;
+            } else if gpu.bind_texture(
                 &mut pass,
                 images,
                 index,
@@ -1344,6 +1411,14 @@ impl SpatialGpuState {
 
 fn encode_face<'a>(pass: &mut wgpu::RenderPass<'a>, mesh: &'a ResidentMesh, instance: u32) {
     let triangles = mesh.triangles.as_ref().expect("fill draw has triangles");
+    encode_triangles(pass, triangles, instance);
+}
+
+fn encode_triangles<'a>(
+    pass: &mut wgpu::RenderPass<'a>,
+    triangles: &'a TriangleBuffers,
+    instance: u32,
+) {
     pass.set_vertex_buffer(0, triangles.vertices.slice(..));
     pass.set_index_buffer(triangles.indices.slice(..), wgpu::IndexFormat::Uint32);
     pass.draw_indexed(0..triangles.index_count, 0, instance..instance + 1);
@@ -1481,12 +1556,12 @@ fn lower_vertices(mesh: &MeshResource) -> Result<Vec<Vertex>, SpatialPrepareErro
         .iter()
         .enumerate()
         .map(|(index, point)| {
-            let normal = mesh.normals().map_or(SemanticVec3::ZERO, |normals| {
-                normalize_normal(normals[index])
+            let normal = mesh.normals().map_or([0.; 3], |normals| {
+                noon_core::unit_mesh_normal(normals[index])
             });
             let vertex = Vertex {
                 position: [point.x as f32, point.y as f32, point.z as f32],
-                normal: [normal.x as f32, normal.y as f32, normal.z as f32],
+                normal,
             };
             vertex
                 .position
@@ -1497,15 +1572,6 @@ fn lower_vertices(mesh: &MeshResource) -> Result<Vec<Vertex>, SpatialPrepareErro
                 .ok_or(SpatialPrepareError::UnrepresentableVertex)
         })
         .collect()
-}
-fn normalize_normal(value: SemanticVec3) -> SemanticVec3 {
-    let largest = value.x.abs().max(value.y.abs()).max(value.z.abs());
-    if largest == 0.0 || !largest.is_finite() {
-        return SemanticVec3::ZERO;
-    }
-    let scaled = SemanticVec3::new(value.x / largest, value.y / largest, value.z / largest);
-    let length = scaled.x.hypot(scaled.y).hypot(scaled.z);
-    SemanticVec3::new(scaled.x / length, scaled.y / length, scaled.z / length)
 }
 
 impl GpuState {
@@ -1655,6 +1721,7 @@ fn depth(device: &wgpu::Device, viewport: [u32; 2], count: u32) -> wgpu::Texture
 #[derive(Clone, Copy)]
 enum PipelineKind {
     Mesh,
+    Morph,
     BlendedMesh,
     Texture,
     BlendedTexture,
@@ -1717,6 +1784,7 @@ fn pipeline(
 ) -> wgpu::RenderPipeline {
     use PipelineKind::*;
     let (vertex, fragment) = match kind {
+        Morph => ("vs_morph", "fs_main"),
         Mesh | BlendedMesh => ("vs_main", "fs_main"),
         Texture | BlendedTexture => ("vs_texture", "fs_texture"),
         ExplicitTexture | BlendedExplicitTexture => ("vs_texture_uv", "fs_texture"),
@@ -1734,10 +1802,12 @@ fn pipeline(
     );
     let transparent = !matches!(
         kind,
-        Mesh | Texture | ExplicitTexture | CairoInterior | BoundaryInterior
+        Mesh | Morph | Texture | ExplicitTexture | CairoInterior | BoundaryInterior
     );
     const VERTEX: [wgpu::VertexAttribute; 2] =
         wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+    const MORPH: [wgpu::VertexAttribute; 4] =
+        wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,10=>Float32x3,11=>Float32x3];
     const EDGE: [wgpu::VertexAttribute; 4] =
         wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 10 => Float32x2, 11 => Float32x3];
     const INSTANCE: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
@@ -1753,11 +1823,19 @@ fn pipeline(
                 Some(wgpu::VertexBufferLayout {
                     array_stride: if boundary {
                         size_of::<boundary::EdgeVertex>()
+                    } else if matches!(kind, Morph) {
+                        size_of::<noon_core::MeshMorphVertex>()
                     } else {
                         size_of::<Vertex>()
                     } as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: if boundary { &EDGE } else { &VERTEX },
+                    attributes: if boundary {
+                        &EDGE
+                    } else if matches!(kind, Morph) {
+                        &MORPH
+                    } else {
+                        &VERTEX
+                    },
                 }),
                 Some(wgpu::VertexBufferLayout {
                     array_stride: size_of::<Instance>() as u64,

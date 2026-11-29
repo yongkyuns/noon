@@ -46,7 +46,7 @@ pub struct RetainedFamilyExecutionDeltaEncoder {
     text_closures: HashMap<TransportTextResourceHandle, TextClosure>,
     geometry_references: HashMap<crate::TransportGeometryResourceHandle, usize>,
     font_references: HashMap<(String, u32), usize>,
-    render_geometry_resources: HashMap<crate::TransportSlotId, u64>,
+    render_geometry_resources: HashMap<crate::TransportSlotId, RenderSlot>,
     render_geometry_generations: Vec<u32>,
     free_render_geometry_resources: Vec<u32>,
     next_render_geometry_resource: u32,
@@ -70,11 +70,17 @@ struct StagedPlanMappings {
 
 /// Borrow the live arena during preparation. Reservations and generation changes
 /// stay in a small overlay until all fallible resource capture has succeeded.
+#[derive(Clone, Debug)]
+struct RenderSlot {
+    id: u64,
+    mesh: Option<Arc<noon_core::MeshMorph>>,
+}
+
 struct StagedRenderGeometryResources<'a> {
-    installed: &'a HashMap<crate::TransportSlotId, u64>,
+    installed: &'a HashMap<crate::TransportSlotId, RenderSlot>,
     generations: &'a [u32],
     free: &'a [u32],
-    slot_changes: HashMap<crate::TransportSlotId, Option<u64>>,
+    slot_changes: HashMap<crate::TransportSlotId, Option<RenderSlot>>,
     generation_changes: HashMap<u32, u32>,
     newly_free: Vec<u32>,
     reserved_free: usize,
@@ -82,7 +88,7 @@ struct StagedRenderGeometryResources<'a> {
 }
 
 struct RenderGeometryChanges {
-    slot_changes: HashMap<crate::TransportSlotId, Option<u64>>,
+    slot_changes: HashMap<crate::TransportSlotId, Option<RenderSlot>>,
     generation_changes: HashMap<u32, u32>,
     newly_free: Vec<u32>,
     reserved_free: usize,
@@ -104,10 +110,14 @@ impl<'a> StagedRenderGeometryResources<'a> {
     }
 
     fn resource(&self, slot: &crate::TransportSlotId) -> Option<u64> {
-        self.slot_changes
-            .get(slot)
-            .copied()
-            .unwrap_or_else(|| self.installed.get(slot).copied())
+        self.entry(slot).map(|entry| entry.id)
+    }
+
+    fn entry(&self, slot: &crate::TransportSlotId) -> Option<&RenderSlot> {
+        match self.slot_changes.get(slot) {
+            Some(change) => change.as_ref(),
+            None => self.installed.get(slot),
+        }
     }
 
     fn generation(&self, index: u32) -> u32 {
@@ -140,6 +150,7 @@ impl<'a> StagedRenderGeometryResources<'a> {
     fn publish(
         &mut self,
         slot: crate::TransportSlotId,
+        mesh: Option<Arc<noon_core::MeshMorph>>,
     ) -> Result<u64, RetainedResourceTransportError> {
         let (index, generation) = if let Some(id) = self.resource(&slot) {
             let (index, generation) = crate::retained_resource_transport::render_geometry_parts(id);
@@ -169,7 +180,8 @@ impl<'a> StagedRenderGeometryResources<'a> {
             (index, self.generation(index))
         };
         let id = crate::retained_resource_transport::render_geometry_id(index, generation);
-        self.slot_changes.insert(slot, Some(id));
+        self.slot_changes
+            .insert(slot, Some(RenderSlot { id, mesh }));
         Ok(id)
     }
 
@@ -435,12 +447,17 @@ impl RetainedFamilyExecutionDeltaEncoder {
         let mut staged = StagedRenderGeometryResources::new(self);
         let mut updates = std::collections::BTreeMap::<u32, (u32, Option<Arc<GeometryRef>>)>::new();
         let mut preparations = Vec::<RenderGeometryPreparation>::new();
+        let has_render_resource = |row: &crate::RetainedTransportObjectState| {
+            row.render_transform.is_some()
+                || matches!(row.render_geometry, Some(GeometryRef::MeshMorph(_)))
+                || row.render_geometry_resource.is_some()
+        };
         for slot in envelope.retained.removed_slots.iter().chain(
             envelope
                 .retained
                 .objects
                 .iter()
-                .filter(|object| object.render_transform.is_none())
+                .filter(|object| !has_render_resource(object))
                 .map(|object| &object.slot),
         ) {
             if let Some((index, generation)) = staged.retire(*slot)? {
@@ -448,7 +465,7 @@ impl RetainedFamilyExecutionDeltaEncoder {
             }
         }
         for object in &mut envelope.retained.objects {
-            if object.render_transform.is_none() {
+            if !has_render_resource(object) {
                 continue;
             }
 
@@ -457,8 +474,25 @@ impl RetainedFamilyExecutionDeltaEncoder {
                 // later version of the same render-geometry slot travels as an
                 // ordinary resource replacement and is tessellated into the
                 // renderer's reusable per-row ranges on its next frame.
-                let preload = envelope.retained.snapshot && staged.resource(&object.slot).is_none();
-                let resource = staged.publish(object.slot)?;
+                let mesh = match &geometry {
+                    GeometryRef::MeshMorph(mesh) => Some(mesh.clone()),
+                    _ => None,
+                };
+                if let Some(entry) = staged.entry(&object.slot) {
+                    if entry
+                        .mesh
+                        .as_ref()
+                        .zip(mesh.as_ref())
+                        .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+                    {
+                        object.render_geometry_resource = Some(entry.id);
+                        continue;
+                    }
+                }
+                let preload = mesh.is_none()
+                    && envelope.retained.snapshot
+                    && staged.resource(&object.slot).is_none();
+                let resource = staged.publish(object.slot, mesh)?;
                 let (index, generation) =
                     crate::retained_resource_transport::render_geometry_parts(resource);
                 if preload {
@@ -1513,7 +1547,10 @@ mod tests {
                     slot: index,
                     generation: 0,
                 },
-                crate::retained_resource_transport::render_geometry_id(index, 0),
+                RenderSlot {
+                    id: crate::retained_resource_transport::render_geometry_id(index, 0),
+                    mesh: None,
+                },
             );
         }
         encoder.render_geometry_generations = vec![0; 100_000];
@@ -1525,7 +1562,7 @@ mod tests {
         };
         let mut staged = StagedRenderGeometryResources::new(&encoder);
         assert_eq!(
-            staged.publish(slot).unwrap(),
+            staged.publish(slot, None).unwrap(),
             crate::retained_resource_transport::render_geometry_id(42, 1)
         );
         let changes = staged.finish();

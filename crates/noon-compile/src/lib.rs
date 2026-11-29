@@ -281,6 +281,14 @@ pub struct CompiledSpatialState {
 }
 
 impl CompiledSpatialState {
+    pub fn supports_mesh_morph(&self) -> bool {
+        self.draw_kind == CompiledSpatialDrawKind::Mesh
+            && self.composition_domain == noon_core::SemanticSpatialCompositionDomain::World
+            && self.material != noon_core::SemanticSpatialMaterial::CairoSurface
+            && self.camera_projection.is_none()
+            && !self.point_light
+    }
+
     pub fn supports_path_reveal(&self) -> bool {
         self.draw_kind == CompiledSpatialDrawKind::Planar
             && self.composition_domain == noon_core::SemanticSpatialCompositionDomain::World
@@ -3773,6 +3781,17 @@ pub(crate) fn valid_compiled_track_for_spatial(
     spatial: Option<&CompiledSpatialState>,
     is_geometry: bool,
 ) -> bool {
+    if let TrackValues::PreparedMorph {
+        geometry: GeometryRef::MeshMorph(_),
+        render_frame,
+        ..
+    } = values
+    {
+        return property == Property::Morph
+            && is_geometry
+            && render_frame.is_none()
+            && spatial.is_some_and(CompiledSpatialState::supports_mesh_morph);
+    }
     let Some(spatial) = spatial else {
         return !matches!(property, Property::WorldTransform | Property::CameraProfile);
     };
@@ -4100,7 +4119,7 @@ mod tests {
             .expect("safe filled path must compile");
         assert!(matches!(
             compiled.tracks()[0].transform_geometry_plan,
-            Some(TransformGeometryPlan::PathPair { .. })
+            Some(TransformGeometryPlan::Paired { .. })
         ));
     }
 

@@ -3717,6 +3717,77 @@ fn mesh_fill_and_stroke_changes_preserve_residency_atomically() {
 }
 
 #[test]
+fn mesh_deformation_crosses_a_depth_occluder_and_scrubs_without_geometry_uploads() {
+    pollster::block_on(async {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = instance.request_adapter(&Default::default()).await else {
+            return;
+        };
+        let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+        let target = Target::new(&device);
+        let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
+        renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+        let mut preparer = FramePreparer::new();
+        let (mut scene, index, near, _, _) = build_scene(false, true, false);
+        for id in [0, 1] {
+            scene
+                .apply_execution_patch(&ExecutionPatch::RemoveTrack(TrackId::new(id)))
+                .unwrap();
+        }
+        let start = mesh();
+        let mut points = start.positions().to_vec();
+        // The left corner crosses behind the fixed blue triangle; the right stays in front.
+        points[0].z = -4.;
+        let end = MeshResource::new(points, None, start.indices().to_vec()).unwrap();
+        let pair = noon_core::MeshMorph::between(&start, &end).unwrap();
+        scene
+            .apply_execution_patch(&ExecutionPatch::AddTrack(TrackDefinition {
+                id: TrackId::new(2),
+                object: index.execution_object_id(near).unwrap(),
+                property: Property::Morph,
+                values: TrackValues::PreparedMorph {
+                    from: 0.,
+                    to: 1.,
+                    geometry: noon_core::GeometryRef::MeshMorph(std::sync::Arc::new(pair)),
+                    render_frame: None,
+                    source_transform: noon_core::Transform2D::IDENTITY,
+                },
+                timing: TrackTiming::new(0., 1., RateFunction::Linear),
+                time_map: CompositionTimeMap::identity(),
+            }))
+            .unwrap();
+        let mut sample = |t| {
+            scene.seek(t).unwrap();
+            render(
+                &device,
+                &queue,
+                &mut renderer,
+                &mut preparer,
+                &mut scene,
+                &target,
+            )
+            .unwrap()
+        };
+        let (_, first) = sample(0.);
+        let (stats, half) = sample(0.5);
+        let (_, last) = sample(1.);
+        let (rewind, repeated) = sample(0.5);
+        let red = |image: &[u8]| {
+            image
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[0] > p[2].saturating_add(40))
+                .count()
+        };
+        assert!(red(&first) > red(&half) && red(&half) > red(&last) && red(&last) > 0);
+        assert_eq!(half, repeated);
+        assert_eq!((stats.geometry_bytes, rewind.geometry_bytes), (0, 0));
+        assert_eq!(stats.instance_bytes, 128);
+    });
+}
+
+#[test]
 fn many_shared_meshes_upload_only_the_changed_instance_and_batch_one_draw() {
     pollster::block_on(async {
         let instance = wgpu::Instance::default();

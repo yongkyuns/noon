@@ -2402,7 +2402,7 @@ fn validate_object_state(
     if let TransportObjectContent::Geometry { geometry, resource } = &object.content {
         match (geometry, resource) {
             (GeometryRef::External(id), Some(handle)) if handle.id == id.get() => {}
-            (GeometryRef::External(_), _) | (_, Some(_)) => {
+            (GeometryRef::MeshMorph(_) | GeometryRef::External(_), _) | (_, Some(_)) => {
                 return Err(
                     RetainedExecutionTransportError::InvalidGeometryResourceReference(object.slot),
                 );
@@ -2446,6 +2446,7 @@ fn validate_object_fields(
                 }
                 // The installed-resource boundary validates these bounds before
                 // publishing the frame or consuming its sequence.
+                GeometryRef::MeshMorph(_) => return Err(invalid()),
                 GeometryRef::External(_) => {}
                 GeometryRef::Line { .. } => return Err(invalid()),
             },
@@ -2544,6 +2545,7 @@ fn glow_content_is_supported(content: &TransportObjectContent) -> bool {
             // A typed row is validated before the versioned source-resource
             // table binds this handle. Full id/version validation follows in
             // validate_object_state at the receiver boundary.
+            GeometryRef::MeshMorph(_) => false,
             GeometryRef::External(_) => true,
         },
         TransportObjectContent::Text { .. } => true,

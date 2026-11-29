@@ -3521,7 +3521,8 @@ class _SceneOnlySource(ast.NodeVisitor):
                 return (self._trusted_noon_binding("Surface") and len(node.args) == 1
                         and self._closed_surface_function(node.args[0])
                         and set(values) <= {"u_range", "v_range", "resolution", "stroke_width",
-                                            "shade_in_3d", "fill_opacity", "checkerboard_colors"}
+                                            "shade_in_3d", "fill_color", "stroke_color", "fill_opacity", "checkerboard_colors"}
+                        and all(self._spatial_color(values[key]) for key in ("fill_color", "stroke_color") if key in values)
                         and all(self._finite_tuple(values[key], 2)
                                 for key in ("u_range", "v_range") if key in values)
                         and ("resolution" not in values or self._finite_number(values["resolution"], integers=True)

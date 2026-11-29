@@ -282,7 +282,7 @@ fn geometry_layout_bounds(
         GeometryRef::VectorPath(path) => {
             transformed_path_layout_bounds(path, transform, include_handles)?
         }
-        GeometryRef::External(_) => None,
+        GeometryRef::MeshMorph(_) | GeometryRef::External(_) => None,
     })
 }
 

@@ -1254,7 +1254,7 @@ impl FramePreparer {
                 push_dirty_range(&mut self.line_dirty_ranges, index);
                 PreparedSlot::Line(index)
             }
-            GeometryRef::External(_) => {
+            GeometryRef::MeshMorph(_) | GeometryRef::External(_) => {
                 let index = self.unsupported.len();
                 self.unsupported.push(object.id);
                 PreparedSlot::Unsupported(index)
@@ -1854,7 +1854,7 @@ impl FramePreparer {
                 GeometryRef::VectorPath(_) => {
                     unreachable!("vector path must enter the path preparation branch")
                 }
-                GeometryRef::External(_) => {
+                GeometryRef::MeshMorph(_) | GeometryRef::External(_) => {
                     self.slots
                         .push(PreparedSlot::Unsupported(self.unsupported.len()));
                     self.slot_presences.push(true);

@@ -1928,6 +1928,11 @@ def _canonical_family_transform_animation(
         return None
     if not isinstance(source, (_compat.Group, _compat.VGroup)):
         return None
+    # A compact Surface has a leaf mesh handle despite its Group interface.
+    if (type(animation) is _base.Transform
+            and getattr(source, "_semantic_family_handle", None) is None
+            and getattr(source, "_semantic_handle", None) is not None):
+        return None
     source_leaves = _compat._leaf_mobjects(source)
     if not source_leaves and not (method_target and source.family_members_with_points()):
         return None

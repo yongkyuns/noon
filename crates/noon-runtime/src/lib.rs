@@ -3077,7 +3077,7 @@ fn apply_prestart_morph_track(row: &mut FrameRowMut<'_>, track: &CompiledTrack) 
     let TrackValues::PreparedMorph { from, .. } = track.values else {
         unreachable!("prepared Morph track has scalar endpoints");
     };
-    let Some(TransformGeometryPlan::PathPair {
+    let Some(TransformGeometryPlan::Paired {
         geometry,
         prestart_geometry,
         ..
@@ -3106,7 +3106,7 @@ fn apply_prepared_morph_values(
     let TrackValues::PreparedMorph { from, to, .. } = values else {
         return None;
     };
-    let TransformGeometryPlan::PathPair {
+    let TransformGeometryPlan::Paired {
         geometry,
         render_frame,
         ..
@@ -3205,18 +3205,18 @@ fn apply_transform_track(row: &mut FrameRowMut<'_>, track: &CompiledTrack, progr
     let next_style = interpolate_style(from.style, to.style, progress);
     let fixed_endpoint = matches!(
         plan,
-        TransformGeometryPlan::PathPair {
+        TransformGeometryPlan::Paired {
             render_frame: Some(_),
             ..
         }
     ) && (progress <= 0.0 || progress >= 1.0);
-    let next_morph = if !fixed_endpoint && matches!(plan, TransformGeometryPlan::PathPair { .. }) {
+    let next_morph = if !fixed_endpoint && matches!(plan, TransformGeometryPlan::Paired { .. }) {
         progress
     } else {
         0.0
     };
     let owned_render_geometry = match plan {
-        TransformGeometryPlan::PathPair {
+        TransformGeometryPlan::Paired {
             geometry: prepared,
             render_frame: None,
             ..
@@ -3232,7 +3232,7 @@ fn apply_transform_track(row: &mut FrameRowMut<'_>, track: &CompiledTrack, progr
         Some(geometry)
     } else {
         match plan {
-            TransformGeometryPlan::PathPair { geometry, .. } => Some(geometry),
+            TransformGeometryPlan::Paired { geometry, .. } => Some(geometry),
             _ => None,
         }
     };
@@ -3241,7 +3241,7 @@ fn apply_transform_track(row: &mut FrameRowMut<'_>, track: &CompiledTrack, progr
         next_render_geometry = None;
     }
     let next_render_transform = match plan {
-        TransformGeometryPlan::PathPair { render_frame, .. } if !fixed_endpoint => {
+        TransformGeometryPlan::Paired { render_frame, .. } if !fixed_endpoint => {
             render_frame.map(|frame| frame.sample(progress))
         }
         _ => None,
@@ -3433,7 +3433,7 @@ fn apply_transform_geometry(
                 }
             }
         }
-        TransformGeometryPlan::PathPair { .. } => {
+        TransformGeometryPlan::Paired { .. } => {
             let semantic_geometry = if progress >= 1.0 {
                 &to.geometry
             } else {

@@ -36,7 +36,7 @@ pub(crate) mod incremental_render;
 /// vector-decoration geometry, typed spatial meshes, and exact OpenType buffers
 /// across the Python-worker boundary when a retained scene is installed.
 pub const RETAINED_RESOURCE_TRANSPORT_CHANNEL: &str = "noon.execution.retained.resources";
-pub const RETAINED_RESOURCE_TRANSPORT_VERSION: u32 = 18;
+pub const RETAINED_RESOURCE_TRANSPORT_VERSION: u32 = 19;
 const MAX_SHARED_RENDER_GEOMETRIES: usize = 16;
 const MAX_TRANSPORT_MESH_VERTICES: usize = 500_000;
 const MAX_TRANSPORT_MESH_INDICES: usize = 3_000_000;
@@ -252,7 +252,7 @@ pub(crate) fn compiled_render_geometry_preparations(
     Ok(compiled
         .tracks_iter()
         .filter_map(|track| {
-            let noon_compile::TransformGeometryPlan::PathPair {
+            let noon_compile::TransformGeometryPlan::Paired {
                 geometry,
                 render_frame,
                 ..
@@ -286,7 +286,7 @@ pub(crate) fn compiled_render_geometries(
     compiled
         .tracks_iter()
         .filter_map(|track| {
-            let noon_compile::TransformGeometryPlan::PathPair {
+            let noon_compile::TransformGeometryPlan::Paired {
                 geometry,
                 render_frame,
                 ..
@@ -738,7 +738,10 @@ impl RetainedResourceBundle {
                 };
                 if update.slot as usize != index
                     || update.generation != 0
-                    || !matches!(geometry, GeometryRef::VectorPath(_))
+                    || !matches!(
+                        geometry,
+                        GeometryRef::VectorPath(_) | GeometryRef::MeshMorph(_)
+                    )
                     || !geometry.is_finite()
                 {
                     return Err(RetainedResourceTransportError::InvalidRenderGeometry(index));

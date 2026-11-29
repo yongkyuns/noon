@@ -216,7 +216,7 @@ pub fn lower_prepared_family_transform_channels(
             }
         })?;
 
-        validate_affine_payload(source, target, occurrence.options)
+        validate_affine_payload(prepared.store(), source, target, occurrence.options)
             .map_err(|issue| payload_error(occurrence, issue))?;
         let mut channels = lower_transform_channels(
             prepared.store(),

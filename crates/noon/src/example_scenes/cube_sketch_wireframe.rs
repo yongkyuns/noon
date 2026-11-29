@@ -1,30 +1,11 @@
 //! Native counterpart of the Python cube sketch wireframe.
 use crate::{
-    AnimationOptions, AuthoringError, Color, ContinuationEffects, ContinuationScene,
-    ContinuationStep, DeclaredAnimation, LiveContinuation, LiveProgram, MobjectFamily,
-    MobjectTarget, RateFunction, Scene, ScriptError, SemanticVec3, SketchStroke,
+    AnimationOptions, AuthoringError, Color, LiveProgram, MobjectFamily, MobjectTarget,
+    RateFunction, Scene, ScriptError, SemanticVec3, SketchStroke,
 };
 use noon_core::ManimCamera3DProfile;
 
-pub struct CubeOrbit {
-    movement: DeclaredAnimation,
-    step: u8,
-}
-
-impl LiveContinuation for CubeOrbit {
-    const EFFECTS: ContinuationEffects = ContinuationEffects::SceneOnly;
-    type Error = ScriptError;
-
-    fn resume(&mut self, scene: &mut ContinuationScene) -> Result<ContinuationStep, ScriptError> {
-        let segment = match self.step {
-            0 | 2 => scene.live().wait_segment(0.25)?,
-            1 => scene.live().play_animation(&self.movement)?,
-            _ => return Ok(ContinuationStep::Finished),
-        };
-        self.step += 1;
-        Ok(ContinuationStep::Await(segment))
-    }
-}
+pub use super::SinglePlay as CubeOrbit;
 
 pub fn program() -> Result<LiveProgram<CubeOrbit>, ScriptError> {
     orbit(|scene| {
@@ -85,7 +66,7 @@ pub(super) fn orbit_scene(
             .run_time(2.5)
             .rate_func(RateFunction::Linear),
     )?;
-    Ok(scene.into_live_program(CubeOrbit { movement, step: 0 })?)
+    Ok(scene.into_live_program(CubeOrbit::new(movement))?)
 }
 
 #[cfg(all(test, feature = "prepared-prefix"))]

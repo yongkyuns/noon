@@ -1317,6 +1317,7 @@ fn path_key(
         return Err(SpatialPathError::InvalidStyle);
     }
     let source = match geometry {
+        GeometryRef::MeshMorph(_) => return Err(SpatialPathError::UnsupportedGeometry),
         GeometryRef::External(id) => {
             let handle = resources
                 .current_handle(*id)

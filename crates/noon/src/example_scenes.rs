@@ -115,6 +115,7 @@ pub mod special_camera_settings;
 pub mod specialized_geometry;
 pub mod sphere_sketch_silhouette;
 pub mod static_hold;
+pub mod surface_deformation;
 pub mod surface_relief;
 pub mod svg_morph;
 #[cfg(all(feature = "native-text", feature = "bundled-fonts", feature = "latex"))]
@@ -152,7 +153,37 @@ use crate::{
     SemanticNodeId, SemanticPaint, SemanticStyle, SemanticVec3, StoredGeometry, StrokeCap,
     StrokeJoin, StrokeWidthMode, TransformToRequest, ValueTracker, Vec2, VectorPath,
 };
+use crate::{
+    ContinuationEffects, ContinuationScene, ContinuationStep, DeclaredAnimation, ScriptError,
+};
 use noon_core::HostCallbackId;
+
+/// Play one declared animation with a short hold at either end.
+pub struct SinglePlay {
+    movement: DeclaredAnimation,
+    step: u8,
+}
+
+impl SinglePlay {
+    fn new(movement: DeclaredAnimation) -> Self {
+        Self { movement, step: 0 }
+    }
+}
+
+impl LiveContinuation for SinglePlay {
+    const EFFECTS: ContinuationEffects = ContinuationEffects::SceneOnly;
+    type Error = ScriptError;
+
+    fn resume(&mut self, scene: &mut ContinuationScene) -> Result<ContinuationStep, ScriptError> {
+        let segment = match self.step {
+            0 | 2 => scene.live().wait_segment(0.25)?,
+            1 => scene.live().play_animation(&self.movement)?,
+            _ => return Ok(ContinuationStep::Finished),
+        };
+        self.step += 1;
+        Ok(ContinuationStep::Await(segment))
+    }
+}
 
 /// Direct counterpart of Manim's DifferentRotations example.
 pub struct OrdinaryDifferentRotations {

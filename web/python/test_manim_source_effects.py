@@ -29,6 +29,11 @@ class SourceEffectsTests(unittest.TestCase):
                 self.assertEqual(source_execution_proof(source, auto_prepare_latex=True),
                                  {"admitted": True, "reason": None})
 
+    def test_mesh_transform_prepares_its_two_inert_endpoints(self):
+        source = Path(__file__).with_name("examples").joinpath("surface_deformation.py").read_text()
+        self.assertTrue(source_execution_proof(source)["admitted"])
+        self.assertFalse(source_execution_proof(source.replace("u * v", "deformation(u, v)"))["admitted"])
+
     def test_value_colored_surface_prepares_only_for_a_closed_sampler_and_scale(self):
         source = Path(__file__).with_name("examples").joinpath("surface_relief.py").read_text()
         self.assertTrue(source_execution_proof(source)["admitted"])

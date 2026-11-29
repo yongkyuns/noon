@@ -232,7 +232,10 @@ pub(super) fn validate_render_geometry_resources(
 ) -> Result<(), RetainedResourceTransportError> {
     if resources.geometries.len() > super::MAX_SHARED_RENDER_GEOMETRIES
         || resources.geometries.iter().any(|geometry| {
-            !matches!(geometry, GeometryRef::VectorPath(_)) || !geometry.is_finite()
+            !matches!(
+                geometry,
+                GeometryRef::VectorPath(_) | GeometryRef::MeshMorph(_)
+            ) || !geometry.is_finite()
         })
     {
         return Err(RetainedResourceTransportError::InvalidRenderGeometry(0));
@@ -246,7 +249,10 @@ pub(super) fn validate_render_geometry_resources(
                 .geometry_index
                 .is_some_and(|index| resources.geometries.get(index as usize).is_none())
             || resources.geometry(update).is_some_and(|geometry| {
-                !matches!(geometry, GeometryRef::VectorPath(_)) || !geometry.is_finite()
+                !matches!(
+                    geometry,
+                    GeometryRef::VectorPath(_) | GeometryRef::MeshMorph(_)
+                ) || !geometry.is_finite()
             })
         {
             return Err(RetainedResourceTransportError::InvalidRenderGeometry(index));

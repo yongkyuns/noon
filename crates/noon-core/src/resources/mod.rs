@@ -17,7 +17,9 @@ mod image;
 pub use image::*;
 
 mod mesh;
+mod mesh_morph;
 pub use mesh::*;
+pub use mesh_morph::*;
 
 mod lookup;
 pub use lookup::*;
