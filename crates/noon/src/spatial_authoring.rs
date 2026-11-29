@@ -593,7 +593,7 @@ fn validate_unit_interval(name: &str, value: f64) -> Result<(), AuthoringError> 
 fn validate_surface_leaf<'a>(
     store: &'a noon_core::SemanticStore,
     state: &SemanticObjectState,
-) -> Result<&'a MeshResource, AuthoringError> {
+) -> Result<&'a Arc<MeshResource>, AuthoringError> {
     state.surface_uv_cell().ok_or(AuthoringError::Unsupported(
         crate::UnsupportedAuthoringOperation::SurfaceCellRole,
     ))?;

@@ -40,6 +40,20 @@ impl MeshSample {
         }
     }
 
+    pub(crate) fn vertex_count(&self) -> usize {
+        match self {
+            Self::Static(mesh) => mesh.positions().len(),
+            Self::Morph(pair, _) => pair.vertices().len(),
+        }
+    }
+
+    pub(crate) fn boundary_controls(&self) -> Option<[[SemanticVec3; 2]; 4]> {
+        match self {
+            Self::Static(mesh) => mesh.cairo_appearance()?.boundary_controls,
+            Self::Morph(pair, t) => pair.boundary_controls_at(*t),
+        }
+    }
+
     pub(super) fn triangles(&self) -> &[[u32; 3]] {
         let indices = match self {
             Self::Static(mesh) if mesh.topology() == MeshTopology::Triangles => mesh.indices(),
@@ -49,10 +63,10 @@ impl MeshSample {
         indices.as_chunks::<3>().0
     }
 
-    pub(super) fn position(&self, index: u32) -> SemanticVec3 {
+    pub(crate) fn position(&self, index: usize) -> SemanticVec3 {
         match self {
-            Self::Static(mesh) => mesh.positions()[index as usize],
-            Self::Morph(pair, t) => pair.position_at(index as usize, *t),
+            Self::Static(mesh) => mesh.positions()[index],
+            Self::Morph(pair, t) => pair.position_at(index, *t),
         }
     }
 }

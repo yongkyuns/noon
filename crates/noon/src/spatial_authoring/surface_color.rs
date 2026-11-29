@@ -109,15 +109,18 @@ impl SurfaceFamily {
                     colors[(u % 2 + v % 2) % 2]
                 }
                 Fill::ByValue(scale) => {
-                    let world = match session {
-                        Some(session) => effective_world_or_authored(session, &store, leaf)?,
-                        None => state
-                            .transform
-                            .world_transform()
-                            .ok_or(AuthoringError::NonFiniteObjectState)?,
-                    };
-                    let point = noon_geometry::surface_cell_midpoint(mesh, world)
-                        .ok_or(AuthoringError::NonFiniteGeometry)?;
+                    let (world, sample) =
+                        super::surface_mesh::surface_sample(&store, leaf, mesh, session)?;
+                    if sample.vertex_count() != 4 {
+                        return Err(AuthoringError::NonFiniteGeometry);
+                    }
+                    let corners = std::array::from_fn(|i| sample.position(i));
+                    let point = noon_geometry::surface_perimeter_midpoint(
+                        &corners,
+                        sample.boundary_controls(),
+                        world,
+                    )
+                    .ok_or(AuthoringError::NonFiniteGeometry)?;
                     let color = scale.sample(point)?;
                     if style.stroke.is_some() {
                         style.stroke = Some(SemanticPaint::Solid(color));

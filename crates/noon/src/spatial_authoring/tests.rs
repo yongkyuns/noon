@@ -1038,22 +1038,15 @@ fn mesh_transform_admission_checks_both_fill_alpha_and_object_opacity() {
 #[test]
 fn displayed_mesh_picking_and_world_center_follow_a_morph_in_both_seek_directions() {
     let mut scene = Scene::new();
-    let triangle = |x| {
-        MeshOptions::new(
-            MeshResource::new(
-                vec![
-                    SemanticVec3::new(x - 0.25, -0.25, 0.),
-                    SemanticVec3::new(x + 0.25, -0.25, 0.),
-                    SemanticVec3::new(x, 0.25, 0.),
-                ],
-                None,
-                vec![0, 1, 2],
-            )
-            .unwrap(),
-        )
+    let sheet = |x| {
+        let grid = UvSurfacePlan::new([-0.25, 0.25], [-0.25, 0.25], [1, 1])
+            .unwrap()
+            .sample(|u, v| SurfaceSample::position(SemanticVec3::new(x + u, v, 0.)))
+            .unwrap();
+        MeshOptions::new(grid.into_mesh_resource().unwrap())
     };
-    let source = scene.mesh(triangle(-1.)).unwrap();
-    let target = scene.mesh(triangle(1.)).unwrap();
+    let source = scene.mesh(sheet(-1.)).unwrap();
+    let target = scene.mesh(sheet(1.)).unwrap();
     scene.add(&source).unwrap();
     let animation = scene
         .declare_transform_to(
@@ -1101,6 +1094,10 @@ fn displayed_mesh_picking_and_world_center_follow_a_morph_in_both_seek_direction
             scene.effective_world_center(&source).unwrap(),
             SemanticVec3::new(x, 0., 0.),
         );
+        let grid = crate::MobjectTarget::Object(&source)
+            .surface_mesh_options(Some(&scene), [2, 2], Color::WHITE, 0.1, 0.)
+            .unwrap();
+        assert_eq!(grid.geometry.bounds().min.x, x - 0.25);
         let hit = |x: f64| displayed.pick(noon_core::Vec2::new((0.5 + x / 4.) as f32, 0.5), 1.);
         assert_eq!(hit(x), Some(id));
         assert_eq!(hit(-x), None);

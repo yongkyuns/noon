@@ -151,17 +151,17 @@ impl MeshMorph {
     /// change vertex during a morph, so interpolating endpoint boxes is insufficient.
     pub fn sampled_bounds(&self, t: f32) -> super::MeshBounds3D {
         let vertices = (0..self.vertices.len()).map(|i| self.position_at(i, t));
-        let controls = self.cairo_cells().into_iter().flat_map(|[a, b]| {
-            let controls = |cell: &CairoCellEndpoint| {
-                cell.appearance
-                    .boundary_controls
-                    .expect("validated Cairo endpoints")
-                    .into_iter()
-                    .flatten()
-            };
-            controls(a).zip(controls(b)).map(move |(a, b)| mix(a, b, t))
-        });
+        let controls = self.boundary_controls_at(t).into_iter().flatten().flatten();
         super::mesh::mesh_bounds(vertices.chain(controls))
+    }
+
+    pub fn boundary_controls_at(&self, t: f32) -> Option<[[SemanticVec3; 2]; 4]> {
+        let [a, b] = self.cairo_cells()?;
+        let a = a.appearance.boundary_controls?;
+        let b = b.appearance.boundary_controls?;
+        Some(std::array::from_fn(|i| {
+            std::array::from_fn(|j| mix(a[i][j], b[i][j], t))
+        }))
     }
 
     /// Interpolated endpoint boxes conservatively enclose every interpolated vertex.

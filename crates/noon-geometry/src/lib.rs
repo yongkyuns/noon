@@ -44,10 +44,9 @@ pub use solids::{
     prism_faces_cairo, prism_mesh, sphere_mesh, sphere_mesh_range, surface_mesh, torus_mesh,
 };
 pub use surface::{
-    surface_cell_midpoint, surface_perimeter_midpoint, CairoSurfaceAppearance,
-    CairoSurfaceCoordinates, CairoSurfaceGrid, SurfaceCell, SurfaceCoordinates, SurfaceError,
-    SurfaceGrid, SurfaceSample, UvSurfacePlan, CAIRO_SURFACE_HANDLE_SCALE,
-    MAX_CAIRO_SURFACE_SAMPLES, MAX_SURFACE_CELLS, MAX_SURFACE_VERTICES,
+    surface_perimeter_midpoint, CairoSurfaceAppearance, CairoSurfaceCoordinates, CairoSurfaceGrid,
+    SurfaceCell, SurfaceCoordinates, SurfaceError, SurfaceGrid, SurfaceSample, UvSurfacePlan,
+    CAIRO_SURFACE_HANDLE_SCALE, MAX_CAIRO_SURFACE_SAMPLES, MAX_SURFACE_CELLS, MAX_SURFACE_VERTICES,
 };
 mod tessellation;
 mod vector_field;

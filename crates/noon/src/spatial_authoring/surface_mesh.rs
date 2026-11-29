@@ -1,24 +1,31 @@
 use super::*;
-use crate::{ExecutionSession, MobjectTarget};
+use crate::{execution_session::MeshSample, ExecutionSession, MobjectTarget};
 use noon_core::{SemanticNodeId, SemanticStore};
 
 fn invalid_grid() -> AuthoringError {
     AuthoringError::Unsupported(crate::UnsupportedAuthoringOperation::SurfaceParameterGrid)
 }
 
-fn world_pose(
+pub(super) fn surface_sample(
     store: &SemanticStore,
     node: SemanticNodeId,
+    authored: &Arc<MeshResource>,
     session: Option<&ExecutionSession>,
-) -> Result<SemanticWorldTransform3D, AuthoringError> {
-    match session {
-        Some(session) => effective_world_or_authored(session, store, node),
-        None => store
-            .semantic_object_state_checked(node)?
-            .transform
-            .world_transform()
-            .ok_or(AuthoringError::NonFiniteObjectState),
+) -> Result<(SemanticWorldTransform3D, MeshSample), AuthoringError> {
+    if let Some(owner) = session {
+        let pose = effective_pose_or_authored(owner, store, node)?;
+        return Ok((
+            pose.world,
+            pose.mesh
+                .unwrap_or_else(|| MeshSample::Static(authored.clone())),
+        ));
     }
+    let world = store
+        .semantic_object_state_checked(node)?
+        .transform
+        .world_transform()
+        .ok_or(AuthoringError::NonFiniteObjectState)?;
+    Ok((world, MeshSample::Static(authored.clone())))
 }
 
 pub(super) fn sampled_positions(
@@ -35,16 +42,19 @@ pub(super) fn sampled_positions(
         let Some(GeometryResource::Mesh(mesh)) = store.geometry_resources().get(handle) else {
             return Err(invalid_grid());
         };
-        let cells = mesh
-            .grid_cells()
-            .ok_or_else(invalid_grid)?
-            .map(|n| n as usize);
-        let pose = world_pose(&store, node, session)?;
-        let points = mesh
-            .positions()
-            .iter()
-            .map(|&p| {
-                pose.transform_point(p)
+        let (world, sample) = surface_sample(&store, node, mesh, session)?;
+        let grid = match &sample {
+            MeshSample::Static(displayed) => displayed.grid_cells(),
+            MeshSample::Morph(_, _) => mesh.grid_cells(),
+        };
+        let cells = grid.ok_or_else(invalid_grid)?.map(|n| n as usize);
+        if (cells[0] + 1) * (cells[1] + 1) != sample.vertex_count() {
+            return Err(invalid_grid());
+        }
+        let points = (0..sample.vertex_count())
+            .map(|i| {
+                world
+                    .transform_point(sample.position(i))
                     .ok_or(AuthoringError::NonFiniteGeometry)
             })
             .collect::<Result<_, _>>()?;
@@ -60,7 +70,11 @@ pub(super) fn sampled_positions(
         let mesh = validate_surface_leaf(&store, state)?;
         dims[0] = dims[0].max(u.checked_add(1).ok_or_else(invalid_grid)?);
         dims[1] = dims[1].max(v.checked_add(1).ok_or_else(invalid_grid)?);
-        quads.push(([u, v], mesh, world_pose(&store, node, session)?));
+        let (pose, sample) = surface_sample(&store, node, mesh, session)?;
+        if sample.vertex_count() != 4 {
+            return Err(invalid_grid());
+        }
+        quads.push(([u, v], sample, pose));
     }
     let [nu, nv] = dims;
     if quads.is_empty()
@@ -77,7 +91,8 @@ pub(super) fn sampled_positions(
         }
         let a = u * (nv + 1) + v;
         let b = a + nv + 1;
-        for (i, &p) in [a, b, b + 1, a + 1].into_iter().zip(mesh.positions()) {
+        for (corner, i) in [a, b, b + 1, a + 1].into_iter().enumerate() {
+            let p = mesh.position(corner);
             let p = pose
                 .transform_point(p)
                 .ok_or(AuthoringError::NonFiniteGeometry)?;

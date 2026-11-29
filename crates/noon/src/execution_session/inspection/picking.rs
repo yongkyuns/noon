@@ -183,7 +183,7 @@ impl PickNode<PickMesh> {
             return;
         }
         for indices in row.mesh.triangles() {
-            let [a, b, c] = indices.map(|i| row.mesh.position(i));
+            let [a, b, c] = indices.map(|i| row.mesh.position(i as usize));
             if let Some(depth) = ray
                 .triangle(a, b, c)
                 .filter(|depth| *depth >= near && *depth <= *best)

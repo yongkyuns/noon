@@ -606,22 +606,7 @@ pub(crate) fn grid_indices(resolution: [usize; 2]) -> Result<Vec<u32>, SurfaceEr
     Ok(indices)
 }
 
-/// World-space point halfway around a cell's perimeter, as sampled by
-/// Manim's get_midpoint. Edge length selects the cubic, then its local
-/// parameter is linear. Nonuniform world scale participates in the measure.
-pub fn surface_cell_midpoint(
-    cell: &noon_core::MeshResource,
-    world: noon_core::SemanticWorldTransform3D,
-) -> Option<SemanticVec3> {
-    let corners: &[SemanticVec3; 4] = cell.positions().try_into().ok()?;
-    surface_perimeter_midpoint(
-        corners,
-        cell.cairo_appearance().and_then(|a| a.boundary_controls),
-        world,
-    )
-}
-
-/// Sample the same perimeter point from four grid corners without allocating a cell mesh.
+/// Sample the perimeter midpoint of a four-corner surface cell in world coordinates.
 pub fn surface_perimeter_midpoint(
     corners: &[SemanticVec3; 4],
     controls: Option<[[SemanticVec3; 2]; 4]>,
