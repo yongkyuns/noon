@@ -8,6 +8,8 @@ mod boolean;
 mod cairo_path;
 pub use cairo_path::{cairo_path_control_points, cairo_path_geometry, CairoPathGeometry};
 mod coordinates;
+mod dashed_outline;
+pub use dashed_outline::{dashed_outline_at_phase, DashedOutlineError};
 mod flatten;
 pub use boolean::{boolean_paths, BooleanOperation, BooleanPathError, BOOLEAN_FLATTEN_TOLERANCE};
 mod geometry_proportion;
