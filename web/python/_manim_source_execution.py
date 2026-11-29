@@ -2851,15 +2851,24 @@ class _SceneOnlySource(ast.NodeVisitor):
         paint_sources = set()
         paint_palette_loads = {}
         for call in uses.paint_calls:
-            if (len(call.args) != 1 or call.keywords or not isinstance(call.args[0], ast.Name)):
+            if (len(call.args) != 1 or not isinstance(call.args[0], ast.Name)
+                    or any(kw.arg != "sampling" or not isinstance(kw.value, ast.Constant)
+                           or kw.value.value not in ("nearest", "linear", "bicubic") for kw in call.keywords)):
                 raise _OpaqueSource(call, "unproven_image_paint_source")
             target = call.args[0].id
             data_statement = next((statement for statement in body
                 if isinstance(statement, ast.Assign) and len(statement.targets) == 1
                 and isinstance(statement.targets[0], ast.Name) and statement.targets[0].id == target
-                and isinstance(statement.value, ast.ListComp)), None)
+                and isinstance(statement.value, (ast.List, ast.ListComp))), None)
             if data_statement is None or bindings.binding_counts.get(target) != 1:
                 raise _OpaqueSource(call, "unproven_image_paint_source")
+            if isinstance(data_statement.value, ast.List):
+                if not self._literal_pixel_rows(data_statement.value.elts):
+                    raise _OpaqueSource(data_statement.value, "unproven_image_paint_source")
+                paint_sources.add(target)
+                self.admitted_image_paint_loads.add(id(call.func))
+                accepted.add(id(call.args[0]))
+                continue
             if "range" in bindings.names or "range" in parameters:
                 raise _OpaqueSource(data_statement.value, "unproven_image_paint_source")
             expression = data_statement.value
@@ -2918,6 +2927,24 @@ class _SceneOnlySource(ast.NodeVisitor):
                                     "unproven_image_palette")
         self.image_numeric_values_by_body[id(body)] = numeric_values
         return sources | paint_sources
+
+    @staticmethod
+    def _literal_pixel_rows(rows):
+        if not rows or not isinstance(rows[0], ast.List):
+            return False
+        width = len(rows[0].elts)
+        if not 0 < width * len(rows) <= 65_536:
+            return False
+        for row in rows:
+            if not isinstance(row, ast.List) or len(row.elts) != width:
+                return False
+            for pixel in row.elts:
+                if not isinstance(pixel, (ast.List, ast.Tuple)) or len(pixel.elts) not in (3, 4):
+                    return False
+                if any(not isinstance(c, ast.Constant) or type(c.value) is not int
+                       or not 0 <= c.value <= 255 for c in pixel.elts):
+                    return False
+        return True
 
     def _bounded_direct_pixel_array(self, expression, bindings, parameters):
         if {"range", "abs"}.intersection(bindings.names | set(parameters)):
@@ -3204,10 +3231,8 @@ class _SceneOnlySource(ast.NodeVisitor):
                 "ImagePaint" in scope for scope in self.scopes[1:]
             ):
                 raise _OpaqueSource(node.func, "unproven_shadowed_image_paint_constructor")
-            if (len(node.args) != 1 or node.keywords or not isinstance(node.args[0], ast.Name)
-                    or node.args[0].id not in self.image_pixel_sources[-1]):
+            if id(node.func) not in self.admitted_image_paint_loads:
                 raise _OpaqueSource(node, "unproven_image_paint_source")
-            self.admitted_image_paint_loads.add(id(node.func))
         if isinstance(node.func, ast.Name) and node.func.id in _SOURCE_CONTROLLED_TEXT_COMPILERS:
             name = node.func.id
             shadowed = any(name in scope for scope in self.scopes[1:])

@@ -62,11 +62,12 @@ struct RasterImageResourceKey {
 /// retained arena, matching the pinned Manim model in which image behavior operates
 /// on a normalized RGBA pixel array. Renderer texture residency remains derived and
 /// disposable; it is not stored here.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct RasterImageResource {
     width: u32,
     height: u32,
     source: RasterImageSource,
+    opaque: std::sync::OnceLock<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +75,13 @@ enum RasterImageSource {
     Pixels(Arc<[u8]>),
     Video(VideoRasterResource),
 }
+
+impl PartialEq for RasterImageResource {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width && self.height == other.height && self.source == other.source
+    }
+}
+impl Eq for RasterImageResource {}
 
 impl RasterImageResource {
     /// Prepare canonical pixels without admitting them to a semantic store.
@@ -93,6 +101,7 @@ impl RasterImageResource {
         Ok(Self {
             width,
             height,
+            opaque: Default::default(),
             source: RasterImageSource::Pixels(rgba8),
         })
     }
@@ -103,7 +112,19 @@ impl RasterImageResource {
         Ok(Self {
             width,
             height,
+            opaque: Default::default(),
             source: RasterImageSource::Video(video),
+        })
+    }
+
+    /// Only the opaque mesh material needs this summary. Ordinary bitmap loading
+    /// and subsequent camera frames do not pay for another walk over pixel data.
+    pub fn is_opaque(&self) -> bool {
+        *self.opaque.get_or_init(|| match &self.source {
+            RasterImageSource::Pixels(bytes) => {
+                bytes.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255)
+            }
+            RasterImageSource::Video(_) => false,
         })
     }
 

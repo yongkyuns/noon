@@ -129,30 +129,18 @@ impl PaintUniform {
                 let dimensions = images
                     .and_then(|images| images.texture_dimensions(image.resource()))
                     .expect("prepared image texture dependency uploaded before paint uniforms");
-                let rows = noon_compile::project_image_mapping(
-                    image.mapping(),
+                let mapping = super::raster_image_prepare::ImageMappingUniform::new(
+                    image,
                     [f64::from(extent.x), f64::from(extent.y)],
                     dimensions,
+                    [0; 2],
                 )
                 .expect("checked image mapping");
-                result.image_u = [
-                    rows[0][0],
-                    rows[0][1],
-                    rows[0][2],
-                    f32::from(image.mapping().fit() == noon_core::ImageFit::Contain),
-                ];
-                result.image_v = [rows[1][0], rows[1][1], rows[1][2], 0.0];
+                result.image_u = mapping.u;
+                result.image_v = mapping.v;
                 result.metadata[1] = 1;
-                result.metadata[2] = match image.sampling() {
-                    noon_core::RasterImageSampling::Nearest => 0,
-                    noon_core::RasterImageSampling::Linear => 1,
-                    noon_core::RasterImageSampling::Bicubic => 2,
-                };
-                result.metadata[3] = match image.mapping().address() {
-                    noon_core::ImageAddressMode::Transparent => 0,
-                    noon_core::ImageAddressMode::Clamp => 1,
-                    noon_core::ImageAddressMode::Repeat => 2,
-                };
+                result.metadata[2] = mapping.sampling;
+                result.metadata[3] = mapping.address;
             }
             noon_core::SemanticPaint::Solid(_) => {
                 unreachable!("solid paint uses ordinary geometry carrier")

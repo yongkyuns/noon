@@ -284,10 +284,39 @@ pub fn lower_fill(
         field: SemanticExecutionField::FillPaint,
     };
     validate_definition(paint).map_err(|error| error.with_node(node))?;
-    if super::projection::object_requires_spatial_lowering(state, store)
-        || state.role() != SemanticObjectRole::Ordinary
-    {
+    if state.role() != SemanticObjectRole::Ordinary {
         return Err(invalid());
+    }
+    if super::projection::object_requires_spatial_lowering(state, store) {
+        let (SemanticPaint::Image(image), Some(StoredGeometry::Resource(handle))) =
+            (paint, state.content.geometry())
+        else {
+            return Err(invalid());
+        };
+        let Some(GeometryResource::Mesh(mesh)) = store.geometry_resources().get(handle) else {
+            return Err(invalid());
+        };
+        let resource = store
+            .raster_image_resources()
+            .get(image.resource())
+            .ok_or_else(invalid)?;
+        if !matches!(
+            state.spatial_material(),
+            noon_core::SemanticSpatialMaterial::Unlit
+                | noon_core::SemanticSpatialMaterial::PointLit
+        ) || mesh.grid_cells().is_none()
+            || !resource.is_opaque()
+            || image.mapping().address() == noon_core::ImageAddressMode::Transparent
+        {
+            return Err(invalid());
+        }
+        project_image_mapping(
+            image.mapping(),
+            [1., 1.],
+            [resource.width(), resource.height()],
+        )
+        .map_err(|_| invalid())?;
+        return Ok(Some(Arc::new(paint.clone())));
     }
     let bounds = match state.content {
         SemanticObjectContent::Geometry(StoredGeometry::Circle { radius }) => {

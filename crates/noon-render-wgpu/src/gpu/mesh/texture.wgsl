@@ -1,0 +1,29 @@
+struct ImageMapping {
+    u: vec4<f32>,
+    v: vec4<f32>,
+    sampling: u32,
+    address: u32,
+    grid: vec2<u32>,
+};
+@group(1) @binding(0) var<uniform> mapping: ImageMapping;
+@group(2) @binding(0) var mesh_image: texture_2d<f32>;
+struct TexturedVertex {
+    @builtin(position) position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+    @location(1) world_position: vec3<f32>,
+    @location(2) world_normal: vec3<f32>,
+    @location(3) point_lit: f32,
+    @location(4) uv: vec2<f32>,
+};
+@vertex fn vs_texture(input: VertexInput, @builtin(vertex_index) index: u32) -> TexturedVertex {
+    let mesh = mesh_vertex(input);
+    let stride = mapping.grid.y + 1u;
+    let point = vec3(vec2<f32>(vec2(index / stride, index % stride)) / vec2<f32>(mapping.grid), 1.0);
+    return TexturedVertex(mesh.position, mesh.color, mesh.world_position, mesh.world_normal, mesh.point_lit,
+        vec2(dot(mapping.u.xyz, point), dot(mapping.v.xyz, point)));
+}
+@fragment fn fs_texture(input: TexturedVertex) -> @location(0) vec4<f32> {
+    if mapping.u.w == 1.0 && (any(input.uv < vec2(0.0)) || any(input.uv > vec2(1.0))) { discard; }
+    let color = raster_sample(mesh_image, input.uv, textureDimensions(mesh_image), mapping.sampling, mapping.address, 1.0);
+    return mesh_shading(VertexOutput(input.position, input.color, input.world_position, input.world_normal, input.point_lit), vec4(color.rgb, input.color.a));
+}

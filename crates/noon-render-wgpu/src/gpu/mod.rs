@@ -1729,10 +1729,18 @@ impl GpuRenderer {
         timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) -> DrawStats {
         if samples == 1 {
-            self.spatial
-                .encode(encoder, scene, None, clear, samples, timestamp_writes)
+            self.spatial.encode(
+                self.images.as_ref(),
+                encoder,
+                scene,
+                None,
+                clear,
+                samples,
+                timestamp_writes,
+            )
         } else {
             self.spatial.encode(
+                self.images.as_ref(),
                 encoder,
                 &self.path_msaa_view,
                 Some(scene),

@@ -3,9 +3,11 @@
 //! already encoded/submitted work when resource references are dropped here.
 
 mod boundary;
-mod lighting;
-use lighting::{LightBuffer, LightUniform, MAX_POINT_LIGHTS};
 mod cairo;
+mod lighting;
+mod texture;
+use super::raster_image_gpu::RasterImageGpuRenderer;
+use lighting::{LightBuffer, LightUniform, MAX_POINT_LIGHTS};
 
 use super::spatial_path::{DrawId, SpatialPathError, SpatialPathGpuState};
 use super::{create_buffer_with_data, DrawStats};
@@ -94,6 +96,7 @@ struct Draw {
     instance: usize,
     material: SemanticSpatialMaterial,
     transparent: bool,
+    textured: bool,
     center: SemanticVec3,
     stroke: Option<Instance>,
 }
@@ -103,6 +106,7 @@ struct StagedDraw {
     instance: Instance,
     material: SemanticSpatialMaterial,
     transparent: bool,
+    textured: bool,
     center: SemanticVec3,
     stroke: Option<Instance>,
 }
@@ -136,6 +140,7 @@ struct GpuState {
     cairo: Option<cairo::Pipelines>,
     viewport: [u32; 2],
     pipelines: PipelineCache,
+    textured: OnceLock<PipelineCache>,
     boundary_metrics: wgpu::Buffer,
     boundary_metrics_value: Option<[f32; 4]>,
     stroke_instances: Option<wgpu::Buffer>,
@@ -162,6 +167,7 @@ pub(super) struct SpatialGpuState {
     mesh_instances: BTreeMap<GeometryResourceHandle, InstanceRanges>,
     depth_ordered_draws: BTreeSet<usize>,
     opaque_cairo_faces: usize,
+    textured_draws: BTreeSet<usize>,
     opaque_lines: BTreeSet<usize>,
     depth_order: Vec<DepthOrderEntry>,
     stroked_draws: BTreeSet<usize>,
@@ -490,6 +496,11 @@ impl SpatialGpuState {
                             instance,
                             material: spatial.material,
                             transparent: alpha < 1.0,
+                            textured: object
+                                .fill_paint
+                                .as_deref()
+                                .and_then(noon_core::SemanticPaint::as_image)
+                                .is_some(),
                             center,
                             stroke,
                         });
@@ -791,17 +802,22 @@ impl SpatialGpuState {
             self.depth_ordered_draws.remove(&index);
             self.stroked_draws.remove(&index);
             self.opaque_lines.remove(&index);
+            self.textured_draws.remove(&index);
             let same_opaque_membership =
                 previous
                     .as_ref()
                     .zip(staged.as_ref())
                     .is_some_and(|(old, new)| {
                         old.handle == new.handle
+                            && !old.textured
+                            && !new.textured
                             && !uses_depth_order(old.material, old.transparent)
                             && !uses_depth_order(new.material, new.transparent)
                     });
             if let Some(old) = previous.as_ref().filter(|old| {
-                !uses_depth_order(old.material, old.transparent) && !same_opaque_membership
+                !old.textured
+                    && !uses_depth_order(old.material, old.transparent)
+                    && !same_opaque_membership
             }) {
                 self.mesh_instances
                     .get_mut(&old.handle)
@@ -832,7 +848,9 @@ impl SpatialGpuState {
                         .expect("staged mesh")
                         .users += 1;
                 }
-                if !uses_depth_order(staged.material, staged.transparent) && !same_opaque_membership
+                if !staged.textured
+                    && !uses_depth_order(staged.material, staged.transparent)
+                    && !same_opaque_membership
                 {
                     self.mesh_instances
                         .entry(staged.handle)
@@ -841,6 +859,8 @@ impl SpatialGpuState {
                 }
                 if uses_depth_order(staged.material, staged.transparent) {
                     self.depth_ordered_draws.insert(index);
+                } else if staged.textured {
+                    self.textured_draws.insert(index);
                 }
                 if let Some(stroke) = staged.stroke {
                     self.stroked_draws.insert(index);
@@ -857,6 +877,7 @@ impl SpatialGpuState {
                         handle: staged.handle,
                         instance: slot,
                         material: staged.material,
+                        textured: staged.textured,
                         transparent: staged.transparent,
                         center: staged.center,
                         stroke: staged.stroke,
@@ -1086,8 +1107,10 @@ impl SpatialGpuState {
         self.paths.is_active()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn encode(
         &self,
+        images: Option<&RasterImageGpuRenderer>,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
         resolve: Option<&wgpu::TextureView>,
@@ -1145,6 +1168,13 @@ impl SpatialGpuState {
                     pass.draw_indexed(0..triangles.index_count, 0, start as u32..end as u32);
                     draw_calls += 1;
                 }
+            }
+        }
+        for &index in &self.textured_draws {
+            let draw = &self.draws[&index];
+            if gpu.bind_texture(&mut pass, images, index, sample_count, false) {
+                encode_face(&mut pass, &self.meshes[&draw.handle], draw.instance as u32);
+                draw_calls += 1;
             }
         }
         for &index in &self.stroked_draws {
@@ -1218,7 +1248,11 @@ impl SpatialGpuState {
             let draw = &self.draws[&index];
             let mesh = &self.meshes[&draw.handle];
             if self.instances[draw.instance].color[3] > 0.0 {
-                if is_cairo(draw.material) {
+                if draw.textured {
+                    if !gpu.bind_texture(&mut pass, images, index, sample_count, true) {
+                        continue;
+                    }
+                } else if is_cairo(draw.material) {
                     pass.set_pipeline(gpu.cairo.as_ref().expect("Cairo pipelines").select(
                         sample_count,
                         if split_coverage && !draw.transparent {
@@ -1537,6 +1571,7 @@ impl GpuState {
             cairo: None,
             viewport,
             pipelines: PipelineCache::new(device, pipeline_layout, shader, format),
+            textured: Default::default(),
             boundary_metrics,
             boundary_metrics_value: None,
             stroke_instances: None,
@@ -1578,6 +1613,8 @@ fn depth(device: &wgpu::Device, viewport: [u32; 2], count: u32) -> wgpu::Texture
 enum PipelineKind {
     Mesh,
     BlendedMesh,
+    Texture,
+    BlendedTexture,
     Boundary,
     BoundaryInterior,
     BoundaryFringe,
@@ -1636,6 +1673,7 @@ fn pipeline(
     use PipelineKind::*;
     let (vertex, fragment) = match kind {
         Mesh | BlendedMesh => ("vs_main", "fs_main"),
+        Texture | BlendedTexture => ("vs_texture", "fs_texture"),
         Boundary => ("vs_boundary", "fs_boundary"),
         BoundaryInterior => ("vs_boundary", "fs_boundary_interior"),
         BoundaryFringe => ("vs_boundary", "fs_boundary_fringe"),
@@ -1648,7 +1686,7 @@ fn pipeline(
         kind,
         Boundary | BoundaryInterior | BoundaryFringe | CairoBoundary
     );
-    let transparent = !matches!(kind, Mesh | CairoInterior | BoundaryInterior);
+    let transparent = !matches!(kind, Mesh | Texture | CairoInterior | BoundaryInterior);
     const VERTEX: [wgpu::VertexAttribute; 2] =
         wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
     const EDGE: [wgpu::VertexAttribute; 4] =

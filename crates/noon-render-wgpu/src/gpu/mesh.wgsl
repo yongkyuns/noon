@@ -23,7 +23,7 @@ struct VertexOutput {
     @location(2) world_normal: vec3<f32>,
     @location(3) point_lit: f32,
 };
-@vertex fn vs_main(input: VertexInput) -> VertexOutput {
+fn mesh_vertex(input: VertexInput) -> VertexOutput {
     let world = mat4x4<f32>(input.world0, input.world1, input.world2, input.world3);
     let normal_matrix = mat3x3<f32>(input.normal0.xyz, input.normal1.xyz, input.normal2.xyz);
     let world_position = world * vec4<f32>(input.position, 1.0);
@@ -36,8 +36,11 @@ struct VertexOutput {
     output.point_lit = input.normal0.w;
     return output;
 }
-@fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    var result = input.color;
+@vertex fn vs_main(input: VertexInput) -> VertexOutput {
+    return mesh_vertex(input);
+}
+fn mesh_shading(input: VertexOutput, base: vec4<f32>) -> vec4<f32> {
+    var result = base;
     if input.point_lit <= 0.5 { return result; }
     let normal = stable_normalize(input.world_normal);
     if normal.w <= 0.5 { return result; }
@@ -66,6 +69,10 @@ struct VertexOutput {
         }
     }
     return result;
+}
+
+@fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    return mesh_shading(input, input.color);
 }
 
 struct EdgeInput {

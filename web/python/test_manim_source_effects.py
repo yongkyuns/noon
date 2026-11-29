@@ -9,6 +9,21 @@ from _manim_source_execution import source_execution_proof, source_is_scene_only
 
 
 class SourceEffectsTests(unittest.TestCase):
+    def test_literal_mesh_texture_only_prepares_inert_pixel_data_and_sampling(self):
+        source = """from noon import *
+class Texture(ThreeDScene):
+    def construct(self):
+        face = Mesh3D.parametric(lambda u, v: (u, v, u*v), u_range=(0,1), v_range=(0,1), resolution=(2,2), color=WHITE, point_lit=False)
+        pixels = [[[255, 128, 0, 255]]]
+        face.set_fill(ImagePaint(pixels, sampling="nearest"), opacity=1)
+        self.add_world_mobjects(face)
+        self.wait(1)
+"""
+        self.assertTrue(source_execution_proof(source)["admitted"])
+        for mutation in (source.replace("128", "external()"), source.replace('"nearest"', "choose()"),
+                         source.replace("        face.set_fill", "        pixels.clear()\n        face.set_fill")):
+            self.assertFalse(source_execution_proof(mutation)["admitted"])
+
     def test_hand_drawn_demo_uses_prepared_playback(self):
         for name in (
             "hand_drawn.py", "hand_drawn_paths.py", "showcase_sketch_text.py", "sketch_paths_3d.py",
@@ -1086,7 +1101,7 @@ class Example(Scene):
             '        palette.append((4, 5, 6))\n        paint = ImagePaint(pixels)\n',
             'from noon import *\nclass Example(Scene):\n'
             '    def construct(self):\n        pixels = [[[1, 2, 3, 255]]]\n'
-            '        paint = ImagePaint(pixels, sampling="nearest")\n',
+            '        paint = ImagePaint(pixels, sampling=choose_filter())\n',
             'from noon import *\nclass Example(Scene):\n'
             '    def construct(self):\n        pixels = [[[1, 2, 3, 255]]]\n'
             '        paint = ImagePaint(*[pixels])\n',
