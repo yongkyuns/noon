@@ -80,6 +80,9 @@ fn mesh_shading(input: VertexOutput, base: vec4<f32>) -> vec4<f32> {
 @fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     return mesh_shading(input, input.color);
 }
+@fragment fn capture_main(input: VertexOutput) -> LayerSample {
+    return layer_sample(mesh_shading(input, input.color), input.position.z, false, false);
+}
 
 struct EdgeInput {
     @location(0) start: vec3<f32>,
@@ -199,13 +202,22 @@ fn boundary_sample(input: EdgeOutput) -> vec4<f32> {
 @fragment fn fs_boundary(input: EdgeOutput) -> @location(0) vec4<f32> {
     return boundary_sample(input);
 }
+@fragment fn capture_boundary(input: EdgeOutput) -> LayerSample {
+    return layer_sample(boundary_sample(input), input.position.z, true, false);
+}
 @fragment fn fs_boundary_interior(input: EdgeOutput) -> @location(0) vec4<f32> {
     let color = boundary_sample(input);
     if color.a < 1.0 { discard; }
     return color;
 }
-@fragment fn fs_boundary_fringe(input: EdgeOutput) -> @location(0) vec4<f32> {
+fn boundary_fringe_sample_color(input: EdgeOutput) -> vec4<f32> {
     let color = boundary_sample(input);
     if color.a >= 1.0 { discard; }
     return color;
+}
+@fragment fn fs_boundary_fringe(input: EdgeOutput) -> @location(0) vec4<f32> {
+    return boundary_fringe_sample_color(input);
+}
+@fragment fn capture_boundary_fringe(input: EdgeOutput) -> LayerSample {
+    return layer_sample(boundary_fringe_sample_color(input), input.position.z, true, false);
 }

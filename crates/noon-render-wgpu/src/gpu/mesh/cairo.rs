@@ -83,13 +83,13 @@ impl Uniform {
 
 pub(super) struct PreparedCell {
     endpoints: [Uniform; 2],
-    count: u32,
+    pub(super) count: u32,
 }
 
 #[derive(Debug)]
 pub(super) struct ResidentCell {
     endpoints: [wgpu::BindGroup; 2],
-    count: u32,
+    pub(super) count: u32,
 }
 
 impl PreparedCell {
@@ -154,9 +154,32 @@ impl ResidentCell {
         kind: PipelineKind,
         instance: u32,
     ) {
+        let boundary = matches!(kind, PipelineKind::CairoMorphBoundary);
+        self.draw_layer(
+            pass,
+            gpu,
+            samples,
+            kind,
+            instance,
+            super::Layer::Paint,
+            0..self.count * if boundary { 6 } else { 3 },
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_layer<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        gpu: &'a super::GpuState,
+        samples: u32,
+        kind: PipelineKind,
+        instance: u32,
+        layer: super::Layer,
+        range: std::ops::Range<u32>,
+    ) {
         let pipelines = gpu.cairo.as_ref().expect("resident Cairo cell");
         let boundary = matches!(kind, PipelineKind::CairoMorphBoundary);
-        pass.set_pipeline(pipelines.morph(gpu).select(samples, kind));
+        pass.set_pipeline(pipelines.morph(gpu).layer(samples, kind, layer));
         pass.set_bind_group(0, &gpu.camera_group, &[]);
         pass.set_bind_group(1, &self.endpoints[0], &[]);
         pass.set_bind_group(2, &self.endpoints[1], &[]);
@@ -166,17 +189,14 @@ impl ResidentCell {
             &gpu.instances
         };
         pass.set_vertex_buffer(1, instances.slice(..));
-        pass.draw(
-            0..self.count * if boundary { 6 } else { 3 },
-            instance..instance + 1,
-        );
+        pass.draw(range, instance..instance + 1);
     }
 }
 
 #[derive(Debug)]
 pub(super) struct Pipelines {
     appearance_layout: wgpu::BindGroupLayout,
-    variants: PipelineCache,
+    pub(super) variants: PipelineCache,
     morph: std::sync::OnceLock<PipelineCache>,
 }
 
@@ -210,6 +230,7 @@ impl Pipelines {
                 concat!(
                     include_str!("../lighting.wgsl"),
                     "\n",
+                    include_str!("../layer.wgsl"),
                     include_str!("../mesh.wgsl"),
                     "\n",
                     include_str!("../spatial_math.wgsl"),

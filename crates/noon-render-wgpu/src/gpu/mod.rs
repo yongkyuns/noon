@@ -79,6 +79,7 @@ pub use encoded_display::{
 };
 pub use overlay::{AnalyticOverlay, OverlayGpuState, OverlayPrepareError};
 mod inset_capture;
+mod layer;
 mod mesh;
 mod spatial_path;
 pub use mesh::{SpatialPrepareError, SpatialResources, SpatialUploadStats};

@@ -4068,67 +4068,113 @@ fn crossing_translucent_meshes_blend_by_pixel_depth_and_respect_an_opaque_occlud
             return;
         };
         let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
-        let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
-        renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
-        let target = Target::new(&device);
-        let mut preparer = FramePreparer::new();
-        let mut store = SemanticStore::new();
-        let mut camera = SemanticObjectState::new(StoredGeometry::Circle { radius: 0.0 });
-        camera.set_role(SemanticObjectRole::Camera3D);
-        camera
-            .set_camera_projection(Some(projection(true)))
-            .unwrap();
-        camera.transform.translation.z = 5.;
-        attach(&mut store, camera);
-        for (slope, offset, color, extent, alpha) in [
-            (-0.5, 0., Color::rgb(1., 0., 0.), 2., 0.5),
-            (0.5, 0., Color::rgb(0., 0., 1.), 2., 0.5),
-            (0., 1., Color::rgb(0., 1., 0.), 0.25, 1.0),
-        ] {
-            // The center vertex makes these general indexed meshes. Both translucent
-            // surfaces have the same centroid but exchange depth across the image.
-            let points = [
-                (-extent, -extent),
-                (extent, -extent),
-                (extent, extent),
-                (-extent, extent),
-                (0., 0.),
-            ];
-            let mesh = MeshResource::new(
-                points
-                    .map(|(x, y)| SemanticVec3::new(x, y, x * slope + offset))
-                    .to_vec(),
-                None,
-                vec![0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4],
+        for (stroked, multisample) in [(false, false), (true, false), (true, true)] {
+            let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
+            renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+            let target = Target::new(&device);
+            let mut preparer = FramePreparer::new();
+            let mut store = SemanticStore::new();
+            let mut camera = SemanticObjectState::new(StoredGeometry::Circle { radius: 0.0 });
+            camera.set_role(SemanticObjectRole::Camera3D);
+            camera
+                .set_camera_projection(Some(projection(true)))
+                .unwrap();
+            camera.transform.translation.z = 5.;
+            attach(&mut store, camera);
+            for (slope, offset, color, extent, alpha) in [
+                (-0.5, 0., Color::rgb(1., 0., 0.), 2., 0.5),
+                (0.5, 0., Color::rgb(0., 0., 1.), 2., 0.5),
+                (0., 1., Color::rgb(0., 1., 0.), 0.25, 1.0),
+            ] {
+                // The center vertex makes these general indexed meshes. Both translucent
+                // surfaces have the same centroid but exchange depth across the image.
+                let points = [
+                    (-extent, -extent),
+                    (extent, -extent),
+                    (extent, extent),
+                    (-extent, extent),
+                    (0., 0.),
+                ];
+                let mesh = MeshResource::new(
+                    points
+                        .map(|(x, y)| SemanticVec3::new(x, y, x * slope + offset))
+                        .to_vec(),
+                    None,
+                    vec![0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4],
+                )
+                .unwrap();
+                let handle = store.insert_geometry_mesh(mesh);
+                let mut state = SemanticObjectState::new(StoredGeometry::Resource(handle));
+                state.style = opaque_style(color);
+                state.style.fill_opacity = alpha;
+                if stroked && slope < 0. {
+                    state.style.stroke = Some(SemanticPaint::Solid(Color::WHITE));
+                    state.style.stroke_width = 0.25;
+                }
+                attach(&mut store, state);
+            }
+            // Nine coplanar fragments exceed the register sort's eight slots.
+            // Paint the backmost layer red so truncation and reversed ties are observable.
+            let deep = stroked && !multisample;
+            if deep {
+                let triangle = store.insert_geometry_mesh(mesh());
+                for layer in 0..9 {
+                    let mut sheet = SemanticObjectState::new(StoredGeometry::Resource(triangle));
+                    sheet.style = opaque_style(if layer == 0 {
+                        Color::rgb(1., 0., 0.)
+                    } else {
+                        Color::rgb(0., 0., 1.)
+                    });
+                    sheet.style.fill_opacity = 0.125;
+                    sheet.transform.translation = SemanticVec3::new(0., 2.6, 0.);
+                    attach(&mut store, sheet);
+                }
+            }
+            if multisample {
+                // A retained world path selects the shared multisampled scene target.
+                let mut path = SemanticObjectState::new(StoredGeometry::Rectangle {
+                    size: Vec2::new(0.1, 0.1),
+                });
+                path.transform = SemanticWorldTransform3D {
+                    translation: SemanticVec3::new(2.1, 2.1, -0.2),
+                    ..SemanticWorldTransform3D::IDENTITY
+                }
+                .into();
+                path.style = opaque_style(Color::WHITE);
+                attach(&mut store, path);
+            }
+            let (compiled, _) =
+                lower_semantic_execution(&store, &mut SemanticExecutionIndex::new())
+                    .unwrap()
+                    .into_parts();
+            let mut scene = SceneInstance::new(compiled);
+            scene.seek(0.).unwrap();
+            let (_, image) = render(
+                &device,
+                &queue,
+                &mut renderer,
+                &mut preparer,
+                &mut scene,
+                &target,
             )
             .unwrap();
-            let handle = store.insert_geometry_mesh(mesh);
-            let mut state = SemanticObjectState::new(StoredGeometry::Resource(handle));
-            state.style = opaque_style(color);
-            state.style.fill_opacity = alpha;
-            attach(&mut store, state);
+            for (x, front, back) in [(40, 0, 2), (88, 2, 0)] {
+                let color = pixel(&image, x, 64);
+                assert!(
+                    color[front].abs_diff(128) <= 1 && color[back].abs_diff(64) <= 1,
+                    "x={x}: {color:?}"
+                );
+            }
+            assert_eq!(pixel(&image, 64, 64), [0, 255, 0, 255]);
+            if deep {
+                let pixel = pixel(&image, 64, 8);
+                let transmission = (1. - 32. / 255_f64).powi(8);
+                assert!(
+                    pixel[0].abs_diff((32. * transmission).round() as u8) <= 1
+                        && pixel[2].abs_diff((255. * (1. - transmission)).round() as u8) <= 1,
+                    "nine coplanar layers: {pixel:?}"
+                );
+            }
         }
-        let (compiled, _) = lower_semantic_execution(&store, &mut SemanticExecutionIndex::new())
-            .unwrap()
-            .into_parts();
-        let mut scene = SceneInstance::new(compiled);
-        scene.seek(0.).unwrap();
-        let (_, image) = render(
-            &device,
-            &queue,
-            &mut renderer,
-            &mut preparer,
-            &mut scene,
-            &target,
-        )
-        .unwrap();
-        for (x, front, back) in [(40, 0, 2), (88, 2, 0)] {
-            let color = pixel(&image, x, 64);
-            assert!(
-                color[front].abs_diff(128) <= 1 && color[back].abs_diff(64) <= 1,
-                "x={x}: {color:?}"
-            );
-        }
-        assert_eq!(pixel(&image, 64, 64), [0, 255, 0, 255]);
     });
 }

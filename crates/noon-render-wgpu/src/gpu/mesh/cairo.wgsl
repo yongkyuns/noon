@@ -235,20 +235,35 @@ fn cairo_sample(input: CairoOutput) -> vec4<f32> {
 @fragment fn fs_cairo(input: CairoOutput) -> @location(0) vec4<f32> {
     return cairo_sample(input);
 }
+@fragment fn capture_cairo(input: CairoOutput) -> LayerSample {
+    return layer_sample(cairo_sample(input), input.position.z, false, false);
+}
 @fragment fn fs_cairo_interior(input: CairoOutput) -> @location(0) vec4<f32> {
     let color = cairo_sample(input);
     if color.a < 1.0 { discard; }
     return color;
 }
-@fragment fn fs_cairo_fringe(input: CairoOutput) -> @location(0) vec4<f32> {
+fn cairo_fringe_sample_color(input: CairoOutput) -> vec4<f32> {
     let color = cairo_sample(input);
     if color.a >= 1.0 { discard; }
     return color;
 }
-@fragment fn fs_cairo_boundary(input: CairoOutput) -> @location(0) vec4<f32> {
+@fragment fn fs_cairo_fringe(input: CairoOutput) -> @location(0) vec4<f32> {
+    return cairo_fringe_sample_color(input);
+}
+@fragment fn capture_cairo_fringe(input: CairoOutput) -> LayerSample {
+    return layer_sample(cairo_fringe_sample_color(input), input.position.z, false, false);
+}
+fn cairo_boundary_sample_color(input: CairoOutput) -> vec4<f32> {
     let color = cairo_fragment_color(input);
     return vec4<f32>(color.rgb,
         color.a * boundary_coverage(input.position.xy, input.boundary_line));
+}
+@fragment fn fs_cairo_boundary(input: CairoOutput) -> @location(0) vec4<f32> {
+    return cairo_boundary_sample_color(input);
+}
+@fragment fn capture_cairo_boundary(input: CairoOutput) -> LayerSample {
+    return layer_sample(cairo_boundary_sample_color(input), input.position.z, true, false);
 }
 
 struct CairoInstance {

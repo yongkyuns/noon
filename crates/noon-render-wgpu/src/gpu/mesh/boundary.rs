@@ -15,6 +15,12 @@ pub(super) struct EdgeVertex {
     face_point: [f32; 3],
 }
 
+impl EdgeVertex {
+    pub(super) fn endpoints(&self) -> [[f32; 3]; 2] {
+        [self.start, self.end]
+    }
+}
+
 pub(super) fn vertices(mesh: &MeshResource) -> Result<Vec<EdgeVertex>, SpatialPrepareError> {
     let positions = super::lower_vertices(mesh)?;
     if mesh.topology() == noon_core::MeshTopology::Lines {

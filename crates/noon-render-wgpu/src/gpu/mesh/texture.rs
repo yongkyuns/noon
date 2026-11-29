@@ -11,6 +11,28 @@ impl GpuState {
         blended: bool,
         uvs: Option<&'a wgpu::Buffer>,
     ) -> bool {
+        self.bind_layer_texture(
+            pass,
+            images,
+            row,
+            samples,
+            blended,
+            uvs,
+            super::Layer::Paint,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn bind_layer_texture<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        images: Option<&'a RasterImageGpuRenderer>,
+        row: usize,
+        samples: u32,
+        blended: bool,
+        uvs: Option<&'a wgpu::Buffer>,
+        layer: super::Layer,
+    ) -> bool {
         let Some((images, (params, texture))) =
             images.and_then(|i| Some((i, i.mesh_texture(row)?)))
         else {
@@ -40,6 +62,7 @@ impl GpuState {
                     source: wgpu::ShaderSource::Wgsl(
                         [
                             include_str!("../lighting.wgsl"),
+                            include_str!("../layer.wgsl"),
                             include_str!("../mesh.wgsl"),
                             include_str!("../spatial_math.wgsl"),
                             &crate::color_profile::working_color_shader(self.format),
@@ -58,7 +81,7 @@ impl GpuState {
             (Some(_), false) => PipelineKind::ExplicitTexture,
             (Some(_), true) => PipelineKind::BlendedExplicitTexture,
         };
-        pass.set_pipeline(pipelines.select(samples, kind));
+        pass.set_pipeline(pipelines.layer(samples, kind, layer));
         if let Some(uvs) = uvs {
             pass.set_vertex_buffer(2, uvs.slice(..));
         }

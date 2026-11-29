@@ -1785,14 +1785,15 @@ The opaque indexed-mesh profile remains available without cell-family overhead.
 
 Noon-native point-lit meshes accumulate up to eight colored point lights in
 scene-row order. Moving a light updates its 32-byte uniform entry. Cairo
-materials use the position of the first scene light for their two-stop shading. `Arrow3D` shares the axial solid builder and keeps
-the shaft, shoulder and tip in one indexed resource.
+materials use the position of the first scene light for their two-stop shading.
+`Arrow3D` shares the axial solid builder and retains its shaft, shoulder and tip
+in one indexed resource.
 
-Unlit and point-lit triangle meshes accept an opaque bitmap through the existing
+Unlit and point-lit triangle meshes accept an RGBA bitmap through the existing
 `set_fill(ImagePaint(...))` API. Sampled surfaces use normalized U and V.
 `Mesh3D.polyhedron(..., uvs=...)` accepts one normalized pair per input vertex.
 The renderer shares bitmap residency and sampling with planar fills. Camera and
-object motion reuse the bitmap and UVs. Clamp and repeat addressing are supported.
+object motion reuse the bitmap and UVs. Clamp, repeat and transparent addressing share the planar sampler.
 
 For matching indexed, solid triangle meshes, `Transform(source, target)` prepares
 one pair of local position and normal buffers. The existing morph timeline samples
@@ -1808,7 +1809,8 @@ the distinct Noon-native lighting profile, and `shade_in_3d=False` selects an
 unshaded mesh. Checkerboard color and opacity changes use one checked
 owner-routed transaction; family transforms reuse the shared world-affine
 operation. Scalar fills map each cell's midpoint through its authored axes and
-interpolate the palette there. `SurfaceMesh` samples an independent line grid
+interpolate the palette there. Compact grids keep one nearest-sampled color
+texel per cell in the shared mesh material. `SurfaceMesh` samples an independent line grid
 on the surface triangles once. Each direction has its own line count and the
 grid has its own stroke and world pose. Surface borders derive immutable
 exterior triangle edges once and omit triangulation diagonals. Sampled Cairo cells retain four mapped perimeter
@@ -1830,11 +1832,13 @@ instance layouts remain unchanged. Cairo-only scenes need no multisample target.
 Opaque geometry populates depth first. Translucent unlit and point-lit triangle
 meshes and the Cairo faces of Cube and Prism use a world-space binary space
 partition when they comprise the ordered layer. A split retains barycentric
-positions and normals. Uncut triangles reuse resident indices, and moving the
-camera changes traversal order without rebuilding geometry. Coplanar faces
-retain painter order. Sampled Cairo coverage, borders and world paths share the
-existing camera-depth list when present; its qualification covers separated
-layers. Color-only changes preserve both caches.
+positions, normals and texture coordinates. Uncut triangles reuse resident
+indices. Camera motion changes traversal order without rebuilding geometry.
+For mixed translucent fills and borders, the renderer captures original
+material coverage against opaque depth, then composites samples by depth with
+painter order breaking ties. A sparse screen-tile atlas handles single-sample
+analytic materials. Multisampled scenes and scenes above the atlas memory
+budget accumulate each fragment’s contribution using hardware depth tests.
 [#2745](https://github.com/yongkyuns/noon/issues/2745)
 
 Cairo World-path miter joins use Cairo's 10× limit; the ordinary World-path
@@ -1842,11 +1846,8 @@ profile retains its 4× limit. ThreeDAxes inherits Cairo miter joins on its tips
 Straight screen-space Cairo butt strokes derive box-filter pixel coverage from
 their projected endpoints and existing width conversion. Curves, other caps,
 fixed-orientation paths and depth-clipped endpoints retain their existing coverage.
-Cairo World paths share the cached camera-depth order with Cairo and translucent
-mesh faces, testing opaque world depth without writing it. Authored painter
-order breaks depth ties. Retained path bounds supply the ordering center. Clean
-and color-only frames reuse the order; geometry and pose changes update the
-retained center. Fixed-orientation paths retain painter order after world draws.
+Cairo World paths participate in the shared spatial composition with mesh
+faces and test opaque world depth. Clean frames reuse the prepared draw order. Fixed-orientation paths retain painter order after world draws.
 
 Spatial mesh-object `get_center()` and default affine pivots share Rust's bounds convention:
 the world bounds of the retained local AABB. They read the current effective pose
@@ -1919,7 +1920,7 @@ families and animation channels, with paired qualification for the bounded
 operations below. They do not add a separate coordinate or scene model.
 
 These profiles do not claim complete Manim API compatibility. In particular,
-custom Surface materials, general intersecting transparency, unsupported
+custom Surface shaders, unsupported
 geometry topologies, arbitrary per-face appearance, unsupported vector-space
 operations, and optional host-language APIs remain outside the qualified
 surface until their owning capability and paired qualification are added.
@@ -1936,8 +1937,8 @@ Manim compatibility:
 - Sphere, Cylinder, Cone, and Torus use checked parameter ranges; Cylinder and
   Cone also accept finite nonzero axial directions and bounded open-end options.
 - Surface has an immutable Cairo-compatible endpoint-gradient material. Cube
-  and Prism retain six semantic faces with Cairo-compatible appearance; this
-  does not qualify general intersecting transparent solids.
+  and Prism retain six semantic faces with Cairo-compatible appearance and
+  depth-correct translucent blending.
 - ThreeDAxes supports per-axis configuration, retained text-label methods, and
   Cairo-shaded shaft pieces. Its constructor `labels=` option and richer custom
   tip shapes remain unsupported.

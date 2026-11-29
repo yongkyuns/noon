@@ -182,6 +182,27 @@ try {
     assert.equal(frame.uploads, 32, "light-only movement uploads only its compact uniform");
     assert.equal(frame.geometryCacheMisses, 0, "light-only movement retains geometry residency");
   }
+  // Exercise the shared translucent material pipeline on both browser backends.
+  const crossing = await capturePython(context, `from noon import *
+class Crossing(ThreeDScene):
+    def construct(self):
+        self.set_camera_orientation(phi=0, theta=-PI/2)
+        for slope, color in [(0.5, Color(1,0,0)), (-0.5, Color(0,0,1))]:
+            self.add_world_mobjects(Surface(lambda u,v: (u,v,slope*u),
+                u_range=(-2,2), v_range=(-1,1), resolution=(2,2), shade_in_3d=False,
+                checkerboard_colors=False, fill_color=color, fill_opacity=0.5, stroke_width=0.5))
+        self.wait(0.1)
+`, [0.1]);
+  const { data } = PNG.sync.read(crossing[0].png);
+  let redInFront = 0, blueInFront = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 1] !== 0) continue;
+    const red = data[i], blue = data[i + 2];
+    if (Math.abs(red - 128) <= 1 && Math.abs(blue - 64) <= 1) redInFront++;
+    if (Math.abs(blue - 128) <= 1 && Math.abs(red - 64) <= 1) blueInFront++;
+  }
+  assert.ok(Math.min(redInFront, blueInFront) > 100, "surface intersections must reverse the visible blend");
+
   const lateSource = source.replace(
     "    async def construct(self):\n",
     "    async def construct(self):\n        await self.wait(0.25)\n",
