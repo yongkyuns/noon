@@ -1016,6 +1016,98 @@ fn assert_vec3_near(actual: SemanticVec3, expected: SemanticVec3) {
 }
 
 #[test]
+fn mesh_transform_admission_checks_both_fill_alpha_and_object_opacity() {
+    let mut scene = Scene::new();
+    for (alpha, opacity) in [(1., 1.), (0.5, 1.), (1., 0.5)] {
+        let style = SemanticStyle {
+            fill: Some(SemanticPaint::Solid(Color::rgba(1., 1., 1., alpha))),
+            object_opacity: opacity,
+            ..SemanticStyle::default()
+        };
+        let a = scene.mesh(cube().with_style(style.clone())).unwrap();
+        let b = scene.mesh(cube().with_style(style)).unwrap();
+        assert_eq!(
+            scene
+                .can_ordinary_transform_to(&a, &b, AnimationOptions::new())
+                .unwrap(),
+            alpha == 1. && opacity == 1.
+        );
+    }
+}
+
+#[test]
+fn displayed_mesh_picking_and_world_center_follow_a_morph_in_both_seek_directions() {
+    let mut scene = Scene::new();
+    let triangle = |x| {
+        MeshOptions::new(
+            MeshResource::new(
+                vec![
+                    SemanticVec3::new(x - 0.25, -0.25, 0.),
+                    SemanticVec3::new(x + 0.25, -0.25, 0.),
+                    SemanticVec3::new(x, 0.25, 0.),
+                ],
+                None,
+                vec![0, 1, 2],
+            )
+            .unwrap(),
+        )
+    };
+    let source = scene.mesh(triangle(-1.)).unwrap();
+    let target = scene.mesh(triangle(1.)).unwrap();
+    scene.add(&source).unwrap();
+    let animation = scene
+        .declare_transform_to(
+            &source,
+            &target,
+            AnimationOptions::new()
+                .run_time(1.)
+                .rate_func(RateFunction::Linear),
+        )
+        .unwrap();
+    let root = scene
+        .declare_animation(
+            noon_core::SemanticAnimationIntent::Composition {
+                kind: noon_core::SemanticAnimationCompositionKind::Parallel,
+                children: vec![animation.node_id()],
+            },
+            AnimationOptions::new(),
+        )
+        .unwrap();
+    let mut session = scene.execution_session().unwrap();
+    session
+        .activate_animation_segment(
+            &mut scene.integration_store().borrow_mut(),
+            root.node_id(),
+            AnimationOptions::new(),
+        )
+        .unwrap();
+    let id = session.execution_object_id(source.node_id()).unwrap();
+    scene.install_execution(session);
+    let mut view = camera();
+    view.projection = SemanticProjection3D::Orthographic {
+        height: 4.,
+        near: 0.1,
+        far: 10.,
+    };
+    let mut cache = crate::SpatialPickCache::default();
+    for time in [0.25, 0.75, 0.25] {
+        let session = scene.running_execution_mut().unwrap();
+        session.seek(time).unwrap();
+        let displayed = cache
+            .capture(&session.take_renderer_publication(), Some(view), false)
+            .unwrap();
+        let x = 2. * time - 1.;
+        assert_vec3_near(
+            scene.effective_world_center(&source).unwrap(),
+            SemanticVec3::new(x, 0., 0.),
+        );
+        let hit = |x: f64| displayed.pick(noon_core::Vec2::new((0.5 + x / 4.) as f32, 0.5), 1.);
+        assert_eq!(hit(x), Some(id));
+        assert_eq!(hit(-x), None);
+    }
+}
+
+#[test]
 fn world_center_uses_transformed_local_bounds_for_offset_meshes() {
     let mut scene = Scene::new();
     let object = scene.mesh(offset_mesh()).unwrap();

@@ -413,9 +413,7 @@ impl ManimThreeDAxes {
                     store,
                     axis_target,
                     |store, node, _| {
-                        crate::spatial_authoring::effective_world_or_authored(
-                            execution, store, node,
-                        )
+                        crate::spatial_authoring::effective_pose_or_authored(execution, store, node)
                     },
                 )?
             } else {

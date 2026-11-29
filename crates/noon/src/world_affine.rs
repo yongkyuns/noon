@@ -23,10 +23,21 @@ pub enum WorldAffineEdit {
     },
 }
 
+pub(crate) struct WorldPose {
+    pub world: SemanticWorldTransform3D,
+    pub mesh: Option<crate::execution_session::MeshSample>,
+}
+
+impl From<SemanticWorldTransform3D> for WorldPose {
+    fn from(world: SemanticWorldTransform3D) -> Self {
+        Self { world, mesh: None }
+    }
+}
+
 struct LeafPose {
     node: SemanticNodeId,
     state: SemanticObjectState,
-    world: SemanticWorldTransform3D,
+    sample: WorldPose,
 }
 
 /// Prepare an authored affine edit using each leaf's authored world pose.
@@ -41,6 +52,7 @@ pub(crate) fn prepare_world_affine(
             .map_err(AuthoringError::from)?
             .transform
             .world_transform()
+            .map(Into::into)
             .ok_or(AuthoringError::NonFiniteObjectState)
     })
 }
@@ -54,7 +66,7 @@ pub(crate) fn prepare_world_affine_with<F>(
     mut world_for: F,
 ) -> Result<SemanticMutationTransaction, AuthoringError>
 where
-    F: FnMut(&SemanticStore, SemanticNodeId) -> Result<SemanticWorldTransform3D, AuthoringError>,
+    F: FnMut(&SemanticStore, SemanticNodeId) -> Result<WorldPose, AuthoringError>,
 {
     validate_edit(edit)?;
     let root = target.require_store(store_rc)?;
@@ -78,11 +90,15 @@ where
             return Err(AuthoringError::NonFiniteObjectState);
         }
         validate_spatial_leaf(&store, &state)?;
-        let world = world_for(&store, node)?;
-        if !valid_world(world) {
+        let sample = world_for(&store, node)?;
+        if !valid_world(sample.world) {
             return Err(AuthoringError::NonFiniteObjectState);
         }
-        poses.push(LeafPose { node, state, world });
+        poses.push(LeafPose {
+            node,
+            state,
+            sample,
+        });
     }
 
     let pivot = match edit {
@@ -99,7 +115,7 @@ where
     // A bad final leaf therefore cannot expose a partial write set.
     let mut candidates = Vec::with_capacity(poses.len());
     for pose in poses {
-        let world = apply_edit(pose.world, edit, pivot)?;
+        let world = apply_edit(pose.sample.world, edit, pivot)?;
         if matches!(
             pose.state.role(),
             SemanticObjectRole::Camera3D | SemanticObjectRole::PointLight3D
@@ -189,7 +205,7 @@ fn union_world_bounds(
     for pose in poses {
         let corners = match pose.state.role() {
             SemanticObjectRole::Camera3D | SemanticObjectRole::PointLight3D => {
-                [pose.world.translation; 8]
+                [pose.sample.world.translation; 8]
             }
             SemanticObjectRole::Ordinary
             | SemanticObjectRole::NumberLine(_)
@@ -207,7 +223,11 @@ fn union_world_bounds(
                         else {
                             unreachable!()
                         };
-                        let bounds = mesh.bounds();
+                        let bounds = pose
+                            .sample
+                            .mesh
+                            .as_ref()
+                            .map_or_else(|| mesh.bounds(), |s| s.bounds());
                         (bounds.min, bounds.max)
                     }
                     _ => {
@@ -247,6 +267,7 @@ fn union_world_bounds(
                         },
                     );
                     *corner = pose
+                        .sample
                         .world
                         .transform_point(local)
                         .ok_or(AuthoringError::NonFiniteObjectState)?;
@@ -290,9 +311,9 @@ pub(crate) fn world_bounds_center(
     store: &SemanticStore,
     node: SemanticNodeId,
     state: &SemanticObjectState,
-    world: SemanticWorldTransform3D,
+    sample: WorldPose,
 ) -> Result<SemanticVec3, AuthoringError> {
-    if !state.spatial_declaration_is_valid() || !valid_world(world) {
+    if !state.spatial_declaration_is_valid() || !valid_world(sample.world) {
         return Err(AuthoringError::NonFiniteObjectState);
     }
     validate_spatial_leaf(store, state)?;
@@ -301,7 +322,7 @@ pub(crate) fn world_bounds_center(
         &[LeafPose {
             node,
             state: state.clone(),
-            world,
+            sample,
         }],
     )
 }
@@ -317,6 +338,7 @@ pub(crate) fn target_world_bounds(
         state
             .transform
             .world_transform()
+            .map(Into::into)
             .ok_or(AuthoringError::NonFiniteObjectState)
     })
 }
@@ -333,7 +355,7 @@ where
         &SemanticStore,
         SemanticNodeId,
         &SemanticObjectState,
-    ) -> Result<SemanticWorldTransform3D, AuthoringError>,
+    ) -> Result<WorldPose, AuthoringError>,
 {
     let root = target.require_store(store_rc)?;
     let store = store_rc.borrow();
@@ -355,11 +377,15 @@ where
             return Err(AuthoringError::NonFiniteObjectState);
         }
         validate_spatial_leaf(&store, &state)?;
-        let world = world_for(&store, node, &state)?;
-        if !valid_world(world) {
+        let sample = world_for(&store, node, &state)?;
+        if !valid_world(sample.world) {
             return Err(AuthoringError::NonFiniteObjectState);
         }
-        poses.push(LeafPose { node, state, world });
+        poses.push(LeafPose {
+            node,
+            state,
+            sample,
+        });
     }
     union_world_bounds(&store, &poses)
 }
@@ -372,6 +398,7 @@ pub(crate) fn target_world_center(
         state
             .transform
             .world_transform()
+            .map(Into::into)
             .ok_or(AuthoringError::NonFiniteObjectState)
     })
 }
@@ -386,7 +413,7 @@ where
         &SemanticStore,
         SemanticNodeId,
         &SemanticObjectState,
-    ) -> Result<SemanticWorldTransform3D, AuthoringError>,
+    ) -> Result<WorldPose, AuthoringError>,
 {
     let (min, max) = target_world_bounds_with(store_rc, target, world_for)?;
     Ok(SemanticVec3::new(
@@ -768,7 +795,8 @@ mod tests {
                 Ok(world(
                     SemanticVec3::new(4.0, 0.0, 0.0),
                     SemanticVec3::new(1.0, 1.0, 1.0),
-                ))
+                )
+                .into())
             },
         )
         .unwrap();

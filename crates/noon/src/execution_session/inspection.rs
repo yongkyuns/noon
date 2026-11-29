@@ -399,21 +399,13 @@ impl ExecutionSession {
         index: usize,
         world: noon_core::SemanticWorldTransform3D,
     ) -> (SemanticVec3, SemanticVec3) {
-        use noon_core::{GeometryRef, GeometryResource, GeometryResourceLookup};
-        let mesh_bounds = self.frame().objects[index]
-            .content
-            .geometry()
-            .and_then(|geometry| {
-                let GeometryRef::External(id) = geometry else {
-                    return None;
-                };
-                let resources = self.runtime.geometry_resources();
-                let GeometryResource::Mesh(mesh) = resources.get(resources.current_handle(*id)?)?
-                else {
-                    return None;
-                };
-                picking::mesh_world_bounds(mesh, world)
-            });
+        let frame = self.frame();
+        let geometry = frame.render_geometries[index]
+            .as_deref()
+            .or(frame.objects[index].content.geometry());
+        let mesh_bounds =
+            super::MeshSample::resolve(geometry, frame.morph(index), self.geometry_resources())
+                .and_then(|sample| picking::mesh_world_bounds(sample.bounds(), world));
         mesh_bounds.map_or((world.translation, world.translation), |bounds| {
             (bounds.min, bounds.max)
         })

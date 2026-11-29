@@ -157,7 +157,8 @@ pub(super) fn validate_transform_payload_shape(
         if source.style != target.style
             || source.spatial_properties() != target.spatial_properties()
             || source.z_index() != target.z_index()
-            || !matches!(source.style.fill, Some(noon_core::SemanticPaint::Solid(_)))
+            || !matches!(source.style.fill, Some(noon_core::SemanticPaint::Solid(c)) if c.alpha == 1.)
+            || source.style.object_opacity != 1.
             || (source.style.stroke.is_some()
                 && left.cairo_appearance().is_none()
                 && source.style.stroke_width > 0.)

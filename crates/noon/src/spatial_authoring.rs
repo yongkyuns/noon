@@ -774,7 +774,7 @@ impl Scene {
                 self.integration_store(),
                 target,
                 edit,
-                |store, node| effective_world_or_authored(session, store, node),
+                |store, node| effective_pose_or_authored(session, store, node),
             )?
         } else {
             crate::world_affine::prepare_world_affine(self.integration_store(), target, edit)?
@@ -819,12 +819,18 @@ impl Scene {
     /// the authored pose is the effective pose; detached live objects fall
     /// back to their authored pose after session provenance has been checked.
     pub fn effective_world_center(&self, object: &Mobject) -> Result<SemanticVec3, AuthoringError> {
-        let world = self.world_transform(object)?;
+        self.require_object(object)?;
+        let store = self.integration_store().borrow();
+        let node = object.node_id();
+        let sample = match self.running_execution() {
+            Some(session) => effective_pose_or_authored(session, &store, node)?,
+            None => object.world_transform()?.into(),
+        };
         crate::world_affine::world_bounds_center(
-            &self.integration_store().borrow(),
-            object.node_id(),
-            &object.state()?,
-            world,
+            &store,
+            node,
+            store.semantic_object_state_checked(node)?,
+            sample,
         )
     }
 
@@ -840,10 +846,11 @@ impl Scene {
             self.integration_store(),
             target,
             |store, node, state| match session {
-                Some(session) => effective_world_or_authored(session, store, node),
+                Some(session) => effective_pose_or_authored(session, store, node),
                 None => state
                     .transform
                     .world_transform()
+                    .map(Into::into)
                     .ok_or(AuthoringError::NonFiniteObjectState),
             },
         )
@@ -1403,7 +1410,7 @@ impl Mobject {
             &self.integration_store().borrow(),
             self.node_id(),
             &state,
-            self.world_transform()?,
+            self.world_transform()?.into(),
         )
     }
 
@@ -1431,6 +1438,30 @@ fn effective_world(
         .object
         .world_transform()
         .ok_or(AuthoringError::NonFiniteObjectState)
+}
+
+pub(crate) fn effective_pose_or_authored(
+    session: &crate::ExecutionSession,
+    store: &noon_core::SemanticStore,
+    node: noon_core::SemanticNodeId,
+) -> Result<crate::world_affine::WorldPose, AuthoringError> {
+    if session.execution_object_id(node).is_none() {
+        return effective_world_or_authored(session, store, node).map(Into::into);
+    }
+    let effective = session.effective_semantic_object(store, node)?;
+    let world = effective
+        .object
+        .world_transform()
+        .ok_or(AuthoringError::NonFiniteObjectState)?;
+    let geometry = effective
+        .render_geometry
+        .or(effective.object.content.geometry());
+    let mesh = crate::execution_session::MeshSample::resolve(
+        geometry,
+        effective.morph,
+        session.geometry_resources(),
+    );
+    Ok(crate::world_affine::WorldPose { world, mesh })
 }
 
 pub(crate) fn effective_world_or_authored(

@@ -140,19 +140,35 @@ impl MeshMorph {
         .ok()
     }
 
+    /// Local triangle position at the displayed morph sample.
+    pub fn position_at(&self, index: usize, t: f32) -> SemanticVec3 {
+        let [[a, _], [b, _]] = self.vertices[index];
+        let point = |[x, y, z]: [f32; 3]| SemanticVec3::new(x.into(), y.into(), z.into());
+        mix(point(a), point(b), t)
+    }
+
+    /// Authoring pivots use the bounds of the sampled points. Extrema can
+    /// change vertex during a morph, so interpolating endpoint boxes is insufficient.
+    pub fn sampled_bounds(&self, t: f32) -> super::MeshBounds3D {
+        let vertices = (0..self.vertices.len()).map(|i| self.position_at(i, t));
+        let controls = self.cairo_cells().into_iter().flat_map(|[a, b]| {
+            let controls = |cell: &CairoCellEndpoint| {
+                cell.appearance
+                    .boundary_controls
+                    .expect("validated Cairo endpoints")
+                    .into_iter()
+                    .flatten()
+            };
+            controls(a).zip(controls(b)).map(move |(a, b)| mix(a, b, t))
+        });
+        super::mesh::mesh_bounds(vertices.chain(controls))
+    }
+
     /// Interpolated endpoint boxes conservatively enclose every interpolated vertex.
     pub fn bounds_at(&self, t: f32) -> super::MeshBounds3D {
-        let t = f64::from(t);
-        let mix = |a: SemanticVec3, b: SemanticVec3| {
-            SemanticVec3::new(
-                a.x * (1. - t) + b.x * t,
-                a.y * (1. - t) + b.y * t,
-                a.z * (1. - t) + b.z * t,
-            )
-        };
         super::MeshBounds3D {
-            min: mix(self.bounds[0].min, self.bounds[1].min),
-            max: mix(self.bounds[0].max, self.bounds[1].max),
+            min: mix(self.bounds[0].min, self.bounds[1].min, t),
+            max: mix(self.bounds[0].max, self.bounds[1].max, t),
         }
     }
     pub fn cairo_cells(&self) -> Option<&[CairoCellEndpoint; 2]> {
@@ -173,6 +189,15 @@ impl MeshMorph {
     }
 }
 
+fn mix(a: SemanticVec3, b: SemanticVec3, t: f32) -> SemanticVec3 {
+    let t = f64::from(t);
+    SemanticVec3::new(
+        a.x * (1. - t) + b.x * t,
+        a.y * (1. - t) + b.y * t,
+        a.z * (1. - t) + b.z * t,
+    )
+}
+
 /// Normalize in semantic precision before converting a vertex for rendering.
 pub fn unit_mesh_normal(value: SemanticVec3) -> [f32; 3] {
     let largest = value.x.abs().max(value.y.abs()).max(value.z.abs());
@@ -187,6 +212,25 @@ pub fn unit_mesh_normal(value: SemanticVec3) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sampled_bounds_follow_vertices_that_exchange_extrema() {
+        let triangle = |xs: [f64; 3]| {
+            MeshResource::new(
+                vec![
+                    SemanticVec3::new(xs[0], 0., 0.),
+                    SemanticVec3::new(xs[1], 1., 0.),
+                    SemanticVec3::new(xs[2], 0., 1.),
+                ],
+                None,
+                vec![0, 1, 2],
+            )
+            .unwrap()
+        };
+        let pair = MeshMorph::between(&triangle([0., 4., 2.]), &triangle([4., 0., 3.])).unwrap();
+        let bounds = pair.sampled_bounds(0.5);
+        assert_eq!((bounds.min.x, bounds.max.x), (2., 2.5));
+    }
+
     #[test]
     fn correspondence_requires_shared_indices_and_renderable_endpoints() {
         let points = vec![
