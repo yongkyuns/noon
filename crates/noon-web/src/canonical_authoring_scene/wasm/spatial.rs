@@ -24,6 +24,29 @@ fn world_values(values: &[f64]) -> Result<noon::SemanticWorldTransform3D, JsValu
 
 #[wasm_bindgen]
 impl CanonicalAuthoringSceneContext {
+    #[wasm_bindgen(js_name = setSurfaceFillByValue)]
+    pub fn set_surface_fill_by_value(
+        &mut self,
+        family: &WasmAuthoringFamilyHandle,
+        frame: &crate::authoring_coordinates::WasmThreeDAxesFrame,
+        axis: usize,
+        colors: &[f64],
+        pivots: &[f64],
+    ) -> Result<(), JsValue> {
+        let surface = family
+            .semantic_surface_family()?
+            .ok_or_else(|| invalid("value coloring requires a Surface family"))?;
+        let scale = noon::integration::spatial_input::surface_color_scale(
+            frame.frame,
+            axis,
+            colors,
+            pivots,
+        )
+        .map_err(js_error)?;
+        self.inner
+            .set_surface_fill_by_value(surface, &scale)
+            .map_err(js_error)
+    }
     #[wasm_bindgen(js_name = setSurfaceCheckerboard)]
     pub fn set_surface_checkerboard(
         &mut self,

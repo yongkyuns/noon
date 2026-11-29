@@ -683,6 +683,54 @@ fn surface_family_retains_uv_roles_and_applies_defaults_and_atomic_checkerboard(
 }
 
 #[test]
+fn value_fill_uses_world_coordinates_and_preserves_cell_resources_and_opacity() {
+    let mut scene = Scene::new();
+    let axes = scene
+        .three_d_axes(&crate::ManimThreeDAxesOptions {
+            x_length: 12.0,
+            ..Default::default()
+        })
+        .unwrap();
+    let frame = axes.authored_frame().unwrap();
+    let colors = [Color::BLACK, Color::WHITE];
+    assert!(SurfaceColorScale::new(frame, 0, &colors, Some(&[1.0, 1.0])).is_err());
+    let scale = SurfaceColorScale::new(frame, 0, &colors, Some(&[1.0, 2.0])).unwrap();
+    let mut surface = scene
+        .surface_family(
+            flat_grid(),
+            SurfaceOptions {
+                fill_opacity: 0.5,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    surface
+        .world_affine(WorldAffineEdit::Shift(SemanticVec3::new(1.0, 0.0, 0.0)))
+        .unwrap();
+    let store = Rc::clone(scene.integration_store());
+    let before = store.borrow().geometry_resources().stats();
+    scene.set_surface_fill_by_value(&surface, &scale).unwrap();
+    let store = store.borrow();
+    assert_eq!(store.geometry_resources().stats(), before);
+    for leaf in store
+        .ordered_leaf_nodes(surface.family().node_id())
+        .unwrap()
+    {
+        let cell = store.semantic_object_state_checked(leaf).unwrap();
+        let value = if cell.surface_uv_cell().unwrap()[0] == 0 {
+            0.5
+        } else {
+            1.0
+        };
+        assert_eq!(
+            cell.style.fill,
+            Some(SemanticPaint::Solid(Color::rgba(value, value, value, 1.0)))
+        );
+        assert_eq!(cell.style.fill_opacity, 0.5);
+    }
+}
+
+#[test]
 fn surface_family_unlit_is_explicit_and_invalid_members_fail_atomically() {
     let mut scene = Scene::new();
     let surface = scene

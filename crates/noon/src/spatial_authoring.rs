@@ -11,7 +11,9 @@ use noon_geometry::{CairoSurfaceGrid, SurfaceGrid};
 use std::{rc::Rc, sync::Arc};
 
 mod mesh_creases;
+mod surface_color;
 pub(crate) use mesh_creases::polyhedron_sketch_options;
+pub use surface_color::SurfaceColorScale;
 
 /// Inert mesh constructor input. Generation/sampling happens once before admission;
 /// instance motion subsequently changes the ordinary effective world transform.
@@ -551,58 +553,6 @@ impl SurfaceFamily {
         self.family
     }
 
-    /// Reassign cell colors from retained UV roles in one atomic authored edit.
-    /// Use [`Scene::set_surface_checkerboard`] when publishing through a live owner.
-    pub fn set_fill_by_checkerboard(
-        &self,
-        colors: [Color; 2],
-        opacity: f64,
-    ) -> Result<(), AuthoringError> {
-        let transaction = self.prepare_checkerboard_transaction(colors, opacity)?;
-        transaction
-            .apply(&mut self.family.integration_store().borrow_mut())
-            .map(|_| ())
-            .map_err(AuthoringError::from)
-    }
-
-    pub(crate) fn prepare_checkerboard_transaction(
-        &self,
-        colors: [Color; 2],
-        opacity: f64,
-    ) -> Result<SemanticMutationTransaction, AuthoringError> {
-        validate_unit_interval("fill opacity", opacity)?;
-        let leaves = self
-            .family
-            .integration_store()
-            .borrow()
-            .ordered_leaf_nodes(self.family.node_id())
-            .map_err(AuthoringError::from)?;
-        let store = self.family.integration_store();
-        let borrowed = store.borrow();
-        let mut transaction = SemanticMutationTransaction::new();
-        for leaf in leaves {
-            let state = borrowed
-                .semantic_object_state_checked(leaf)
-                .map_err(AuthoringError::from)?;
-            let Some([u, v]) = state.surface_uv_cell() else {
-                continue;
-            };
-            validate_surface_leaf(&borrowed, state)?;
-            let previous = state.style.clone();
-            let mut style = previous.clone();
-            style.fill = Some(SemanticPaint::Solid(if (u % 2 + v % 2) % 2 == 0 {
-                colors[0]
-            } else {
-                colors[1]
-            }));
-            style.fill_opacity = opacity;
-            if style != previous {
-                transaction.replace_style(leaf, style);
-            }
-        }
-        Ok(transaction)
-    }
-
     pub fn set_style(&self, update: crate::StyleUpdate) -> Result<(), AuthoringError> {
         self.family.set_style(update)
     }
@@ -639,11 +589,11 @@ fn validate_unit_interval(name: &str, value: f64) -> Result<(), AuthoringError> 
     Ok(())
 }
 
-fn validate_surface_leaf(
-    store: &noon_core::SemanticStore,
+fn validate_surface_leaf<'a>(
+    store: &'a noon_core::SemanticStore,
     state: &SemanticObjectState,
-) -> Result<[usize; 2], AuthoringError> {
-    let cell = state.surface_uv_cell().ok_or(AuthoringError::Unsupported(
+) -> Result<&'a MeshResource, AuthoringError> {
+    state.surface_uv_cell().ok_or(AuthoringError::Unsupported(
         crate::UnsupportedAuthoringOperation::SurfaceCellRole,
     ))?;
     let Some(noon_core::StoredGeometry::Resource(handle)) = state.content.geometry() else {
@@ -668,7 +618,7 @@ fn validate_surface_leaf(
             crate::UnsupportedAuthoringOperation::SurfaceCellRole,
         ));
     }
-    Ok(cell)
+    Ok(mesh)
 }
 
 fn surface_mesh_options(
@@ -1258,21 +1208,6 @@ impl Scene {
                 publish(store, transaction).map(|_| ())
             })
         })
-    }
-
-    /// Atomically recolor a sampled Surface through the owning Scene. The same
-    /// prepared edit is used before and after execution starts.
-    pub fn set_surface_checkerboard(
-        &mut self,
-        surface: &SurfaceFamily,
-        colors: [Color; 2],
-        opacity: f64,
-    ) -> Result<(), AuthoringError> {
-        if !Rc::ptr_eq(self.integration_store(), surface.family.integration_store()) {
-            return Err(AuthoringError::ForeignStore);
-        }
-        let transaction = surface.prepare_checkerboard_transaction(colors, opacity)?;
-        self.apply_semantic_transaction(transaction).map(|_| ())
     }
 
     /// Initialize this Scene's one 3D camera before root content is attached.

@@ -144,6 +144,21 @@ fn rgba(channels: &[f64]) -> Result<Color, AuthoringFailure> {
     }
 }
 
+pub fn surface_color_scale(
+    frame: crate::ManimThreeDAxesFrame,
+    axis: usize,
+    colors: &[f64],
+    pivots: &[f64],
+) -> Result<crate::SurfaceColorScale, AuthoringFailure> {
+    crate::SurfaceColorScale::new(
+        frame,
+        axis,
+        &super::gradient_colors(colors)?,
+        (!pivots.is_empty()).then_some(pivots),
+    )
+    .map_err(Into::into)
+}
+
 fn sketch_stroke(roughness: f64, seed: u32) -> Result<noon_core::SketchStroke, AuthoringFailure> {
     noon_core::SketchStroke::new(roughness, seed).ok_or_else(|| {
         invalid(

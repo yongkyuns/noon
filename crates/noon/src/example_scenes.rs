@@ -115,6 +115,7 @@ pub mod special_camera_settings;
 pub mod specialized_geometry;
 pub mod sphere_sketch_silhouette;
 pub mod static_hold;
+pub mod surface_relief;
 pub mod svg_morph;
 #[cfg(all(feature = "native-text", feature = "bundled-fonts", feature = "latex"))]
 pub mod table;

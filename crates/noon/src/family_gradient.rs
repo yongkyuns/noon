@@ -5,7 +5,7 @@ use crate::{
 };
 use noon_core::{SemanticMutationTransaction, SemanticStyle};
 
-fn validate_colors(colors: &[Color]) -> Result<(), AuthoringError> {
+pub(crate) fn validate_colors(colors: &[Color]) -> Result<(), AuthoringError> {
     if colors.is_empty() {
         return Err(AuthoringError::EmptyColorGradient);
     }

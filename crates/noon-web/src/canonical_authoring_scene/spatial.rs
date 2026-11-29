@@ -7,6 +7,18 @@ use noon_core::SemanticVec3;
 use std::rc::Rc;
 
 impl CanonicalAuthoringScene {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn set_surface_fill_by_value(
+        &mut self,
+        surface: &noon::SurfaceFamily,
+        scale: &noon::SurfaceColorScale,
+    ) -> Result<(), AuthoringFailure> {
+        let running = self.requires_live_mutation_routing();
+        self.local_authoring_scene()?
+            .set_surface_fill_by_value(surface, scale)
+            .map_err(|error| AuthoringFailure::from_scene_mutation(error, running))
+    }
+
     pub(crate) fn set_surface_checkerboard(
         &mut self,
         surface: &noon::SurfaceFamily,

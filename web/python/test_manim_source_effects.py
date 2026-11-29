@@ -22,6 +22,12 @@ class SourceEffectsTests(unittest.TestCase):
                 self.assertEqual(source_execution_proof(source, auto_prepare_latex=True),
                                  {"admitted": True, "reason": None})
 
+    def test_value_colored_surface_prepares_only_for_a_closed_sampler_and_scale(self):
+        source = Path(__file__).with_name("examples").joinpath("surface_relief.py").read_text()
+        self.assertTrue(source_execution_proof(source)["admitted"])
+        self.assertFalse(source_execution_proof(source.replace("u * v", "height(u, v)"))["admitted"])
+        self.assertFalse(source_execution_proof(source.replace("(BLUE, -1.0)", "(BLUE, pivot())"))["admitted"])
+
     def test_arrow3d_prepares_with_finite_endpoints(self):
         source = dedent("""
             from noon import *

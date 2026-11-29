@@ -366,6 +366,37 @@ class Surface(_Mesh3D, _compat.Group):
             raise
         _attach_mesh_family(self, candidate, context)
 
+    def set_fill_by_value(self, axes, colorscale=None, axis=2):
+        """Color each UV face by its perimeter midpoint in the supplied axes."""
+        from _manim_plotting import ThreeDAxes, _owned
+        from _noon_spatial import _bulk
+
+        if colorscale is None:
+            return self
+        if not isinstance(axes, ThreeDAxes):
+            raise TypeError("axes must be a ThreeDAxes")
+        if isinstance(axis, bool) or not 0 <= _index(axis) <= 2:
+            raise ValueError("axis must be 0, 1, or 2")
+        values = tuple(colorscale)
+        pivots = ()
+        if values and isinstance(values[0], (tuple, list)) and len(values[0]) == 2:
+            if not all(isinstance(item, (tuple, list)) and len(item) == 2 for item in values):
+                raise ValueError("each color stop requires a color and pivot")
+            values, pivots = zip(*values)
+        colors = [_as_color("surface color", value) for value in values]
+        rgba = _bulk(v for c in colors for v in (c.red, c.green, c.blue, c.alpha))
+        pivots = _bulk(pivots)
+        family = getattr(self, "_semantic_family_handle", None)
+        if family is None:
+            raise NotImplementedError("per-cell colors require a sampled Surface family")
+        context = _group_target_context(self)
+        with _owned(axes._coordinate_frame()) as frame:
+            if context is None:
+                engine_call(family.setFillByValue, frame, _index(axis), rgba, pivots)
+            else:
+                engine_call(context.setSurfaceFillByValue, family, frame, _index(axis), rgba, pivots)
+        return self
+
     def set_fill_by_checkerboard(self, *colors, opacity=1):
         from _noon_spatial import _bulk
         if not colors:

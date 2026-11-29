@@ -411,6 +411,9 @@ impl From<AuthoringError> for AuthoringFailure {
             AuthoringError::NonFiniteDirection => {
                 Self::new("invalid_input", "authoring.non_finite_direction", message)
             }
+            AuthoringError::InvalidSurfaceColorScale => {
+                Self::new("invalid_input", "surface.invalid_color_scale", message)
+            }
             AuthoringError::EmptyColorGradient => {
                 Self::new("invalid_input", "authoring.empty_color_gradient", message)
             }

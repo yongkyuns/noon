@@ -592,6 +592,26 @@ impl WasmAuthoringMobjectHandle {
 
 #[wasm_bindgen]
 impl WasmAuthoringFamilyHandle {
+    #[wasm_bindgen(js_name = setFillByValue)]
+    pub fn set_fill_by_value(
+        &self,
+        frame: &crate::authoring_coordinates::WasmThreeDAxesFrame,
+        axis: usize,
+        colors: &[f64],
+        pivots: &[f64],
+    ) -> Result<(), JsValue> {
+        let scale =
+            input::surface_color_scale(frame.frame, axis, colors, pivots).map_err(js_error)?;
+        self.semantic_surface_family()?
+            .ok_or_else(|| {
+                invalid(
+                    "spatial.not_a_surface",
+                    "value coloring requires a Surface family",
+                )
+            })?
+            .set_fill_by_value(&scale)
+            .map_err(js_error)
+    }
     #[wasm_bindgen(js_name = setFillByCheckerboard)]
     pub fn set_fill_by_checkerboard(
         &mut self,

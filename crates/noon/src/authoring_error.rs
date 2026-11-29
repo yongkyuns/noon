@@ -251,6 +251,7 @@ pub enum AuthoringError {
     NonFiniteDirection,
     /// A color gradient requires at least one reference color.
     EmptyColorGradient,
+    InvalidSurfaceColorScale,
     /// A member-indexed family operation supplied a value vector of the wrong length.
     FamilyMemberValueCount {
         expected: usize,
@@ -445,6 +446,7 @@ impl std::fmt::Display for AuthoringError {
                 f.write_str("stroke_cap must be auto, round, butt, or square")
             }
             Self::NonFiniteDirection => f.write_str("direction must be finite"),
+            Self::InvalidSurfaceColorScale => f.write_str("surface colors require axis 0, 1 or 2 and one strictly increasing finite pivot per color"),
             Self::EmptyColorGradient => f.write_str("a color gradient requires at least one color"),
             Self::FamilyMemberValueCount { expected, actual } => write!(
                 f,

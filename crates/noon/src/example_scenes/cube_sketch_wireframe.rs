@@ -46,9 +46,17 @@ pub(super) fn orbit(
 }
 
 pub(super) fn orbit_between(
+    start: [f64; 2],
+    end: [f64; 2],
+    build: impl FnOnce(&mut Scene) -> Result<MobjectFamily, AuthoringError>,
+) -> Result<LiveProgram<CubeOrbit>, ScriptError> {
+    orbit_scene(start, end, |scene| Ok(build(scene)?))
+}
+
+pub(super) fn orbit_scene(
     [phi, theta]: [f64; 2],
     [end_phi, end_theta]: [f64; 2],
-    build: impl FnOnce(&mut Scene) -> Result<MobjectFamily, AuthoringError>,
+    build: impl FnOnce(&mut Scene) -> Result<MobjectFamily, ScriptError>,
 ) -> Result<LiveProgram<CubeOrbit>, ScriptError> {
     let mut scene = Scene::new();
     let start = ManimCamera3DProfile {

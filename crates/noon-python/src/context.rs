@@ -1119,6 +1119,31 @@ impl Context {
             .set_camera_profile(&target.handle, profile)
             .map_err(|error| engine_error(AuthoringFailure::from_scene_mutation(error, running)))
     }
+    #[pyo3(name = "setSurfaceFillByValue")]
+    fn set_surface_fill_by_value(
+        &mut self,
+        target: &crate::family::FamilyHandle,
+        frame: &crate::coordinates::ThreeDAxesObservation,
+        axis: usize,
+        colors: Vec<f64>,
+        pivots: Vec<f64>,
+    ) -> PyResult<()> {
+        self.available()?;
+        self.same_family_store(target)?;
+        let scale = noon::integration::spatial_input::surface_color_scale(
+            frame.frame,
+            axis,
+            &colors,
+            &pivots,
+        )
+        .map_err(engine_error)?;
+        let surface =
+            noon::SurfaceFamily::from_family(target.family.clone()).map_err(engine_error)?;
+        let running = self.has_execution();
+        self.scene
+            .set_surface_fill_by_value(&surface, &scale)
+            .map_err(|error| engine_error(AuthoringFailure::from_scene_mutation(error, running)))
+    }
     #[pyo3(name = "setSurfaceCheckerboard")]
     fn set_surface_checkerboard(
         &mut self,
