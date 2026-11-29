@@ -283,8 +283,9 @@ fn sampled_cell(t: f32) -> CairoGeometry {
     cell.span_p9_p6 = mix(cairo_source.span_p9_p6, cairo_target.span_p9_p6, t);
     cell.span_p3_p6 = mix(cairo_source.span_p3_p6, cairo_target.span_p3_p6, t);
     cell.center = mix(cairo_source.center, cairo_target.center, t);
-    for (var i=0u; i<u32(cairo_source.center.w); i++) {
-        cell.perimeter[i] = mix(cairo_source.perimeter[i],cairo_target.perimeter[i],t);
+    // A fixed bound lets FXC unroll writes to the local perimeter array.
+    for (var i = 0u; i < 16u; i++) {
+        cell.perimeter[i] = mix(cairo_source.perimeter[i], cairo_target.perimeter[i], t);
     }
     return cell;
 }
