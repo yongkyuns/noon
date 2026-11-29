@@ -1783,14 +1783,22 @@ Rust/Python and backend qualification in
 have their own qualification records in [#254](https://github.com/yongkyuns/noon/issues/254).
 The opaque indexed-mesh profile remains available without cell-family overhead.
 
+Noon-native point-lit meshes accumulate up to eight colored point lights in
+scene-row order. Moving a light updates its 32-byte uniform entry. Cairo
+materials use the position of the first scene light for their two-stop shading. `Arrow3D` shares the axial solid builder and keeps
+the shaft, shoulder and tip in one indexed resource.
+
 Sampled `Surface` cell families retain UV roles on ordinary semantic mesh
 objects. The default `shade_in_3d=True` path records Cairo-compatible endpoint
 appearance from the sampled parametric control points; `point_lit=True` selects
 the distinct Noon-native lighting profile, and `shade_in_3d=False` selects an
 unshaded mesh. Checkerboard color and opacity changes use one checked
 owner-routed transaction; family transforms reuse the shared world-affine
-operation. Surface borders derive immutable exterior triangle edges once and
-omit triangulation diagonals. Sampled Cairo cells retain four mapped perimeter
+operation. Scalar fills map each cell's midpoint through its authored axes and
+interpolate the palette there. `SurfaceMesh` samples an independent line grid
+on the surface triangles once. Each direction has its own line count and the
+grid has its own stroke and world pose. Surface borders derive immutable
+exterior triangle edges once and omit triangulation diagonals. Sampled Cairo cells retain four mapped perimeter
 cubics; their fills and borders share a bounded approximation of four chords
 per curved edge. Resource bounds retain the perimeter control hull so world
 bounds and depth ordering include the curves. The renderer derives these buffers

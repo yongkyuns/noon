@@ -2,11 +2,6 @@ struct Camera {
     view_projection: mat4x4<f32>,
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
-struct Lighting {
-    position_enabled: vec4<f32>,
-    color_intensity: vec4<f32>,
-};
-@group(0) @binding(1) var<uniform> lighting: Lighting;
 @group(0) @binding(2) var<uniform> boundary_metrics: vec4<f32>;
 
 struct VertexInput {
@@ -43,8 +38,12 @@ struct VertexOutput {
 }
 @fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     var result = input.color;
-    if input.point_lit > 0.5 && lighting.position_enabled.w > 0.5 {
-        let normal = stable_normalize(input.world_normal);
+    if input.point_lit <= 0.5 { return result; }
+    let normal = stable_normalize(input.world_normal);
+    if normal.w <= 0.5 { return result; }
+    for (var i = 0u; i < MAX_POINT_LIGHTS; i++) {
+        let lighting = lights[i];
+        if lighting.position_enabled.w == 0.0 { break; }
         // Scale the positions before subtraction as well, so opposite large
         // finite positions cannot overflow while computing the direction.
         let position_scale = max(
@@ -56,7 +55,7 @@ struct VertexOutput {
             toward_light = lighting.position_enabled.xyz / position_scale - input.world_position / position_scale;
         }
         let direction = stable_normalize(toward_light);
-        if normal.w > 0.5 && direction.w > 0.5 {
+        if direction.w > 0.5 {
             let cosine = dot(normal.xyz, direction.xyz);
             let cubic = cosine * cosine * cosine;
             var response = 0.25 * cubic;

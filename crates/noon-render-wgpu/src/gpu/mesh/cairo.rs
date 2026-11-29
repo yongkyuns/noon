@@ -115,6 +115,8 @@ impl Pipelines {
             label: Some("Noon retained Cairo face shader"),
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
+                    include_str!("../lighting.wgsl"),
+                    "\n",
                     include_str!("../mesh.wgsl"),
                     "\n",
                     include_str!("../spatial_math.wgsl"),

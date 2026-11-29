@@ -68,8 +68,9 @@ impl Pipelines {
             label: Some("Noon retained Cairo path shader"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
-                    "{}\n{}\n{}\n{}\n{}\n{}",
+                    "{}\n{}\n{}\n{}\n{}\n{}\n{}",
                     super::PATH_SHADER,
+                    include_str!("../lighting.wgsl"),
                     include_str!("../spatial_math.wgsl"),
                     include_str!("../cairo_lighting.wgsl"),
                     include_str!("../../polygon_coverage.wgsl"),

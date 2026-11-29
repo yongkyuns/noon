@@ -3,6 +3,8 @@
 //! already encoded/submitted work when resource references are dropped here.
 
 mod boundary;
+mod lighting;
+use lighting::{LightBuffer, LightUniform, MAX_POINT_LIGHTS};
 mod cairo;
 
 use super::spatial_path::{DrawId, SpatialPathError, SpatialPathGpuState};
@@ -46,7 +48,7 @@ pub enum SpatialPrepareError {
     TransparentMesh(usize),
     MeshStroke(usize),
     MissingPointLight,
-    MultiplePointLights,
+    TooManyPointLights { count: usize, limit: usize },
     PointLitMeshNeedsNormals(usize),
     MissingCairoAppearance(usize),
     SpatialPath(SpatialPathError),
@@ -73,18 +75,6 @@ struct Instance {
     normals: [[f32; 4]; 3],
     color: [f32; 4],
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-struct LightUniform {
-    position_enabled: [f32; 4],
-    color_intensity: [f32; 4],
-}
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct PointLight {
-    position: [f32; 3],
-    color_intensity: [f32; 4],
-}
-
 #[derive(Debug)]
 struct TriangleBuffers {
     vertices: wgpu::Buffer,
@@ -152,8 +142,7 @@ struct GpuState {
     stroke_capacity: usize,
     camera: wgpu::Buffer,
     camera_group: wgpu::BindGroup,
-    light: wgpu::Buffer,
-    light_value: Option<PointLight>,
+    light: LightBuffer,
     instances: wgpu::Buffer,
     instance_capacity: usize,
     depth: wgpu::TextureView,
@@ -167,8 +156,7 @@ pub(super) struct SpatialGpuState {
     gpu: Option<GpuState>,
     draws: BTreeMap<usize, Draw>,
     cameras: BTreeMap<usize, SemanticCamera3D>,
-    light_object: Option<usize>,
-    light: Option<PointLight>,
+    lights: BTreeMap<usize, LightUniform>,
     point_lit_draws: usize,
     meshes: HashMap<GeometryResourceHandle, ResidentMesh>,
     mesh_instances: BTreeMap<GeometryResourceHandle, InstanceRanges>,
@@ -289,6 +277,7 @@ impl SpatialGpuState {
                 .chain(self.draws.keys().copied())
                 .chain(self.paths.draw_indices())
                 .chain(self.cameras.keys().copied())
+                .chain(self.lights.keys().copied())
                 .collect()
         } else {
             changes
@@ -336,25 +325,12 @@ impl SpatialGpuState {
             )
             .map_err(SpatialPrepareError::SpatialPath)?;
         let mut cameras = self.cameras.clone(); // at most one admitted camera
-        let touched_existing_light = self
-            .light_object
-            .is_some_and(|index| indices.contains(&index));
-        let mut light_object = if touched_existing_light {
-            None
-        } else {
-            self.light_object
-        };
-        let mut point_light = if touched_existing_light {
-            None
-        } else {
-            self.light
-        };
+        let mut lights = std::borrow::Cow::Borrowed(&self.lights);
         let mut staged = Vec::new();
         for &index in &indices {
             cameras.remove(&index);
-            if light_object == Some(index) {
-                light_object = None;
-                point_light = None;
+            if lights.contains_key(&index) {
+                lights.to_mut().remove(&index);
             }
             let mut draw = None;
             if let Some(object) = frame.objects.get(index).filter(|_| frame.is_present(index)) {
@@ -384,33 +360,30 @@ impl SpatialGpuState {
                         return Err(SpatialPrepareError::InvalidWorld(index));
                     }
                     if spatial.point_light {
-                        if light_object.is_some() {
-                            return Err(SpatialPrepareError::MultiplePointLights);
-                        }
                         let color = object
                             .style
                             .fill
                             .ok_or(SpatialPrepareError::InvalidWorld(index))?;
                         let intensity = color.alpha * object.style.opacity * object.appearance;
-                        let light = PointLight {
-                            position: [
+                        let uniform = LightUniform {
+                            position_enabled: [
                                 spatial.world.translation.x as f32,
                                 spatial.world.translation.y as f32,
                                 spatial.world.translation.z as f32,
+                                1.0,
                             ],
                             color_intensity: [color.red, color.green, color.blue, intensity],
                         };
-                        if light
-                            .position
+                        if uniform
+                            .position_enabled
                             .iter()
-                            .chain(light.color_intensity.iter())
+                            .chain(uniform.color_intensity.iter())
                             .any(|value| !value.is_finite())
                             || !(0.0..=1.0).contains(&intensity)
                         {
                             return Err(SpatialPrepareError::InvalidWorld(index));
                         }
-                        light_object = Some(index);
-                        point_light = Some(light);
+                        lights.to_mut().insert(index, uniform);
                     } else if let Some(projection) = spatial.camera_projection {
                         let camera = SemanticCamera3D::new(
                             spatial.world.translation,
@@ -552,7 +525,13 @@ impl SpatialGpuState {
                 remaining_point_lit_draws += 1;
             }
         }
-        if remaining_point_lit_draws > 0 && point_light.is_none() {
+        if lights.len() > MAX_POINT_LIGHTS {
+            return Err(SpatialPrepareError::TooManyPointLights {
+                count: lights.len(),
+                limit: MAX_POINT_LIGHTS,
+            });
+        }
+        if remaining_point_lit_draws > 0 && lights.is_empty() {
             return Err(SpatialPrepareError::MissingPointLight);
         }
         let matrix = match cameras.values().next().copied() {
@@ -955,20 +934,8 @@ impl SpatialGpuState {
                     stats.camera_bytes += size_of_val(&matrix);
                 }
             }
-            if point_light != gpu.light_value {
-                let uniform =
-                    point_light.map_or_else(LightUniform::default, |light| LightUniform {
-                        position_enabled: [
-                            light.position[0],
-                            light.position[1],
-                            light.position[2],
-                            1.0,
-                        ],
-                        color_intensity: light.color_intensity,
-                    });
-                queue.write_buffer(&gpu.light, 0, bytemuck::bytes_of(&uniform));
-                stats.light_bytes = size_of::<LightUniform>();
-                gpu.light_value = point_light;
+            if initialize_gpu || matches!(lights, std::borrow::Cow::Owned(_)) {
+                stats.light_bytes = gpu.light.upload(queue, lights.values().copied());
             }
             let metrics = [
                 viewport[0] as f32,
@@ -1051,8 +1018,9 @@ impl SpatialGpuState {
                 }
             }
         }
-        self.light_object = light_object;
-        self.light = point_light;
+        if let std::borrow::Cow::Owned(next) = lights {
+            self.lights = next;
+        }
         self.point_lit_draws = remaining_point_lit_draws;
         self.viewport = viewport;
         self.camera_matrix = matrix;
@@ -1512,13 +1480,7 @@ impl GpuState {
             bytemuck::cast_slice(&[0.0_f32; 16]),
             wgpu::BufferUsages::UNIFORM,
         );
-        let light = create_buffer_with_data(
-            device,
-            queue,
-            Some("Noon effective spatial point light"),
-            bytemuck::bytes_of(&LightUniform::default()),
-            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        );
+        let light = LightBuffer::new(device, queue);
         let boundary_metrics = create_buffer_with_data(
             device,
             queue,
@@ -1540,7 +1502,7 @@ impl GpuState {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: light.as_entire_binding(),
+                    resource: light.buffer.as_entire_binding(),
                 },
             ],
         });
@@ -1553,6 +1515,8 @@ impl GpuState {
             label: Some("Noon retained mesh shader"),
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
+                    include_str!("lighting.wgsl"),
+                    "\n",
                     include_str!("mesh.wgsl"),
                     "\n",
                     include_str!("spatial_math.wgsl")
@@ -1580,7 +1544,6 @@ impl GpuState {
             camera,
             camera_group,
             light,
-            light_value: None,
             instances,
             instance_capacity: 0,
             depth: depth(device, viewport, 1),

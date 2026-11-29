@@ -388,11 +388,15 @@ fn build_lighting_scene_with_normals(
     store.add_semantic_family_member(root, surface_id).unwrap();
 
     let mut light_id = None;
-    for _ in 0..light_count {
+    for i in 0..light_count {
         let mut light = SemanticObjectState::new(StoredGeometry::Circle { radius: 0.0 });
         light.set_role(SemanticObjectRole::PointLight3D);
         light.transform.translation.z = 2.0;
-        light.style = opaque_style(Color::rgba(1.0, 0.0, 0.0, 1.0));
+        light.style = opaque_style(if i == 0 {
+            Color::rgba(1., 0., 0., 1.)
+        } else {
+            Color::rgba(0., 1., 0., 1.)
+        });
         let id = store.insert_semantic_object(light);
         store.add_semantic_family_member(root, id).unwrap();
         light_id.get_or_insert(id);
@@ -2545,12 +2549,57 @@ fn point_lit_mesh_uses_cubic_normal_response_and_light_only_updates() {
             Err(SpatialPrepareError::MissingPointLight)
         );
 
-        let mut multiple_lights = build_lighting_scene(SemanticSpatialMaterial::Unlit, 2, false);
-        let publication = multiple_lights.take_renderer_publication();
-        let mut multiple_renderer = GpuRenderer::new(&device, &queue, FORMAT);
+        let mut pair = build_lighting_scene(SemanticSpatialMaterial::PointLit, 2, true);
+        let mut pair_renderer = GpuRenderer::new(&device, &queue, FORMAT);
+        pair_renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+        let mut pair_preparer = FramePreparer::new();
+        let (initial, pixels) = render(
+            &device,
+            &queue,
+            &mut pair_renderer,
+            &mut pair_preparer,
+            &mut pair,
+            &target,
+        )
+        .unwrap();
+        let both = pixel(&pixels, WIDTH / 2, HEIGHT / 2);
+        assert_eq!(initial.light_bytes, 64);
+        assert_eq!(both, [lit_center[0], lit_center[0], 0, 255]);
+        pair.seek(0.5).unwrap();
+        let (moved, pixels) = render(
+            &device,
+            &queue,
+            &mut pair_renderer,
+            &mut pair_preparer,
+            &mut pair,
+            &target,
+        )
+        .unwrap();
+        assert_eq!(moved.light_bytes, 32);
+        assert_eq!(moved.geometry_bytes, 0);
         assert_eq!(
-            multiple_renderer.prepare_spatial(&device, &queue, &publication),
-            Err(SpatialPrepareError::MultiplePointLights)
+            pixel(&pixels, WIDTH / 2, HEIGHT / 2),
+            [moved_center[0], both[1], 0, 255]
+        );
+        pair.seek(0.0).unwrap();
+        let (_, pixels) = render(
+            &device,
+            &queue,
+            &mut pair_renderer,
+            &mut pair_preparer,
+            &mut pair,
+            &target,
+        )
+        .unwrap();
+        assert_eq!(pixel(&pixels, WIDTH / 2, HEIGHT / 2), both);
+        let mut over_limit = build_lighting_scene(SemanticSpatialMaterial::PointLit, 9, false);
+        assert_eq!(
+            GpuRenderer::new(&device, &queue, FORMAT).prepare_spatial(
+                &device,
+                &queue,
+                &over_limit.take_renderer_publication()
+            ),
+            Err(SpatialPrepareError::TooManyPointLights { count: 9, limit: 8 })
         );
     });
 }

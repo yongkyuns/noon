@@ -1,8 +1,3 @@
-struct Lighting {
-    position_enabled: vec4<f32>,
-    color_intensity: vec4<f32>,
-};
-@group(0) @binding(1) var<uniform> lighting: Lighting;
 @group(0) @binding(2) var<uniform> boundary_metrics: vec4<f32>;
 struct CairoPath {
     p0: vec4<f32>,
