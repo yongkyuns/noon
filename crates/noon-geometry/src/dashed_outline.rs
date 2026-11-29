@@ -118,7 +118,9 @@ pub fn dashed_outline_at_phase(
             };
             let mut offset = 0.0;
             while offset < length {
-                budget = budget.checked_sub(1).ok_or(DashedOutlineError::PieceLimit)?;
+                budget = budget
+                    .checked_sub(1)
+                    .ok_or(DashedOutlineError::PieceLimit)?;
                 let available = length - offset;
                 let piece = remaining.min(available);
                 let next = if piece == available {
