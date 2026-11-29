@@ -683,6 +683,103 @@ fn surface_family_retains_uv_roles_and_applies_defaults_and_atomic_checkerboard(
 }
 
 #[test]
+fn parameter_grid_matches_both_surface_representations_in_world_coordinates() {
+    let mut scene = Scene::new();
+    let mut family = scene
+        .surface_family(flat_grid(), SurfaceOptions::default())
+        .unwrap();
+    let mut transform = SemanticWorldTransform3D::IDENTITY;
+    transform.translation.z = 2.0;
+    family
+        .world_affine(WorldAffineEdit::Shift(transform.translation))
+        .unwrap();
+    let compact = scene
+        .mesh(MeshOptions::new(flat_grid().into_mesh_resource().unwrap()).with_transform(transform))
+        .unwrap();
+    let wire = |target: crate::MobjectTarget<'_>| {
+        target
+            .surface_mesh_options(Some(&scene), [4, 3], Color::GREEN, 2.0, 0.125)
+            .unwrap()
+    };
+    let a = wire(crate::MobjectTarget::Family(family.family()));
+    let b = wire(crate::MobjectTarget::Object(&compact));
+    assert_eq!(a.geometry, b.geometry);
+    assert_eq!(a.geometry.topology(), noon_core::MeshTopology::Lines);
+    assert!(a.geometry.positions().iter().all(|p| p.z == 2.125));
+    assert_eq!(a.style.fill, None);
+    assert_eq!(a.style.stroke, Some(SemanticPaint::Solid(Color::GREEN)));
+}
+
+#[test]
+fn value_fill_uses_world_coordinates_and_preserves_cell_resources_and_opacity() {
+    let mut scene = Scene::new();
+    let axes = scene
+        .three_d_axes(&crate::ManimThreeDAxesOptions {
+            x_length: 12.0,
+            ..Default::default()
+        })
+        .unwrap();
+    let frame = axes.authored_frame().unwrap();
+    let colors = [Color::BLACK, Color::WHITE];
+    assert!(SurfaceColorScale::new(frame, 0, &colors, Some(&[1.0, 1.0])).is_err());
+    let scale = SurfaceColorScale::new(frame, 0, &colors, Some(&[1.0, 2.0])).unwrap();
+    let mut surface = scene
+        .surface_family(
+            flat_grid(),
+            SurfaceOptions {
+                fill_opacity: 0.5,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    surface
+        .world_affine(WorldAffineEdit::Shift(SemanticVec3::new(1.0, 0.0, 0.0)))
+        .unwrap();
+    let store = Rc::clone(scene.integration_store());
+    let before = store.borrow().geometry_resources().stats();
+    scene.set_surface_fill_by_value(&surface, &scale).unwrap();
+    assert_eq!(store.borrow().geometry_resources().stats(), before);
+    // The compact grid keeps one texture shared by all cells. Sampling along V
+    // distinguishes the top-first raster rows from the mesh parameter order.
+    let compact = scene
+        .mesh(MeshOptions::new(flat_grid().into_mesh_resource().unwrap()))
+        .unwrap();
+    let y_scale = SurfaceColorScale::new(frame, 1, &colors, Some(&[0., 1.])).unwrap();
+    scene
+        .set_mesh_surface_fill_by_value(&compact, &y_scale)
+        .unwrap();
+    let state = compact.state().unwrap();
+    let paint = state.style.fill.as_ref().unwrap().as_image().unwrap();
+    assert_eq!(paint.sampling(), noon_core::RasterImageSampling::Nearest);
+    let pixels = store
+        .borrow()
+        .raster_image_resources()
+        .get(paint.resource())
+        .unwrap()
+        .rgba8()
+        .to_vec();
+    assert!(pixels[0] > pixels[8]);
+    assert_eq!(&pixels[..4], &pixels[4..8]);
+    let store = store.borrow();
+    for leaf in store
+        .ordered_leaf_nodes(surface.family().node_id())
+        .unwrap()
+    {
+        let cell = store.semantic_object_state_checked(leaf).unwrap();
+        let value = if cell.surface_uv_cell().unwrap()[0] == 0 {
+            0.5
+        } else {
+            1.0
+        };
+        assert_eq!(
+            cell.style.fill,
+            Some(SemanticPaint::Solid(Color::rgba(value, value, value, 1.0)))
+        );
+        assert_eq!(cell.style.fill_opacity, 0.5);
+    }
+}
+
+#[test]
 fn surface_family_unlit_is_explicit_and_invalid_members_fail_atomically() {
     let mut scene = Scene::new();
     let surface = scene
@@ -916,6 +1013,95 @@ fn assert_vec3_near(actual: SemanticVec3, expected: SemanticVec3) {
         (actual.z - expected.z).abs() < 1e-12,
         "{actual:?} != {expected:?}"
     );
+}
+
+#[test]
+fn mesh_transform_admission_checks_both_fill_alpha_and_object_opacity() {
+    let mut scene = Scene::new();
+    for (alpha, opacity) in [(1., 1.), (0.5, 1.), (1., 0.5)] {
+        let style = SemanticStyle {
+            fill: Some(SemanticPaint::Solid(Color::rgba(1., 1., 1., alpha))),
+            object_opacity: opacity,
+            ..SemanticStyle::default()
+        };
+        let a = scene.mesh(cube().with_style(style.clone())).unwrap();
+        let b = scene.mesh(cube().with_style(style)).unwrap();
+        assert_eq!(
+            scene
+                .can_ordinary_transform_to(&a, &b, AnimationOptions::new())
+                .unwrap(),
+            alpha == 1. && opacity == 1.
+        );
+    }
+}
+
+#[test]
+fn displayed_mesh_picking_and_world_center_follow_a_morph_in_both_seek_directions() {
+    let mut scene = Scene::new();
+    let sheet = |x| {
+        let grid = UvSurfacePlan::new([-0.25, 0.25], [-0.25, 0.25], [1, 1])
+            .unwrap()
+            .sample(|u, v| SurfaceSample::position(SemanticVec3::new(x + u, v, 0.)))
+            .unwrap();
+        MeshOptions::new(grid.into_mesh_resource().unwrap())
+    };
+    let source = scene.mesh(sheet(-1.)).unwrap();
+    let target = scene.mesh(sheet(1.)).unwrap();
+    scene.add(&source).unwrap();
+    let animation = scene
+        .declare_transform_to(
+            &source,
+            &target,
+            AnimationOptions::new()
+                .run_time(1.)
+                .rate_func(RateFunction::Linear),
+        )
+        .unwrap();
+    let root = scene
+        .declare_animation(
+            noon_core::SemanticAnimationIntent::Composition {
+                kind: noon_core::SemanticAnimationCompositionKind::Parallel,
+                children: vec![animation.node_id()],
+            },
+            AnimationOptions::new(),
+        )
+        .unwrap();
+    let mut session = scene.execution_session().unwrap();
+    session
+        .activate_animation_segment(
+            &mut scene.integration_store().borrow_mut(),
+            root.node_id(),
+            AnimationOptions::new(),
+        )
+        .unwrap();
+    let id = session.execution_object_id(source.node_id()).unwrap();
+    scene.install_execution(session);
+    let mut view = camera();
+    view.projection = SemanticProjection3D::Orthographic {
+        height: 4.,
+        near: 0.1,
+        far: 10.,
+    };
+    let mut cache = crate::SpatialPickCache::default();
+    for time in [0.25, 0.75, 0.25] {
+        let session = scene.running_execution_mut().unwrap();
+        session.seek(time).unwrap();
+        let displayed = cache
+            .capture(&session.take_renderer_publication(), Some(view), false)
+            .unwrap();
+        let x = 2. * time - 1.;
+        assert_vec3_near(
+            scene.effective_world_center(&source).unwrap(),
+            SemanticVec3::new(x, 0., 0.),
+        );
+        let grid = crate::MobjectTarget::Object(&source)
+            .surface_mesh_options(Some(&scene), [2, 2], Color::WHITE, 0.1, 0.)
+            .unwrap();
+        assert_eq!(grid.geometry.bounds().min.x, x - 0.25);
+        let hit = |x: f64| displayed.pick(noon_core::Vec2::new((0.5 + x / 4.) as f32, 0.5), 1.);
+        assert_eq!(hit(x), Some(id));
+        assert_eq!(hit(-x), None);
+    }
 }
 
 #[test]

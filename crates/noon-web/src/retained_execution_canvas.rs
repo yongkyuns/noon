@@ -1089,15 +1089,18 @@ mod wasm {
                 .ok_or_else(|| js_message("retained execution renderer has no frame snapshot"))?;
             let spatial_upload = self
                 .renderer
-                .prepare_spatial_with_resources(
+                .prepare_spatial_frame(
                     &self.device,
                     &self.queue,
                     self.mirror.publication_context(),
                     installed_frame,
                     &self.pending_changes,
-                    resources.geometries(),
-                    resources.texts(),
-                    resources.fonts(),
+                    noon_render_wgpu::SpatialResources {
+                        geometries: resources.geometries(),
+                        texts: resources.texts(),
+                        fonts: resources.fonts(),
+                        images: Some(resources.images()),
+                    },
                     self.mirror.painter_order(),
                 )
                 .map_err(js_error)?;

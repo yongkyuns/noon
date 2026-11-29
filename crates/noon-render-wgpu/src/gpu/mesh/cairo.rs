@@ -2,7 +2,7 @@
 //! instances keep their existing layouts; one immutable uniform is shared by
 //! every Cairo instance of the resource.
 
-use super::{create_buffer_with_data, pipeline, PipelineKind, SpatialPrepareError};
+use super::{create_buffer_with_data, PipelineCache, PipelineKind, SpatialPrepareError};
 use bytemuck::{Pod, Zeroable};
 use noon_core::{CairoSurfaceAppearance, SemanticVec3};
 
@@ -81,12 +81,123 @@ impl Uniform {
     }
 }
 
+pub(super) struct PreparedCell {
+    endpoints: [Uniform; 2],
+    pub(super) count: u32,
+}
+
+#[derive(Debug)]
+pub(super) struct ResidentCell {
+    endpoints: [wgpu::BindGroup; 2],
+    pub(super) count: u32,
+}
+
+impl PreparedCell {
+    pub(super) fn new(
+        cells: &[noon_core::CairoCellEndpoint; 2],
+    ) -> Result<Self, SpatialPrepareError> {
+        let controls = cells
+            .each_ref()
+            .map(|c| c.appearance.boundary_controls.expect("validated cell"));
+        let segments = std::array::from_fn(|i| {
+            (0..2)
+                .map(|e| {
+                    super::boundary::segment_count(
+                        cells[e].positions[i],
+                        Some(controls[e][i]),
+                        cells[e].positions[(i + 1) % 4],
+                    )
+                })
+                .max()
+                .unwrap()
+        });
+        let endpoint = |e: usize| {
+            let cell = &cells[e];
+            let corners = cell.positions.map(|p| super::Vertex {
+                position: [p.x as f32, p.y as f32, p.z as f32],
+                normal: [0.; 3],
+            });
+            let fill =
+                super::boundary::sampled_fill(&cell.positions, controls[e], &corners, segments)?;
+            Uniform::lower(
+                &cell.appearance,
+                &cell.positions,
+                &fill.vertices,
+                fill.planar_proxy,
+            )
+        };
+        Ok(Self {
+            endpoints: [endpoint(0)?, endpoint(1)?],
+            count: segments.iter().sum(),
+        })
+    }
+    pub(super) fn retain(
+        self,
+        pipelines: &Pipelines,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> ResidentCell {
+        ResidentCell {
+            endpoints: self.endpoints.map(|v| pipelines.retain(device, queue, v)),
+            count: self.count,
+        }
+    }
+    pub(super) const BYTES: usize = size_of::<[Uniform; 2]>();
+}
+
+impl ResidentCell {
+    pub(super) fn draw<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        gpu: &'a super::GpuState,
+        samples: u32,
+        kind: PipelineKind,
+        instance: u32,
+    ) {
+        let boundary = matches!(kind, PipelineKind::CairoMorphBoundary);
+        self.draw_layer(
+            pass,
+            gpu,
+            samples,
+            kind,
+            instance,
+            super::Layer::Paint,
+            0..self.count * if boundary { 6 } else { 3 },
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw_layer<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        gpu: &'a super::GpuState,
+        samples: u32,
+        kind: PipelineKind,
+        instance: u32,
+        layer: super::Layer,
+        range: std::ops::Range<u32>,
+    ) {
+        let pipelines = gpu.cairo.as_ref().expect("resident Cairo cell");
+        let boundary = matches!(kind, PipelineKind::CairoMorphBoundary);
+        pass.set_pipeline(pipelines.morph(gpu).layer(samples, kind, layer));
+        pass.set_bind_group(0, &gpu.camera_group, &[]);
+        pass.set_bind_group(1, &self.endpoints[0], &[]);
+        pass.set_bind_group(2, &self.endpoints[1], &[]);
+        let instances = if boundary {
+            gpu.stroke_instances.as_ref().expect("stroked cell")
+        } else {
+            &gpu.instances
+        };
+        pass.set_vertex_buffer(1, instances.slice(..));
+        pass.draw(range, instance..instance + 1);
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Pipelines {
     appearance_layout: wgpu::BindGroupLayout,
-    opaque: [wgpu::RenderPipeline; 2],
-    transparent: [wgpu::RenderPipeline; 2],
-    boundary: [wgpu::RenderPipeline; 2],
+    pub(super) variants: PipelineCache,
+    morph: std::sync::OnceLock<PipelineCache>,
 }
 
 impl Pipelines {
@@ -117,6 +228,9 @@ impl Pipelines {
             label: Some("Noon retained Cairo face shader"),
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
+                    include_str!("../lighting.wgsl"),
+                    "\n",
+                    include_str!("../layer.wgsl"),
                     include_str!("../mesh.wgsl"),
                     "\n",
                     include_str!("../spatial_math.wgsl"),
@@ -130,17 +244,33 @@ impl Pipelines {
                 .into(),
             ),
         });
-        let make = |transparent, kind| {
-            [1, 4].map(|samples| {
-                pipeline(device, &layout, &shader, format, samples, transparent, kind)
-            })
-        };
         Self {
+            morph: Default::default(),
             appearance_layout,
-            opaque: make(false, PipelineKind::CairoMesh),
-            transparent: make(true, PipelineKind::CairoMesh),
-            boundary: make(true, PipelineKind::CairoBoundary),
+            variants: PipelineCache::new(device, layout, shader, format),
         }
+    }
+
+    fn morph(&self, gpu: &super::GpuState) -> &PipelineCache {
+        self.morph.get_or_init(|| {
+            let layout = gpu
+                .device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Noon paired Cairo cell"),
+                    bind_group_layouts: &[
+                        Some(&gpu.camera_layout),
+                        Some(&self.appearance_layout),
+                        Some(&self.appearance_layout),
+                    ],
+                    immediate_size: 0,
+                });
+            PipelineCache::new(
+                &gpu.device,
+                layout,
+                self.variants.shader.clone(),
+                gpu.format,
+            )
+        })
     }
 
     pub(super) fn retain(
@@ -166,20 +296,8 @@ impl Pipelines {
         })
     }
 
-    pub(super) fn select(
-        &self,
-        sample_count: u32,
-        transparent: bool,
-        boundary: bool,
-    ) -> &wgpu::RenderPipeline {
-        let index = usize::from(sample_count != 1);
-        if boundary {
-            &self.boundary[index]
-        } else if transparent {
-            &self.transparent[index]
-        } else {
-            &self.opaque[index]
-        }
+    pub(super) fn select(&self, sample_count: u32, kind: PipelineKind) -> &wgpu::RenderPipeline {
+        self.variants.select(sample_count, kind)
     }
 }
 

@@ -387,7 +387,9 @@ impl EffectiveBoundsBasis {
             Some(GeometryRef::Line { start, end }) => {
                 noon_core::Rect::from_points([*start, *end]).map(Self::Rect)
             }
-            Some(GeometryRef::VectorPath(_) | GeometryRef::External(_)) => None,
+            Some(
+                GeometryRef::VectorPath(_) | GeometryRef::External(_) | GeometryRef::MeshMorph(_),
+            ) => None,
             None => text_bounds.map(Self::Rect),
         }
     }

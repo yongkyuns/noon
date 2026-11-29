@@ -388,11 +388,15 @@ fn build_lighting_scene_with_normals(
     store.add_semantic_family_member(root, surface_id).unwrap();
 
     let mut light_id = None;
-    for _ in 0..light_count {
+    for i in 0..light_count {
         let mut light = SemanticObjectState::new(StoredGeometry::Circle { radius: 0.0 });
         light.set_role(SemanticObjectRole::PointLight3D);
         light.transform.translation.z = 2.0;
-        light.style = opaque_style(Color::rgba(1.0, 0.0, 0.0, 1.0));
+        light.style = opaque_style(if i == 0 {
+            Color::rgba(1., 0., 0., 1.)
+        } else {
+            Color::rgba(0., 1., 0., 1.)
+        });
         let id = store.insert_semantic_object(light);
         store.add_semantic_family_member(root, id).unwrap();
         light_id.get_or_insert(id);
@@ -2545,12 +2549,57 @@ fn point_lit_mesh_uses_cubic_normal_response_and_light_only_updates() {
             Err(SpatialPrepareError::MissingPointLight)
         );
 
-        let mut multiple_lights = build_lighting_scene(SemanticSpatialMaterial::Unlit, 2, false);
-        let publication = multiple_lights.take_renderer_publication();
-        let mut multiple_renderer = GpuRenderer::new(&device, &queue, FORMAT);
+        let mut pair = build_lighting_scene(SemanticSpatialMaterial::PointLit, 2, true);
+        let mut pair_renderer = GpuRenderer::new(&device, &queue, FORMAT);
+        pair_renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+        let mut pair_preparer = FramePreparer::new();
+        let (initial, pixels) = render(
+            &device,
+            &queue,
+            &mut pair_renderer,
+            &mut pair_preparer,
+            &mut pair,
+            &target,
+        )
+        .unwrap();
+        let both = pixel(&pixels, WIDTH / 2, HEIGHT / 2);
+        assert_eq!(initial.light_bytes, 64);
+        assert_eq!(both, [lit_center[0], lit_center[0], 0, 255]);
+        pair.seek(0.5).unwrap();
+        let (moved, pixels) = render(
+            &device,
+            &queue,
+            &mut pair_renderer,
+            &mut pair_preparer,
+            &mut pair,
+            &target,
+        )
+        .unwrap();
+        assert_eq!(moved.light_bytes, 32);
+        assert_eq!(moved.geometry_bytes, 0);
         assert_eq!(
-            multiple_renderer.prepare_spatial(&device, &queue, &publication),
-            Err(SpatialPrepareError::MultiplePointLights)
+            pixel(&pixels, WIDTH / 2, HEIGHT / 2),
+            [moved_center[0], both[1], 0, 255]
+        );
+        pair.seek(0.0).unwrap();
+        let (_, pixels) = render(
+            &device,
+            &queue,
+            &mut pair_renderer,
+            &mut pair_preparer,
+            &mut pair,
+            &target,
+        )
+        .unwrap();
+        assert_eq!(pixel(&pixels, WIDTH / 2, HEIGHT / 2), both);
+        let mut over_limit = build_lighting_scene(SemanticSpatialMaterial::PointLit, 9, false);
+        assert_eq!(
+            GpuRenderer::new(&device, &queue, FORMAT).prepare_spatial(
+                &device,
+                &queue,
+                &over_limit.take_renderer_publication()
+            ),
+            Err(SpatialPrepareError::TooManyPointLights { count: 9, limit: 8 })
         );
     });
 }
@@ -3111,6 +3160,308 @@ fn cairo_concave_planar_proxy_preserves_sloped_depth() {
 }
 
 #[test]
+fn mesh_texture_maps_surface_parameters_and_keeps_pixels_resident_across_pose_edits() {
+    pollster::block_on(async {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = instance.request_adapter(&Default::default()).await else {
+            return;
+        };
+        let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+        let target = Target::new(&device);
+        for (explicit, translucent) in [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
+            renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+            let mut text = renderer.create_retained_text_state(&device, &queue);
+            let mut preparer = RetainedFramePreparer::new();
+            let (mut store, original, _) =
+                cairo_boundary_test_store(false, false, false, true, None);
+            store.detach_semantic_object(original).unwrap();
+            // Unit U points to the right and unit V upwards. Image rows start at the top.
+            let mesh = MeshResource::new(
+                vec![
+                    SemanticVec3::new(-1., -1., 0.),
+                    SemanticVec3::new(-1., 1., 0.),
+                    SemanticVec3::new(1., -1., 0.),
+                    SemanticVec3::new(1., 1., 0.),
+                ],
+                None,
+                vec![0, 2, 1, 2, 3, 1],
+            )
+            .unwrap()
+            .with_grid_cells([1, 1])
+            .unwrap();
+            let mesh = if explicit {
+                mesh.with_uvs(vec![[1., 0.], [1., 1.], [0., 0.], [0., 1.]])
+                    .unwrap()
+            } else {
+                mesh
+            };
+            if translucent {
+                let points = mesh
+                    .positions()
+                    .iter()
+                    .map(|p| SemanticVec3::new(2. * p.x, 2. * p.y, p.x))
+                    .collect();
+                let crossing = store.insert_geometry_mesh(
+                    MeshResource::new(points, None, mesh.indices().to_vec()).unwrap(),
+                );
+                let mut state = SemanticObjectState::new(StoredGeometry::Resource(crossing));
+                state.style = opaque_style(Color::rgba(1., 1., 1., 0.5));
+                attach(&mut store, state);
+            }
+            let geometry = store.insert_geometry_mesh(mesh);
+            let mut colors = [
+                [241, 10, 82, 255],
+                [21, 248, 9, 255],
+                [78, 16, 249, 255],
+                [250, 236, 20, 255],
+            ];
+            if translucent {
+                colors[1][3] = 128;
+                colors[2][3] = 0;
+            }
+            let node = store
+                .with_raster_image_rgba8(2, 2, colors.concat(), |store, handle| {
+                    let mut panel = SemanticObjectState::new(StoredGeometry::Resource(geometry));
+                    panel.style = opaque_style(Color::WHITE);
+                    panel.style.fill = Some(SemanticPaint::Image(std::sync::Arc::new(
+                        noon_core::ImagePaint::new(
+                            handle,
+                            noon_core::ImageMapping::default(),
+                            noon_core::RasterImageSampling::Nearest,
+                        ),
+                    )));
+                    Ok::<_, noon_core::RasterImageResourceError>(attach(store, panel))
+                })
+                .unwrap();
+            let mut index = SemanticExecutionIndex::new();
+            let (compiled, _) = lower_semantic_execution(&store, &mut index)
+                .unwrap()
+                .into_parts();
+            let mut scene = SceneInstance::new(compiled);
+            for (step, shift) in [0., 0.25, 0.].into_iter().enumerate() {
+                let mut pose = SemanticWorldTransform3D::IDENTITY;
+                pose.translation.x = shift;
+                scene
+                    .apply_execution_patch(&ExecutionPatch::SetSemanticTransform {
+                        object: index.execution_object_id(node).unwrap(),
+                        transform: pose.into(),
+                    })
+                    .unwrap();
+                let publication = scene.take_renderer_publication();
+                let spatial = renderer
+                    .prepare_spatial(&device, &queue, &publication)
+                    .unwrap();
+                let frame = preparer
+                    .prepare_publication(
+                        &device,
+                        &publication,
+                        TextDeviceMetrics::uniform(1.).unwrap(),
+                    )
+                    .unwrap();
+                let upload = renderer.upload_retained(&device, &queue, &frame, &mut text);
+                assert_eq!(
+                    upload.images.pixel_bytes_uploaded,
+                    if step == 0 { 16 } else { 0 }
+                );
+                if step > 0 && !translucent {
+                    assert_eq!(spatial.geometry_bytes, 0);
+                }
+                let mut encoder = device.create_command_encoder(&Default::default());
+                renderer
+                    .encode_retained(
+                        &mut encoder,
+                        &target.view,
+                        &frame,
+                        &text,
+                        wgpu::Color::BLACK,
+                        None,
+                    )
+                    .unwrap();
+                let image = target.read(&device, &queue, encoder);
+                let dx = (shift * 32.) as u32;
+                let expected = if explicit {
+                    [colors[1], colors[0], colors[3], colors[2]]
+                } else {
+                    colors
+                };
+                for ((x, y), color) in [(48, 48), (80, 48), (48, 80), (80, 80)]
+                    .into_iter()
+                    .zip(expected)
+                {
+                    let actual = pixel(&image, x + dx, y);
+                    if translucent {
+                        let alpha = f32::from(color[3]) / 255.;
+                        for i in 0..3 {
+                            let sample = f32::from(color[i]) * alpha;
+                            let expected = if x + dx < 64 {
+                                sample + 127.5 * (1. - alpha)
+                            } else {
+                                127.5 + sample * 0.5
+                            };
+                            assert!(
+                                actual[i].abs_diff(expected.round() as u8) <= 1,
+                                "pixel {x},{y}: {actual:?} expected channel {i}={expected}"
+                            );
+                        }
+                    } else {
+                        assert_eq!(actual, color);
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn crossing_wire_uses_pixel_depth_at_opaque_cairo_faces_and_their_shared_seam() {
+    pollster::block_on(async {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = instance.request_adapter(&Default::default()).await else {
+            return;
+        };
+        let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+        let target = Target::new(&device);
+        let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
+        renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+        renderer.set_camera(
+            &queue,
+            Camera2D::new(noon_core::Vec2::ZERO, noon_core::Vec2::new(4., 4.)).unwrap(),
+        );
+        let (mut store, original, _) = cairo_boundary_test_store(false, false, false, true, None);
+        let mut cell = store
+            .semantic_object_state_checked(original)
+            .unwrap()
+            .clone();
+        cell.style = opaque_style(Color::WHITE);
+        store.detach_semantic_object(original).unwrap();
+        for x in [-0.5, 0.5] {
+            cell.transform.translation.x = x + 0.5 / 32.;
+            attach(&mut store, cell.clone());
+        }
+        // The first segment crosses the plane. The second is in front of the
+        // shared subpixel seam. They share one mesh and hence one sorting center.
+        let mesh = MeshResource::indexed(
+            noon_core::MeshTopology::Lines,
+            vec![
+                SemanticVec3::new(-1., 0., -0.5),
+                SemanticVec3::new(1., 0., 0.5),
+                SemanticVec3::new(-1., 0.25, 0.1),
+                SemanticVec3::new(1., 0.25, 0.1),
+            ],
+            None,
+            vec![0, 1, 2, 3],
+        )
+        .unwrap();
+        let handle = store.insert_geometry_mesh(mesh);
+        let mut wire = SemanticObjectState::new(StoredGeometry::Resource(handle));
+        wire.style = SemanticStyle {
+            fill: None,
+            stroke: Some(SemanticPaint::Solid(Color::RED)),
+            stroke_width: 0.15,
+            ..Default::default()
+        };
+        attach(&mut store, wire);
+        let (compiled, _) = lower_semantic_execution(&store, &mut SemanticExecutionIndex::new())
+            .unwrap()
+            .into_parts();
+        let (_, pixels) = render(
+            &device,
+            &queue,
+            &mut renderer,
+            &mut FramePreparer::new(),
+            &mut SceneInstance::new(compiled),
+            &target,
+        )
+        .unwrap();
+        let red =
+            [Color::RED.red, Color::RED.green, Color::RED.blue].map(|c| (c * 255.).round() as u8);
+        assert_eq!(pixel(&pixels, 48, 64), [255; 4], "far part is hidden");
+        assert_eq!(pixel(&pixels, 80, 64)[..3], red, "near part stays visible");
+        assert_eq!(
+            pixel(&pixels, 64, 56)[..3],
+            red,
+            "near wire covers the seam"
+        );
+    });
+}
+
+#[test]
+fn deforming_cairo_cell_matches_independently_sampled_curvature_and_stroke() {
+    pollster::block_on(async {
+        let gpu = wgpu::Instance::default();
+        let Ok(adapter) = gpu.request_adapter(&Default::default()).await else {
+            return;
+        };
+        let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+        let target = Target::new(&device);
+        let cell = |bottom| {
+            let (store, node, _) =
+                cairo_boundary_test_store(true, false, true, false, Some([bottom, 0.5]));
+            let StoredGeometry::Resource(handle) = store
+                .semantic_object_state_checked(node)
+                .unwrap()
+                .content
+                .geometry()
+                .unwrap()
+            else {
+                panic!("cell resource")
+            };
+            let Some(noon_core::GeometryResource::Mesh(mesh)) =
+                store.geometry_resources().get(handle)
+            else {
+                panic!("cell mesh")
+            };
+            let mut index = SemanticExecutionIndex::new();
+            let (scene, _) = lower_semantic_execution(&store, &mut index)
+                .unwrap()
+                .into_parts();
+            (
+                SceneInstance::new(scene),
+                index.execution_object_id(node).unwrap(),
+                mesh.clone(),
+            )
+        };
+        let (mut scene, id, start) = cell(-0.5);
+        let (_, _, end) = cell(-1.5);
+        let (mut reference, _, _) = cell(-1.);
+        let pair = noon_core::MeshMorph::between(&start, &end).unwrap();
+        scene
+            .apply_execution_patch(&ExecutionPatch::AddTrack(TrackDefinition {
+                id: TrackId::new(1),
+                object: id,
+                property: Property::Morph,
+                values: TrackValues::PreparedMorph {
+                    from: 0.,
+                    to: 1.,
+                    geometry: noon_core::GeometryRef::MeshMorph(std::sync::Arc::new(pair)),
+                    render_frame: None,
+                    source_transform: noon_core::Transform2D::IDENTITY,
+                },
+                timing: TrackTiming::new(0., 1., RateFunction::Linear),
+                time_map: CompositionTimeMap::identity(),
+            }))
+            .unwrap();
+        let renderer = || {
+            let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
+            renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+            (renderer, FramePreparer::new())
+        };
+        let (mut r, mut p) = renderer();
+        let (_, expected) =
+            render(&device, &queue, &mut r, &mut p, &mut reference, &target).unwrap();
+        let (mut r, mut p) = renderer();
+        let (_, initial) = render(&device, &queue, &mut r, &mut p, &mut scene, &target).unwrap();
+        scene.seek(0.5).unwrap();
+        let (stats, actual) = render(&device, &queue, &mut r, &mut p, &mut scene, &target).unwrap();
+        assert_eq!(stats.geometry_bytes, 0);
+        assert_ne!(initial, actual);
+        assert!(actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1));
+    });
+}
+
+#[test]
 fn adjacent_cairo_cells_blend_independent_pixel_coverage_without_reupload() {
     pollster::block_on(async {
         let instance = wgpu::Instance::default();
@@ -3475,6 +3826,77 @@ fn mesh_fill_and_stroke_changes_preserve_residency_atomically() {
 }
 
 #[test]
+fn mesh_deformation_crosses_a_depth_occluder_and_scrubs_without_geometry_uploads() {
+    pollster::block_on(async {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = instance.request_adapter(&Default::default()).await else {
+            return;
+        };
+        let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+        let target = Target::new(&device);
+        let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
+        renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+        let mut preparer = FramePreparer::new();
+        let (mut scene, index, near, _, _) = build_scene(false, true, false);
+        for id in [0, 1] {
+            scene
+                .apply_execution_patch(&ExecutionPatch::RemoveTrack(TrackId::new(id)))
+                .unwrap();
+        }
+        let start = mesh();
+        let mut points = start.positions().to_vec();
+        // The left corner crosses behind the fixed blue triangle; the right stays in front.
+        points[0].z = -4.;
+        let end = MeshResource::new(points, None, start.indices().to_vec()).unwrap();
+        let pair = noon_core::MeshMorph::between(&start, &end).unwrap();
+        scene
+            .apply_execution_patch(&ExecutionPatch::AddTrack(TrackDefinition {
+                id: TrackId::new(2),
+                object: index.execution_object_id(near).unwrap(),
+                property: Property::Morph,
+                values: TrackValues::PreparedMorph {
+                    from: 0.,
+                    to: 1.,
+                    geometry: noon_core::GeometryRef::MeshMorph(std::sync::Arc::new(pair)),
+                    render_frame: None,
+                    source_transform: noon_core::Transform2D::IDENTITY,
+                },
+                timing: TrackTiming::new(0., 1., RateFunction::Linear),
+                time_map: CompositionTimeMap::identity(),
+            }))
+            .unwrap();
+        let mut sample = |t| {
+            scene.seek(t).unwrap();
+            render(
+                &device,
+                &queue,
+                &mut renderer,
+                &mut preparer,
+                &mut scene,
+                &target,
+            )
+            .unwrap()
+        };
+        let (_, first) = sample(0.);
+        let (stats, half) = sample(0.5);
+        let (_, last) = sample(1.);
+        let (rewind, repeated) = sample(0.5);
+        let red = |image: &[u8]| {
+            image
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[0] > p[2].saturating_add(40))
+                .count()
+        };
+        assert!(red(&first) > red(&half) && red(&half) > red(&last) && red(&last) > 0);
+        assert_eq!(half, repeated);
+        assert_eq!((stats.geometry_bytes, rewind.geometry_bytes), (0, 0));
+        assert_eq!(stats.instance_bytes, 128);
+    });
+}
+
+#[test]
 fn many_shared_meshes_upload_only_the_changed_instance_and_batch_one_draw() {
     pollster::block_on(async {
         let instance = wgpu::Instance::default();
@@ -3633,5 +4055,126 @@ fn translucent_faces_sort_after_opaque_geometry_and_reorder_on_pose_changes() {
                 .bytes_uploaded(),
             0
         );
+    });
+}
+
+#[test]
+fn crossing_translucent_meshes_blend_by_pixel_depth_and_respect_an_opaque_occluder() {
+    pollster::block_on(async {
+        let Ok(adapter) = wgpu::Instance::default()
+            .request_adapter(&Default::default())
+            .await
+        else {
+            return;
+        };
+        let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+        for (stroked, multisample) in [(false, false), (true, false), (true, true)] {
+            let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
+            renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+            let target = Target::new(&device);
+            let mut preparer = FramePreparer::new();
+            let mut store = SemanticStore::new();
+            let mut camera = SemanticObjectState::new(StoredGeometry::Circle { radius: 0.0 });
+            camera.set_role(SemanticObjectRole::Camera3D);
+            camera
+                .set_camera_projection(Some(projection(true)))
+                .unwrap();
+            camera.transform.translation.z = 5.;
+            attach(&mut store, camera);
+            for (slope, offset, color, extent, alpha) in [
+                (-0.5, 0., Color::rgb(1., 0., 0.), 2., 0.5),
+                (0.5, 0., Color::rgb(0., 0., 1.), 2., 0.5),
+                (0., 1., Color::rgb(0., 1., 0.), 0.25, 1.0),
+            ] {
+                // The center vertex makes these general indexed meshes. Both translucent
+                // surfaces have the same centroid but exchange depth across the image.
+                let points = [
+                    (-extent, -extent),
+                    (extent, -extent),
+                    (extent, extent),
+                    (-extent, extent),
+                    (0., 0.),
+                ];
+                let mesh = MeshResource::new(
+                    points
+                        .map(|(x, y)| SemanticVec3::new(x, y, x * slope + offset))
+                        .to_vec(),
+                    None,
+                    vec![0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4],
+                )
+                .unwrap();
+                let handle = store.insert_geometry_mesh(mesh);
+                let mut state = SemanticObjectState::new(StoredGeometry::Resource(handle));
+                state.style = opaque_style(color);
+                state.style.fill_opacity = alpha;
+                if stroked && slope < 0. {
+                    state.style.stroke = Some(SemanticPaint::Solid(Color::WHITE));
+                    state.style.stroke_width = 0.25;
+                }
+                attach(&mut store, state);
+            }
+            // Nine coplanar fragments exceed the register sort's eight slots.
+            // Paint the backmost layer red so truncation and reversed ties are observable.
+            let deep = stroked && !multisample;
+            if deep {
+                let triangle = store.insert_geometry_mesh(mesh());
+                for layer in 0..9 {
+                    let mut sheet = SemanticObjectState::new(StoredGeometry::Resource(triangle));
+                    sheet.style = opaque_style(if layer == 0 {
+                        Color::rgb(1., 0., 0.)
+                    } else {
+                        Color::rgb(0., 0., 1.)
+                    });
+                    sheet.style.fill_opacity = 0.125;
+                    sheet.transform.translation = SemanticVec3::new(0., 2.6, 0.);
+                    attach(&mut store, sheet);
+                }
+            }
+            if multisample {
+                // A retained world path selects the shared multisampled scene target.
+                let mut path = SemanticObjectState::new(StoredGeometry::Rectangle {
+                    size: Vec2::new(0.1, 0.1),
+                });
+                path.transform = SemanticWorldTransform3D {
+                    translation: SemanticVec3::new(2.1, 2.1, -0.2),
+                    ..SemanticWorldTransform3D::IDENTITY
+                }
+                .into();
+                path.style = opaque_style(Color::WHITE);
+                attach(&mut store, path);
+            }
+            let (compiled, _) =
+                lower_semantic_execution(&store, &mut SemanticExecutionIndex::new())
+                    .unwrap()
+                    .into_parts();
+            let mut scene = SceneInstance::new(compiled);
+            scene.seek(0.).unwrap();
+            let (_, image) = render(
+                &device,
+                &queue,
+                &mut renderer,
+                &mut preparer,
+                &mut scene,
+                &target,
+            )
+            .unwrap();
+            for (x, front, back) in [(40, 0, 2), (88, 2, 0)] {
+                let color = pixel(&image, x, 64);
+                assert!(
+                    color[front].abs_diff(128) <= 1 && color[back].abs_diff(64) <= 1,
+                    "x={x}: {color:?}"
+                );
+            }
+            assert_eq!(pixel(&image, 64, 64), [0, 255, 0, 255]);
+            if deep {
+                let pixel = pixel(&image, 64, 8);
+                let transmission = (1. - 32. / 255_f64).powi(8);
+                assert!(
+                    pixel[0].abs_diff((32. * transmission).round() as u8) <= 1
+                        && pixel[2].abs_diff((255. * (1. - transmission)).round() as u8) <= 1,
+                    "nine coplanar layers: {pixel:?}"
+                );
+            }
+        }
     });
 }

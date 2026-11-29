@@ -132,12 +132,52 @@ pub(super) struct ImagePreparation {
     paint_updates: Vec<(usize, Option<PreparedPaintImage>)>,
 }
 
-/// A texture dependency of the existing effective fill column. UV and opacity
-/// changes stay in the paint uniform; this row changes only with pixel identity.
+/// The same normalized mapping and reconstruction parameters serve 2D image fills and mesh UVs.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(super) struct ImageMappingUniform {
+    pub u: [f32; 4],
+    pub v: [f32; 4],
+    pub sampling: u32,
+    pub address: u32,
+    pub grid: [u32; 2],
+}
+impl ImageMappingUniform {
+    pub fn new(
+        paint: &noon_core::ImagePaint,
+        extent: [f64; 2],
+        dimensions: [u32; 2],
+        grid: [u32; 2],
+    ) -> Option<Self> {
+        let [u, v] =
+            noon_compile::project_image_mapping(paint.mapping(), extent, dimensions).ok()?;
+        Some(Self {
+            u: [
+                u[0],
+                u[1],
+                u[2],
+                f32::from(paint.mapping().fit() == noon_core::ImageFit::Contain),
+            ],
+            v: [v[0], v[1], v[2], 0.],
+            sampling: match paint.sampling() {
+                noon_core::RasterImageSampling::Nearest => 0,
+                noon_core::RasterImageSampling::Linear => 1,
+                noon_core::RasterImageSampling::Bicubic => 2,
+            },
+            address: match paint.mapping().address() {
+                noon_core::ImageAddressMode::Transparent => 0,
+                noon_core::ImageAddressMode::Clamp => 1,
+                noon_core::ImageAddressMode::Repeat => 2,
+            },
+            grid,
+        })
+    }
+}
 #[derive(Clone, Debug)]
 pub(super) struct PreparedPaintImage {
     pub handle: RasterImageResourceHandle,
     pub resource: RasterImageResource,
+    pub mesh_mapping: Option<ImageMappingUniform>,
 }
 
 #[derive(Debug)]
@@ -222,25 +262,57 @@ impl RasterImageFramePreparer {
                 }
                 let object = &frame.objects[index];
                 let geometry = object
+                    .content
                     .geometry()
                     .ok_or(RasterImagePrepareError::InvalidPresentation(object.id))?;
                 // Use the same versioned geometry lookup as ordinary retained
                 // path preparation. External IDs have no inline local bounds.
-                let bounds = super::retained_text::resolve_geometry_bounds(geometry, geometries)
-                    .ok_or(RasterImagePrepareError::InvalidPresentation(object.id))?;
-                let size = bounds.max - bounds.min;
-                noon_compile::project_image_mapping(
-                    paint.mapping(),
-                    [f64::from(size.x), f64::from(size.y)],
+                let mesh_grid = if object
+                    .spatial
+                    .as_deref()
+                    .is_some_and(|s| s.draw_kind == noon_compile::CompiledSpatialDrawKind::Mesh)
+                {
+                    let invalid = || RasterImagePrepareError::InvalidPaint(object.id);
+                    let noon_core::GeometryRef::External(id) = geometry else {
+                        return Err(invalid());
+                    };
+                    let Some(noon_core::GeometryResource::Mesh(mesh)) = geometries
+                        .current_handle(*id)
+                        .and_then(|h| geometries.get(h))
+                    else {
+                        return Err(invalid());
+                    };
+                    if !mesh.has_texture_coordinates() {
+                        return Err(invalid());
+                    }
+                    Some(mesh.grid_cells().unwrap_or_default())
+                } else {
+                    None
+                };
+                let extent = if mesh_grid.is_some() {
+                    [1., 1.]
+                } else {
+                    let bounds =
+                        super::retained_text::resolve_geometry_bounds(geometry, geometries)
+                            .ok_or(RasterImagePrepareError::InvalidPresentation(object.id))?;
+                    let size = bounds.max - bounds.min;
+                    [f64::from(size.x), f64::from(size.y)]
+                };
+                let mapping = ImageMappingUniform::new(
+                    paint,
+                    extent,
                     [resource.width(), resource.height()],
+                    mesh_grid.unwrap_or_default(),
                 )
-                .map_err(|_| RasterImagePrepareError::InvalidPresentation(object.id))?;
-                if reset || existing.is_none() {
+                .ok_or(RasterImagePrepareError::InvalidPresentation(object.id))?;
+                let mesh_mapping = mesh_grid.map(|_| mapping);
+                if reset || existing.is_none_or(|row| row.mesh_mapping != mesh_mapping) {
                     paint_updates.push((
                         index,
                         Some(PreparedPaintImage {
                             handle,
                             resource: resource.clone(),
+                            mesh_mapping,
                         }),
                     ));
                 }

@@ -105,6 +105,19 @@ impl WasmMeshOptions {
             .map(Into::into)
             .map_err(js_error)
     }
+    #[wasm_bindgen(js_name = arrow3D)]
+    pub fn arrow_3d(
+        start: &[f64],
+        end: &[f64],
+        thickness: f64,
+        height: f64,
+        base_radius: f64,
+        segments: usize,
+    ) -> Result<Self, JsValue> {
+        input::SpatialMeshInput::arrow_3d(start, end, thickness, height, base_radius, segments)
+            .map(Into::into)
+            .map_err(js_error)
+    }
 
     #[wasm_bindgen(js_name = sketchLine3D)]
     pub fn sketch_line_3d(
@@ -131,6 +144,16 @@ impl WasmMeshOptions {
             .map_err(js_error)
     }
 
+    #[wasm_bindgen(js_name = texturedPolyhedron)]
+    pub fn textured_polyhedron(
+        vertices: &[f64],
+        faces: &[u32],
+        uvs: &[f32],
+    ) -> Result<Self, JsValue> {
+        input::SpatialMeshInput::textured_polyhedron(vertices, faces, uvs)
+            .map(Into::into)
+            .map_err(js_error)
+    }
     #[wasm_bindgen(js_name = sketchPolyhedron)]
     pub fn sketch_polyhedron(
         vertices: &[f64],
@@ -529,6 +552,43 @@ fn rotate(radians: f64, axis: &[f64], about_values: &[f64]) -> Result<WorldAffin
 
 #[wasm_bindgen]
 impl WasmAuthoringMobjectHandle {
+    #[wasm_bindgen(js_name = setFillByValue)]
+    pub fn set_mesh_fill_by_value(
+        &mut self,
+        frame: &crate::authoring_coordinates::WasmThreeDAxesFrame,
+        axis: usize,
+        colors: &[f64],
+        pivots: &[f64],
+    ) -> Result<(), JsValue> {
+        let scale =
+            input::surface_color_scale(frame.frame, axis, colors, pivots).map_err(js_error)?;
+        self.semantic_mobject()
+            .clone()
+            .set_surface_fill_by_value(&scale)
+            .map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = surfaceGridOptions)]
+    pub fn surface_grid_options(
+        &self,
+        u: usize,
+        v: usize,
+        color: &[f64],
+        width: f64,
+        nudge: f64,
+    ) -> Result<WasmMeshOptions, JsValue> {
+        input::SpatialMeshInput::surface_grid(
+            self.semantic_mobject().into(),
+            None,
+            u,
+            v,
+            color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(js_error)
+    }
+
     #[wasm_bindgen(js_name = worldTransform)]
     pub fn world_transform(&self) -> Result<Vec<f64>, JsValue> {
         transform_array(self.semantic_mobject())
@@ -579,6 +639,48 @@ impl WasmAuthoringMobjectHandle {
 
 #[wasm_bindgen]
 impl WasmAuthoringFamilyHandle {
+    #[wasm_bindgen(js_name = surfaceGridOptions)]
+    pub fn surface_grid_options(
+        &self,
+        u: usize,
+        v: usize,
+        color: &[f64],
+        width: f64,
+        nudge: f64,
+    ) -> Result<WasmMeshOptions, JsValue> {
+        input::SpatialMeshInput::surface_grid(
+            (&self.semantic_family()?).into(),
+            None,
+            u,
+            v,
+            color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(js_error)
+    }
+
+    #[wasm_bindgen(js_name = setFillByValue)]
+    pub fn set_fill_by_value(
+        &self,
+        frame: &crate::authoring_coordinates::WasmThreeDAxesFrame,
+        axis: usize,
+        colors: &[f64],
+        pivots: &[f64],
+    ) -> Result<(), JsValue> {
+        let scale =
+            input::surface_color_scale(frame.frame, axis, colors, pivots).map_err(js_error)?;
+        self.semantic_surface_family()?
+            .ok_or_else(|| {
+                invalid(
+                    "spatial.not_a_surface",
+                    "value coloring requires a Surface family",
+                )
+            })?
+            .set_fill_by_value(&scale)
+            .map_err(js_error)
+    }
     #[wasm_bindgen(js_name = setFillByCheckerboard)]
     pub fn set_fill_by_checkerboard(
         &mut self,

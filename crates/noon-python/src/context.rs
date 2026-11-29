@@ -946,6 +946,52 @@ impl Context {
         .map_err(engine_error)?;
         self.edit_scene(|scene| scene.set_family_style(&source.family, update).map(|_| ()))
     }
+    #[pyo3(name = "meshSurfaceGridOptions")]
+    fn mesh_surface_grid_options(
+        &self,
+        source: &MobjectHandle,
+        u: usize,
+        v: usize,
+        color: Vec<f64>,
+        width: f64,
+        nudge: f64,
+    ) -> PyResult<crate::spatial::MeshInput> {
+        self.available()?;
+        noon::integration::spatial_input::SpatialMeshInput::surface_grid(
+            (&source.handle).into(),
+            Some(&self.scene),
+            u,
+            v,
+            &color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(engine_error)
+    }
+    #[pyo3(name = "familySurfaceGridOptions")]
+    fn family_surface_grid_options(
+        &self,
+        source: &crate::family::FamilyHandle,
+        u: usize,
+        v: usize,
+        color: Vec<f64>,
+        width: f64,
+        nudge: f64,
+    ) -> PyResult<crate::spatial::MeshInput> {
+        self.available()?;
+        noon::integration::spatial_input::SpatialMeshInput::surface_grid(
+            (&source.family).into(),
+            Some(&self.scene),
+            u,
+            v,
+            &color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(engine_error)
+    }
     #[pyo3(name = "createMesh")]
     fn create_mesh(
         &mut self,
@@ -1117,6 +1163,49 @@ impl Context {
         let running = self.has_execution();
         self.scene
             .set_camera_profile(&target.handle, profile)
+            .map_err(|error| engine_error(AuthoringFailure::from_scene_mutation(error, running)))
+    }
+    #[pyo3(name = "setMeshSurfaceFillByValue")]
+    fn set_mesh_surface_fill_by_value(
+        &mut self,
+        target: &MobjectHandle,
+        frame: &crate::coordinates::ThreeDAxesObservation,
+        axis: usize,
+        colors: Vec<f64>,
+        pivots: Vec<f64>,
+    ) -> PyResult<()> {
+        let scale = noon::integration::spatial_input::surface_color_scale(
+            frame.frame,
+            axis,
+            &colors,
+            &pivots,
+        )
+        .map_err(engine_error)?;
+        self.edit_scene(|scene| scene.set_mesh_surface_fill_by_value(&target.handle, &scale))
+    }
+    #[pyo3(name = "setSurfaceFillByValue")]
+    fn set_surface_fill_by_value(
+        &mut self,
+        target: &crate::family::FamilyHandle,
+        frame: &crate::coordinates::ThreeDAxesObservation,
+        axis: usize,
+        colors: Vec<f64>,
+        pivots: Vec<f64>,
+    ) -> PyResult<()> {
+        self.available()?;
+        self.same_family_store(target)?;
+        let scale = noon::integration::spatial_input::surface_color_scale(
+            frame.frame,
+            axis,
+            &colors,
+            &pivots,
+        )
+        .map_err(engine_error)?;
+        let surface =
+            noon::SurfaceFamily::from_family(target.family.clone()).map_err(engine_error)?;
+        let running = self.has_execution();
+        self.scene
+            .set_surface_fill_by_value(&surface, &scale)
             .map_err(|error| engine_error(AuthoringFailure::from_scene_mutation(error, running)))
     }
     #[pyo3(name = "setSurfaceCheckerboard")]

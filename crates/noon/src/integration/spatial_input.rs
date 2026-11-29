@@ -144,6 +144,21 @@ fn rgba(channels: &[f64]) -> Result<Color, AuthoringFailure> {
     }
 }
 
+pub fn surface_color_scale(
+    frame: crate::ManimThreeDAxesFrame,
+    axis: usize,
+    colors: &[f64],
+    pivots: &[f64],
+) -> Result<crate::SurfaceColorScale, AuthoringFailure> {
+    crate::SurfaceColorScale::new(
+        frame,
+        axis,
+        &super::gradient_colors(colors)?,
+        (!pivots.is_empty()).then_some(pivots),
+    )
+    .map_err(Into::into)
+}
+
 fn sketch_stroke(roughness: f64, seed: u32) -> Result<noon_core::SketchStroke, AuthoringFailure> {
     noon_core::SketchStroke::new(roughness, seed).ok_or_else(|| {
         invalid(
@@ -182,6 +197,19 @@ fn polyhedron_input<'a>(
 
 #[allow(clippy::too_many_arguments)]
 impl SpatialMeshInput {
+    pub fn surface_grid(
+        source: crate::MobjectTarget<'_>,
+        scene: Option<&crate::Scene>,
+        u: usize,
+        v: usize,
+        color: &[f64],
+        width: f64,
+        nudge: f64,
+    ) -> Result<Self, AuthoringFailure> {
+        let options = source.surface_mesh_options(scene, [u, v], rgba(color)?, width, nudge)?;
+        Ok(Self { options })
+    }
+
     pub fn into_options(self) -> MeshOptions {
         self.options
     }
@@ -302,6 +330,27 @@ impl SpatialMeshInput {
         .map_err(|e| invalid("spatial.invalid_mesh", e))
     }
 
+    pub fn arrow_3d(
+        start: &[f64],
+        end: &[f64],
+        thickness: f64,
+        height: f64,
+        base_radius: f64,
+        segments: usize,
+    ) -> Result<Self, AuthoringFailure> {
+        crate::arrow_3d_mesh(
+            vec3(start, "start")?,
+            vec3(end, "end")?,
+            thickness,
+            height,
+            base_radius,
+            segments,
+        )
+        .map(mesh_options)
+        .map(|options| Self { options })
+        .map_err(|e| invalid("spatial.invalid_mesh", e))
+    }
+
     pub fn sketch_line_3d(
         start: &[f64],
         end: &[f64],
@@ -335,6 +384,31 @@ impl SpatialMeshInput {
             .map(mesh_options)
             .map(|options| Self { options })
             .map_err(|e| invalid("spatial.invalid_mesh", e))
+    }
+
+    /// Polyhedron vertices split at flat-shaded faces; expand the corresponding UVs once, at construction.
+    pub fn textured_polyhedron(
+        vertices: &[f64],
+        indices: &[u32],
+        coords: &[f32],
+    ) -> Result<Self, AuthoringFailure> {
+        let (vertices, faces) = polyhedron_input(vertices, indices)?;
+        let (uvs, tail) = coords.as_chunks::<2>();
+        if !tail.is_empty() || !MeshResource::valid_uvs(uvs, vertices.len()) {
+            return Err(invalid(
+                "spatial.invalid_mesh_uvs",
+                "provide one normalized UV pair per vertex",
+            ));
+        }
+        let mesh = crate::triangular_polyhedron_mesh(&vertices, faces)
+            .map_err(|e| invalid("spatial.invalid_mesh", e))?;
+        let expanded = indices.iter().map(|&i| uvs[i as usize]).collect();
+        let mesh = mesh
+            .with_uvs(expanded)
+            .map_err(|e| invalid("spatial.invalid_mesh_uvs", e))?;
+        Ok(Self {
+            options: mesh_options(mesh),
+        })
     }
 
     pub fn sketch_polyhedron(

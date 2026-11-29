@@ -1807,7 +1807,7 @@ fn pack_derived_display_object(
                 pack_derived_path_mesh(prepared, &mesh, state, render_transform, style)
             }
         }
-        noon_core::GeometryRef::External(_) => {
+        noon_core::GeometryRef::MeshMorph(_) | noon_core::GeometryRef::External(_) => {
             return Err(DerivedDisplayRenderError::UnsupportedGeometry(occurrence));
         }
     };

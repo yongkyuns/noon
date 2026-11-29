@@ -64,7 +64,8 @@ _SOURCE_TYPED_PAINT_CONSTRUCTORS = frozenset({"LinearGradient"})
 _SOURCE_CONSTANTS = frozenset("""
 BLACK WHITE BLUE BLUE_A BLUE_B BLUE_C BLUE_D BLUE_E GREEN GREEN_A GREEN_B GREEN_C
 GREEN_D GREEN_E RED RED_A RED_B RED_C RED_D RED_E YELLOW ORANGE PINK LIGHT_PINK
-PURPLE PURPLE_A PURPLE_B PURPLE_C PURPLE_D PURPLE_E GREY GREY_A GREY_B GREY_C GRAY GRAY_B GOLD TEAL MAROON
+PURPLE PURPLE_A PURPLE_B PURPLE_C PURPLE_D PURPLE_E GREY GREY_A GREY_B GREY_C GREY_D GREY_E
+GRAY GRAY_A GRAY_B GRAY_C GRAY_D GRAY_E GOLD TEAL MAROON
 UP DOWN LEFT RIGHT IN OUT ORIGIN UL UR DL DR PI TAU DEGREES
 """.split())
 _SOURCE_BUILTINS = frozenset("""
@@ -91,7 +92,7 @@ startswith endswith encode decode hex fromhex tobytes reverse sort small_discove
 """.split())
 _SOURCE_SPATIAL_MEMBERS = frozenset("""
 set_camera_orientation move_camera point_light add_world_mobjects set_world_transform
-add_fixed_in_frame_mobjects add_fixed_orientation_mobjects parametric prism sphere
+add_fixed_in_frame_mobjects add_fixed_orientation_mobjects parametric prism sphere set_fill_by_value
 """.split())
 _SOURCE_MOVING_CAMERA_MEMBERS = frozenset("camera frame set_view_color_profile".split())
 _CANONICAL_SCENE_FIELDS = frozenset("""
@@ -100,11 +101,12 @@ _canonical_authoring_context
 _register_top_level _edit_membership _bind_camera_frame
 """.split())
 _SOURCE_LINEAR_MEMBERS = frozenset("background_plane add_coordinates add_vector apply_matrix".split())
-_SOURCE_SPATIAL_CONSTRUCTORS = frozenset("Cube Prism Sphere Cylinder Cone Torus Line3D Dot3D Mesh3D ThreeDAxes Typst WorldTransformTo".split())
+_SOURCE_SPATIAL_CONSTRUCTORS = frozenset("Cube Prism Sphere Cylinder Cone Torus Line3D Arrow3D Surface SurfaceMesh Dot3D Mesh3D ThreeDAxes Typst WorldTransformTo".split())
 _SOURCE_COLOR_CONSTANTS = frozenset("""
 BLACK WHITE BLUE BLUE_A BLUE_B BLUE_C BLUE_D BLUE_E GREEN GREEN_A GREEN_B GREEN_C
 GREEN_D GREEN_E RED RED_A RED_B RED_C RED_D RED_E YELLOW ORANGE PINK LIGHT_PINK
-PURPLE PURPLE_A PURPLE_B PURPLE_C PURPLE_D PURPLE_E GREY GREY_A GREY_B GREY_C GRAY GRAY_B GOLD TEAL MAROON
+PURPLE PURPLE_A PURPLE_B PURPLE_C PURPLE_D PURPLE_E GREY GREY_A GREY_B GREY_C GREY_D GREY_E
+GRAY GRAY_A GRAY_B GRAY_C GRAY_D GRAY_E GOLD TEAL MAROON
 """.split())
 _SOURCE_MODULES = {
     "bisect": frozenset({"bisect_right"}),
@@ -2849,15 +2851,24 @@ class _SceneOnlySource(ast.NodeVisitor):
         paint_sources = set()
         paint_palette_loads = {}
         for call in uses.paint_calls:
-            if (len(call.args) != 1 or call.keywords or not isinstance(call.args[0], ast.Name)):
+            if (len(call.args) != 1 or not isinstance(call.args[0], ast.Name)
+                    or any(kw.arg != "sampling" or not isinstance(kw.value, ast.Constant)
+                           or kw.value.value not in ("nearest", "linear", "bicubic") for kw in call.keywords)):
                 raise _OpaqueSource(call, "unproven_image_paint_source")
             target = call.args[0].id
             data_statement = next((statement for statement in body
                 if isinstance(statement, ast.Assign) and len(statement.targets) == 1
                 and isinstance(statement.targets[0], ast.Name) and statement.targets[0].id == target
-                and isinstance(statement.value, ast.ListComp)), None)
+                and isinstance(statement.value, (ast.List, ast.ListComp))), None)
             if data_statement is None or bindings.binding_counts.get(target) != 1:
                 raise _OpaqueSource(call, "unproven_image_paint_source")
+            if isinstance(data_statement.value, ast.List):
+                if not self._literal_pixel_rows(data_statement.value.elts):
+                    raise _OpaqueSource(data_statement.value, "unproven_image_paint_source")
+                paint_sources.add(target)
+                self.admitted_image_paint_loads.add(id(call.func))
+                accepted.add(id(call.args[0]))
+                continue
             if "range" in bindings.names or "range" in parameters:
                 raise _OpaqueSource(data_statement.value, "unproven_image_paint_source")
             expression = data_statement.value
@@ -2916,6 +2927,24 @@ class _SceneOnlySource(ast.NodeVisitor):
                                     "unproven_image_palette")
         self.image_numeric_values_by_body[id(body)] = numeric_values
         return sources | paint_sources
+
+    @staticmethod
+    def _literal_pixel_rows(rows):
+        if not rows or not isinstance(rows[0], ast.List):
+            return False
+        width = len(rows[0].elts)
+        if not 0 < width * len(rows) <= 65_536:
+            return False
+        for row in rows:
+            if not isinstance(row, ast.List) or len(row.elts) != width:
+                return False
+            for pixel in row.elts:
+                if not isinstance(pixel, (ast.List, ast.Tuple)) or len(pixel.elts) not in (3, 4):
+                    return False
+                if any(not isinstance(c, ast.Constant) or type(c.value) is not int
+                       or not 0 <= c.value <= 255 for c in pixel.elts):
+                    return False
+        return True
 
     def _bounded_direct_pixel_array(self, expression, bindings, parameters):
         if {"range", "abs"}.intersection(bindings.names | set(parameters)):
@@ -3202,10 +3231,8 @@ class _SceneOnlySource(ast.NodeVisitor):
                 "ImagePaint" in scope for scope in self.scopes[1:]
             ):
                 raise _OpaqueSource(node.func, "unproven_shadowed_image_paint_constructor")
-            if (len(node.args) != 1 or node.keywords or not isinstance(node.args[0], ast.Name)
-                    or node.args[0].id not in self.image_pixel_sources[-1]):
+            if id(node.func) not in self.admitted_image_paint_loads:
                 raise _OpaqueSource(node, "unproven_image_paint_source")
-            self.admitted_image_paint_loads.add(id(node.func))
         if isinstance(node.func, ast.Name) and node.func.id in _SOURCE_CONTROLLED_TEXT_COMPILERS:
             name = node.func.id
             shadowed = any(name in scope for scope in self.scopes[1:])
@@ -3323,6 +3350,21 @@ class _SceneOnlySource(ast.NodeVisitor):
             if (not self._trusted_noon_binding("Mesh3D") or not self._valid_mesh_polyhedron_call(node)):
                 raise _OpaqueSource(node, "unproven_spatial_constructor")
             self.admitted_spatial_constructor_loads.update((id(node.func.value), id(node.func)))
+        elif isinstance(node.func, ast.Attribute) and node.func.attr == "set_fill_by_value":
+            positional = ("axes", "colorscale", "axis")
+            values = {key.arg: key.value for key in node.keywords}
+            if (len(node.args) > len(positional) or len(values) != len(node.keywords)
+                    or not set(values) <= set(positional) or set(positional[:len(node.args)]) & values.keys()):
+                raise _OpaqueSource(node, "unproven_surface_color_scale")
+            values.update(zip(positional, node.args))
+            scale = values.get("colorscale")
+            if (not self.spatial_method_depth or not isinstance(values.get("axes"), ast.Name)
+                    or not isinstance(scale, (ast.List, ast.Tuple)) or not scale.elts
+                    or not all(self._spatial_color(stop) or isinstance(stop, (ast.List, ast.Tuple))
+                               and len(stop.elts) == 2 and self._spatial_color(stop.elts[0])
+                               and self._finite_number(stop.elts[1]) for stop in scale.elts)
+                    or ("axis" in values and not self._finite_number(values["axis"], integers=True))):
+                raise _OpaqueSource(node, "unproven_surface_color_scale")
         elif self._spatial_constructor_call(node):
             linear_text = (self.linear_method_depth and isinstance(node.func, ast.Name)
                            and node.func.id == "Typst" and self._trusted_noon_binding("Typst"))
@@ -3460,29 +3502,58 @@ class _SceneOnlySource(ast.NodeVisitor):
                         and set(values) <= {size_key, "fill_color", "fill_opacity",
                                             "stroke", "stroke_width", "shade_in_3d"}
                         and valid_size
-                        and self._trusted_sketch_call(values.get("stroke"))
+                        and ("stroke" not in values or self._trusted_sketch_call(values["stroke"]))
                         and ("stroke_width" not in values or self._finite_number(values["stroke_width"]))
                         and ("fill_color" not in values or self._spatial_color(values["fill_color"]))
                         and ("fill_opacity" not in values or isinstance(values["fill_opacity"], ast.Constant)
                              and type(values["fill_opacity"].value) in (int, float)
-                             and values["fill_opacity"].value in (0, 1))
+                             and 0 <= values["fill_opacity"].value <= 1
+                             and ("stroke" not in values or values["fill_opacity"].value in (0, 1)))
                         and ("shade_in_3d" not in values or isinstance(values["shade_in_3d"], ast.Constant)
-                             and values["shade_in_3d"].value is False))
+                             and type(values["shade_in_3d"].value) is bool
+                             and ("stroke" not in values or values["shade_in_3d"].value is False)))
+            if node.func.id == "SurfaceMesh":
+                return (self._trusted_noon_binding("SurfaceMesh") and len(node.args) == 1
+                        and isinstance(node.args[0], ast.Name)
+                        and set(values) <= {"resolution", "stroke_color", "stroke_width", "normal_nudge"}
+                        and ("resolution" not in values or self._finite_tuple(values["resolution"], 2, integers=True))
+                        and ("stroke_color" not in values or self._spatial_color(values["stroke_color"]))
+                        and all(self._finite_number(values[k]) for k in ("stroke_width", "normal_nudge") if k in values))
+            if node.func.id == "Surface":
+                return (self._trusted_noon_binding("Surface") and len(node.args) == 1
+                        and self._closed_surface_function(node.args[0])
+                        and set(values) <= {"u_range", "v_range", "resolution", "stroke_width",
+                                            "shade_in_3d", "fill_color", "stroke_color", "fill_opacity", "checkerboard_colors"}
+                        and all(self._spatial_color(values[key]) for key in ("fill_color", "stroke_color") if key in values)
+                        and all(self._finite_tuple(values[key], 2)
+                                for key in ("u_range", "v_range") if key in values)
+                        and ("resolution" not in values or self._finite_number(values["resolution"], integers=True)
+                             or self._finite_tuple(values["resolution"], 2, integers=True))
+                        and all(self._finite_number(values[key])
+                                for key in ("stroke_width", "fill_opacity") if key in values)
+                        and ("shade_in_3d" not in values or isinstance(values["shade_in_3d"], ast.Constant)
+                             and type(values["shade_in_3d"].value) is bool)
+                        and ("checkerboard_colors" not in values or isinstance(values["checkerboard_colors"], ast.Constant)
+                             and values["checkerboard_colors"].value is False))
             if node.func.id == "ThreeDAxes":
                 return not node.args and not node.keywords
-            if node.func.id == "Line3D":
-                positional = ("start", "end", "thickness", "color", "resolution",
-                              "checkerboard_colors", "stroke_width", "shade_in_3d")
+            if node.func.id in {"Line3D", "Arrow3D"}:
+                arrow = node.func.id == "Arrow3D"
+                positional = (("start", "end", "thickness", "height", "base_radius", "color", "resolution")
+                              if arrow else ("start", "end", "thickness", "color", "resolution",
+                                             "checkerboard_colors", "stroke_width", "shade_in_3d"))
                 if len(node.args) > len(positional) or set(positional[:len(node.args)]) & values.keys():
                     return False
                 values.update(zip(positional, node.args))
                 return (self._trusted_noon_binding(node.func.id)
-                        and set(values) <= set(positional) | {"stroke"}
-                        and self._trusted_sketch_call(values.get("stroke"))
+                        and set(values) <= set(positional) | ({"point_lit"} if arrow else {"stroke"})
+                        and (arrow or self._trusted_sketch_call(values.get("stroke")))
+                        and ("point_lit" not in values or isinstance(values["point_lit"], ast.Constant)
+                             and type(values["point_lit"].value) is bool)
                         and all(self._finite_tuple(values[name], 3)
                                 for name in ("start", "end") if name in values)
                         and all(self._finite_number(values[name])
-                                for name in ("thickness", "stroke_width") if name in values)
+                                for name in ("thickness", "height", "base_radius", "stroke_width") if name in values)
                         and all(isinstance(values[name], ast.Constant) and values[name].value is False
                                 for name in ("checkerboard_colors", "shade_in_3d") if name in values)
                         and ("resolution" not in values or self._finite_number(values["resolution"], integers=True))
@@ -3545,9 +3616,7 @@ class _SceneOnlySource(ast.NodeVisitor):
         if node.func.attr == "parametric":
             function = node.args[0] if node.args else None
             expected = {"u_range", "v_range", "resolution", "color", "point_lit"}
-            if (len(node.args) != 1 or not isinstance(function, ast.Lambda) or len(function.args.args) != 2
-                    or function.args.posonlyargs or function.args.kwonlyargs or function.args.defaults
-                    or function.args.vararg or function.args.kwarg or set(values) != expected
+            if (len(node.args) != 1 or not self._closed_surface_function(function) or set(values) != expected
                     or not self._finite_tuple(values["u_range"], 2)
                     or not self._finite_tuple(values["v_range"], 2)
                     or not self._finite_tuple(values["resolution"], 2, integers=True)
@@ -3555,11 +3624,17 @@ class _SceneOnlySource(ast.NodeVisitor):
                     or not isinstance(values["point_lit"], ast.Constant)
                     or type(values["point_lit"].value) is not bool):
                 return False
-            parameters = {argument.arg for argument in function.args.args}
-            return (isinstance(function.body, ast.Tuple) and len(function.body.elts) == 3
-                    and all(self._closed_scalar(item, parameters | self.numpy_scalar_names[-1])
-                            for item in function.body.elts))
+            return True
         return False
+
+    def _closed_surface_function(self, function):
+        if (not isinstance(function, ast.Lambda) or len(function.args.args) != 2
+                or function.args.posonlyargs or function.args.kwonlyargs or function.args.defaults
+                or function.args.vararg or function.args.kwarg):
+            return False
+        names = {arg.arg for arg in function.args.args} | self.numpy_scalar_names[-1]
+        return (isinstance(function.body, ast.Tuple) and len(function.body.elts) == 3
+                and all(self._closed_scalar(item, names) for item in function.body.elts))
 
     def _valid_mesh_polyhedron_call(self, node):
         values = {keyword.arg: keyword.value for keyword in node.keywords}
@@ -3567,7 +3642,9 @@ class _SceneOnlySource(ast.NodeVisitor):
                 or len(values) != len(node.keywords)):
             return False
         if "stroke" not in values:
-            return set(values) <= {"color", "point_lit"}
+            return (set(values) <= {"color", "point_lit", "uvs"}
+                    and ("uvs" not in values or isinstance(values["uvs"], (ast.Tuple, ast.List))
+                         and all(self._finite_tuple(uv, 2) for uv in values["uvs"].elts)))
         return (set(values) <= {"color", "point_lit", "stroke", "stroke_width", "silhouette"}
                 and self._trusted_sketch_call(values["stroke"])
                 and ("silhouette" not in values or isinstance(values["silhouette"], ast.Constant)

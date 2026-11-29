@@ -7,6 +7,7 @@
 mod cairo;
 
 use super::create_buffer_with_data;
+use super::layer::Layer;
 use super::retained_text::{
     append_transformed_path, outline_fingerprint, resolved_text_vector_style, transform_path,
     GlyphOutlineCache,
@@ -26,6 +27,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 const PATH_SHADER: &str = concat!(
+    include_str!("layer.wgsl"),
     include_str!("spatial_path.wgsl"),
     "\n",
     include_str!("spatial_path/analytic_contour.wgsl"),
@@ -203,6 +205,9 @@ struct PathGpuState {
     layout: wgpu::PipelineLayout,
     shader: wgpu::ShaderModule,
     fill_pipelines: Option<[wgpu::RenderPipeline; 2]>,
+    layers: crate::gpu::layer::LayerPipelines,
+    device: wgpu::Device,
+    format: wgpu::TextureFormat,
     instances: wgpu::Buffer,
     capacity: usize,
 }
@@ -276,7 +281,15 @@ impl PathGpuState {
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let pipeline = |samples, mode| {
-            spatial_path_pipeline(device, &pipeline_layout, &shader, format, samples, mode)
+            spatial_path_pipeline(
+                device,
+                &pipeline_layout,
+                &shader,
+                format,
+                samples,
+                mode,
+                Layer::Paint,
+            )
         };
         let world_pipeline = pipeline(1, PathPass::World);
         let world_pipeline_msaa = pipeline(sample_count, PathPass::World);
@@ -303,6 +316,9 @@ impl PathGpuState {
             layout: pipeline_layout,
             shader,
             fill_pipelines: None,
+            layers: Default::default(),
+            device: device.clone(),
+            format,
             instances,
             capacity: 0,
         }
@@ -324,8 +340,23 @@ fn spatial_path_pipeline(
     format: wgpu::TextureFormat,
     samples: u32,
     mode: PathPass,
+    layer: Layer,
 ) -> wgpu::RenderPipeline {
     let cairo = mode == PathPass::Cairo;
+    let (depth_write, compare) = layer.depth(
+        mode == PathPass::World,
+        match mode {
+            PathPass::Fixed => wgpu::CompareFunction::Always,
+            PathPass::FadingFill => wgpu::CompareFunction::Less,
+            _ => wgpu::CompareFunction::LessEqual,
+        },
+    );
+    let entry = layer.entry(match mode {
+        PathPass::Cairo => "fs_cairo",
+        PathPass::FadingFill => "fs_fading_fill",
+        _ => "fs_main",
+    });
+    let targets = layer.targets(format, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(match mode {
             PathPass::World => "Noon world spatial path pipeline",
@@ -353,17 +384,9 @@ fn spatial_path_pipeline(
         },
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some(match mode {
-                PathPass::Cairo => "fs_cairo",
-                PathPass::FadingFill => "fs_fading_fill",
-                _ => "fs_main",
-            }),
+            entry_point: Some(&entry),
             compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &targets[..if layer == Layer::Capture { 2 } else { 1 }],
         }),
         primitive: wgpu::PrimitiveState {
             cull_mode: None,
@@ -374,13 +397,8 @@ fn spatial_path_pipeline(
         // ignores that depth without declaring an incompatible pipeline.
         depth_stencil: Some(wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth24Plus,
-            depth_write_enabled: Some(mode == PathPass::World),
-            depth_compare: Some(match mode {
-                PathPass::Fixed => wgpu::CompareFunction::Always,
-                // Preserve an opaque stroke where it shares the fill's depth.
-                PathPass::FadingFill => wgpu::CompareFunction::Less,
-                _ => wgpu::CompareFunction::LessEqual,
-            }),
+            depth_write_enabled: Some(depth_write),
+            depth_compare: Some(compare),
             stencil: Default::default(),
             bias: Default::default(),
         }),
@@ -971,6 +989,7 @@ impl SpatialPathGpuState {
                     format,
                     samples,
                     PathPass::FadingFill,
+                    Layer::Paint,
                 )
             }));
         }
@@ -1203,34 +1222,73 @@ impl SpatialPathGpuState {
             .unwrap_or_else(|| self.cairo.as_ref().expect("Cairo state").draws[&id].center)
     }
 
-    pub(super) fn encode_depth_draw<'a>(
+    pub(super) fn has_fractional_paint(&self, id: DrawId) -> bool {
+        let instance = self.instances[self.draws[&id].instance];
+        self.fading_fills.contains_key(&id)
+            || [instance.fill, instance.stroke, instance.background_stroke]
+                .iter()
+                .any(|color| {
+                    let a = color[3] * instance.opacity;
+                    a > 0. && a < 1.
+                })
+    }
+    pub(super) fn depth_range(&self, id: DrawId) -> std::ops::Range<u32> {
+        let path = &self.paths[&self.draws[&id].key];
+        if self.fading_fills.contains_key(&id) {
+            path.fill.as_ref().unwrap().indices.clone()
+        } else {
+            0..path.index_count
+        }
+    }
+
+    pub(super) fn encode_layer<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         id: DrawId,
         samples: u32,
         bound: &mut Option<PathPass>,
+        layer: Layer,
+        range: std::ops::Range<u32>,
     ) -> usize {
         let gpu = self.gpu.as_ref().expect("spatial path GPU state");
         let draw = &self.draws[&id];
         let path = &self.paths[&draw.key];
         let sample = usize::from(samples != 1);
-        let (mode, pipeline, range) = if self.fading_fills.contains_key(&id) {
-            (
-                PathPass::FadingFill,
-                &gpu.fill_pipelines.as_ref().expect("fill pipelines")[sample],
-                path.fill
-                    .as_ref()
-                    .expect("retained fading fill")
-                    .indices
-                    .clone(),
-            )
+        let (mode, pipeline) = if self.fading_fills.contains_key(&id) {
+            let pipeline = if layer == Layer::Paint {
+                &gpu.fill_pipelines.as_ref().expect("fill pipelines")[sample]
+            } else {
+                gpu.layers[sample][layer as usize - 1].get_or_init(|| {
+                    spatial_path_pipeline(
+                        &gpu.device,
+                        &gpu.layout,
+                        &gpu.shader,
+                        gpu.format,
+                        samples,
+                        PathPass::FadingFill,
+                        layer,
+                    )
+                })
+            };
+            (PathPass::FadingFill, pipeline)
         } else {
-            let cairo = self.cairo.as_ref().expect("Cairo state");
-            (
-                PathPass::Cairo,
-                &cairo.pipelines.as_ref().expect("Cairo pipelines").world[sample],
-                0..path.index_count,
-            )
+            let cairo = self.cairo.as_ref().unwrap().pipelines.as_ref().unwrap();
+            let pipeline = if layer == Layer::Paint {
+                &cairo.world[sample]
+            } else {
+                cairo.layers[sample][layer as usize - 1].get_or_init(|| {
+                    spatial_path_pipeline(
+                        &gpu.device,
+                        &cairo.pipeline_layout,
+                        &cairo.shader,
+                        gpu.format,
+                        samples,
+                        PathPass::Cairo,
+                        layer,
+                    )
+                })
+            };
+            (PathPass::Cairo, pipeline)
         };
         if *bound != Some(mode) {
             pass.set_pipeline(pipeline);
@@ -1317,6 +1375,7 @@ fn path_key(
         return Err(SpatialPathError::InvalidStyle);
     }
     let source = match geometry {
+        GeometryRef::MeshMorph(_) => return Err(SpatialPathError::UnsupportedGeometry),
         GeometryRef::External(id) => {
             let handle = resources
                 .current_handle(*id)

@@ -65,7 +65,7 @@ pub struct MeshBounds3D {
     pub max: SemanticVec3,
 }
 
-fn mesh_bounds(points: impl IntoIterator<Item = SemanticVec3>) -> MeshBounds3D {
+pub(super) fn mesh_bounds(points: impl IntoIterator<Item = SemanticVec3>) -> MeshBounds3D {
     let mut points = points.into_iter();
     let mut min = points.next().expect("validated nonempty mesh positions");
     let mut max = min;
@@ -80,9 +80,31 @@ fn mesh_bounds(points: impl IntoIterator<Item = SemanticVec3>) -> MeshBounds3D {
     MeshBounds3D { min, max }
 }
 
-/// Immutable indexed triangle data validated before it enters a resource arena.
+/// The meaning of the index list of an immutable spatial mesh.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeshTopology {
+    #[default]
+    Triangles,
+    Lines,
+}
+
+impl MeshTopology {
+    pub const fn valid_index_count(self, count: usize) -> bool {
+        count != 0
+            && count.is_multiple_of(match self {
+                Self::Triangles => 3,
+                Self::Lines => 2,
+            })
+    }
+}
+
+/// Immutable indexed geometry validated before it enters a resource arena.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshResource {
+    topology: MeshTopology,
+    grid_cells: Option<[u32; 2]>,
+    uvs: Option<Box<[[f32; 2]]>>,
     positions: Vec<SemanticVec3>,
     normals: Option<Vec<SemanticVec3>>,
     has_usable_normals: bool,
@@ -93,6 +115,15 @@ pub struct MeshResource {
 
 impl MeshResource {
     pub fn new(
+        positions: Vec<SemanticVec3>,
+        normals: Option<Vec<SemanticVec3>>,
+        indices: Vec<u32>,
+    ) -> Result<Self, MeshResourceError> {
+        Self::indexed(MeshTopology::Triangles, positions, normals, indices)
+    }
+
+    pub fn indexed(
+        topology: MeshTopology,
         positions: Vec<SemanticVec3>,
         normals: Option<Vec<SemanticVec3>>,
         indices: Vec<u32>,
@@ -122,8 +153,13 @@ impl MeshResource {
                 .iter()
                 .all(|normal| normal.x.abs().max(normal.y.abs()).max(normal.z.abs()) > 0.0)
         });
-        if indices.is_empty() || !indices.len().is_multiple_of(3) {
-            return Err(MeshResourceError::InvalidTriangleIndexCount(indices.len()));
+        if !topology.valid_index_count(indices.len()) {
+            return Err(match topology {
+                MeshTopology::Triangles => {
+                    MeshResourceError::InvalidTriangleIndexCount(indices.len())
+                }
+                MeshTopology::Lines => MeshResourceError::InvalidLineIndexCount(indices.len()),
+            });
         }
         if let Some(&index) = indices
             .iter()
@@ -137,6 +173,9 @@ impl MeshResource {
 
         let bounds = mesh_bounds(positions.iter().copied());
         Ok(Self {
+            topology,
+            grid_cells: None,
+            uvs: None,
             positions,
             normals,
             has_usable_normals,
@@ -155,11 +194,12 @@ impl MeshResource {
         if !appearance.is_finite() {
             return Err(MeshResourceError::NonFiniteCairoAppearance);
         }
-        if appearance.boundary_controls.is_some()
-            && !CairoSurfaceAppearance::has_canonical_quad_topology(
-                self.positions.len(),
-                &self.indices,
-            )
+        if self.topology != MeshTopology::Triangles
+            || appearance.boundary_controls.is_some()
+                && !CairoSurfaceAppearance::has_canonical_quad_topology(
+                    self.positions.len(),
+                    &self.indices,
+                )
         {
             return Err(MeshResourceError::InvalidCairoBoundaryTopology);
         }
@@ -174,6 +214,68 @@ impl MeshResource {
         );
         self.cairo_appearance = Some(Box::new(appearance));
         Ok(self)
+    }
+
+    /// U-major, V-minor parameter grid for sampled surfaces. Store the dimensions
+    /// once; normalized UVs are implicit in the vertex index.
+    pub fn with_grid_cells(mut self, cells: [u32; 2]) -> Result<Self, MeshResourceError> {
+        if self.topology != MeshTopology::Triangles
+            || !Self::valid_grid_cells(cells, self.positions.len(), &self.indices)
+        {
+            return Err(MeshResourceError::InvalidParameterGrid);
+        }
+        self.grid_cells = Some(cells);
+        Ok(self)
+    }
+
+    /// Grid interpolation uses the diagonal joining (u+1, v) and (u, v+1).
+    /// Verify that the indexed triangles actually describe that surface.
+    pub fn valid_grid_cells([u, v]: [u32; 2], vertices: usize, indices: &[u32]) -> bool {
+        let (u, v) = (u64::from(u), u64::from(v));
+        u > 0
+            && v > 0
+            && (u + 1).checked_mul(v + 1) == Some(vertices as u64)
+            && (u * v).checked_mul(6) == Some(indices.len() as u64)
+            && indices
+                .as_chunks::<6>()
+                .0
+                .iter()
+                .enumerate()
+                .all(|(cell, actual)| {
+                    let cell = cell as u64;
+                    let a = cell / v * (v + 1) + cell % v;
+                    let b = a + v + 1;
+                    actual.map(u64::from) == [a, b, a + 1, b, b + 1, a + 1]
+                })
+    }
+
+    /// Normalized, lower-left UV coordinates. Duplicate vertices at texture seams.
+    pub fn with_uvs(mut self, uvs: Vec<[f32; 2]>) -> Result<Self, MeshResourceError> {
+        if self.topology != MeshTopology::Triangles || !Self::valid_uvs(&uvs, self.positions.len())
+        {
+            return Err(MeshResourceError::InvalidUvs);
+        }
+        self.uvs = Some(uvs.into_boxed_slice());
+        Ok(self)
+    }
+
+    pub fn valid_uvs(uvs: &[[f32; 2]], vertices: usize) -> bool {
+        uvs.len() == vertices && uvs.iter().flatten().all(|v| (0.0..=1.0).contains(v))
+    }
+
+    pub fn uvs(&self) -> Option<&[[f32; 2]]> {
+        self.uvs.as_deref()
+    }
+    pub fn has_texture_coordinates(&self) -> bool {
+        self.uvs.is_some() || self.grid_cells.is_some()
+    }
+
+    pub fn grid_cells(&self) -> Option<[u32; 2]> {
+        self.grid_cells
+    }
+
+    pub fn topology(&self) -> MeshTopology {
+        self.topology
     }
 
     pub fn positions(&self) -> &[SemanticVec3] {
@@ -193,6 +295,9 @@ impl MeshResource {
     /// One retained triangle or two quad triangles sharing an edge. This is the common bounded
     /// face contract for Cairo appearance and object-depth translucency.
     pub fn is_single_face(&self) -> bool {
+        if self.topology != MeshTopology::Triangles {
+            return false;
+        }
         match (self.positions.len(), self.indices.len()) {
             (3, 3) => {
                 let mut indices = [self.indices[0], self.indices[1], self.indices[2]];
@@ -225,6 +330,7 @@ impl MeshResource {
                 values.len() * std::mem::size_of::<SemanticVec3>()
             })
             + self.indices.len() * std::mem::size_of::<u32>()
+            + self.uvs().map_or(0, std::mem::size_of_val)
             + self
                 .cairo_appearance
                 .as_ref()
@@ -239,6 +345,9 @@ pub enum MeshResourceError {
     NonFiniteNormal,
     NormalCountMismatch { positions: usize, normals: usize },
     InvalidTriangleIndexCount(usize),
+    InvalidLineIndexCount(usize),
+    InvalidParameterGrid,
+    InvalidUvs,
     IndexOutOfBounds { index: u32, positions: usize },
     NonFiniteCairoAppearance,
     InvalidCairoBoundaryTopology,
@@ -247,12 +356,22 @@ pub enum MeshResourceError {
 impl std::fmt::Display for MeshResourceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidUvs => {
+                f.write_str("mesh UVs require one normalized coordinate pair per triangle vertex")
+            }
+            Self::InvalidParameterGrid => {
+                f.write_str("surface grid dimensions must match the indexed vertex array")
+            }
             Self::EmptyPositions => f.write_str("mesh must contain positions"),
             Self::NonFinitePosition => f.write_str("mesh contains a non-finite position"),
             Self::NonFiniteNormal => f.write_str("mesh contains a non-finite normal"),
             Self::NormalCountMismatch { positions, normals } => {
                 write!(f, "mesh has {positions} positions but {normals} normals")
             }
+            Self::InvalidLineIndexCount(count) => write!(
+                f,
+                "line mesh index count must be a non-zero multiple of two, got {count}"
+            ),
             Self::InvalidTriangleIndexCount(count) => write!(
                 f,
                 "triangle mesh index count must be a non-zero multiple of three, got {count}"
@@ -286,6 +405,39 @@ mod tests {
             vec![0, 1, 2],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn explicit_uvs_check_cardinality_range_and_retained_bytes() {
+        let mesh = MeshResource::new(vec![SemanticVec3::ZERO; 3], None, vec![0, 1, 2]).unwrap();
+        for uvs in [
+            vec![[0., 0.]; 2],
+            vec![[f32::NAN, 0.]; 3],
+            vec![[1.01, 0.]; 3],
+        ] {
+            assert_eq!(
+                mesh.clone().with_uvs(uvs),
+                Err(MeshResourceError::InvalidUvs)
+            );
+        }
+        let bytes = mesh.retained_bytes();
+        let textured = mesh.with_uvs(vec![[0., 0.], [1., 0.], [0., 1.]]).unwrap();
+        assert_eq!(textured.retained_bytes(), bytes + 24);
+    }
+
+    #[test]
+    fn parameter_grid_rejects_a_different_cell_diagonal_even_with_matching_dimensions() {
+        let points = vec![SemanticVec3::ZERO; 4];
+        let quad = |indices| {
+            MeshResource::new(points.clone(), None, indices)
+                .unwrap()
+                .with_grid_cells([1, 1])
+        };
+        assert!(quad(vec![0, 2, 1, 2, 3, 1]).is_ok());
+        assert_eq!(
+            quad(vec![0, 2, 3, 0, 3, 1]),
+            Err(MeshResourceError::InvalidParameterGrid)
+        );
     }
 
     #[test]

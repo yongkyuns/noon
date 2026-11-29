@@ -4,6 +4,16 @@
 
 mod boundary;
 mod cairo;
+mod lighting;
+mod ordered;
+mod texture;
+mod transparency;
+mod visibility;
+mod visibility_atlas;
+mod visibility_plan;
+use super::layer::Layer;
+use super::raster_image_gpu::RasterImageGpuRenderer;
+use lighting::{LightBuffer, LightUniform, MAX_POINT_LIGHTS};
 
 use super::spatial_path::{DrawId, SpatialPathError, SpatialPathGpuState};
 use super::{create_buffer_with_data, DrawStats};
@@ -19,6 +29,15 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+/// Immutable resources from the same installed frame as the spatial rows.
+#[derive(Clone, Copy)]
+pub struct SpatialResources<'a> {
+    pub geometries: &'a dyn GeometryResourceLookup,
+    pub texts: &'a dyn noon_core::TextResourceLookup,
+    pub fonts: &'a dyn noon_core::FontResourceLookup,
+    pub images: Option<&'a dyn noon_core::RasterImageResourceLookup>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SpatialUploadStats {
     pub rows_visited: usize,
@@ -26,12 +45,17 @@ pub struct SpatialUploadStats {
     pub instance_bytes: usize,
     pub camera_bytes: usize,
     pub light_bytes: usize,
+    pub visibility_bytes: usize,
     pub resident_meshes: usize,
     pub resident_instances: usize,
 }
 impl SpatialUploadStats {
     pub const fn bytes_uploaded(self) -> usize {
-        self.geometry_bytes + self.instance_bytes + self.camera_bytes + self.light_bytes
+        self.geometry_bytes
+            + self.instance_bytes
+            + self.camera_bytes
+            + self.light_bytes
+            + self.visibility_bytes
     }
 }
 
@@ -40,16 +64,18 @@ pub enum SpatialPrepareError {
     MissingCamera,
     MultipleCameras,
     MissingMesh(usize),
+    MissingMeshImage(usize),
     InvalidWorld(usize),
     InvalidCamera,
     UnrepresentableVertex,
     TransparentMesh(usize),
     MeshStroke(usize),
     MissingPointLight,
-    MultiplePointLights,
+    TooManyPointLights { count: usize, limit: usize },
     PointLitMeshNeedsNormals(usize),
     MissingCairoAppearance(usize),
     SpatialPath(SpatialPathError),
+    InvalidMeshMorph(usize),
     BufferLimit,
     StalePublication,
 }
@@ -73,42 +99,58 @@ struct Instance {
     normals: [[f32; 4]; 3],
     color: [f32; 4],
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-struct LightUniform {
-    position_enabled: [f32; 4],
-    color_intensity: [f32; 4],
-}
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct PointLight {
-    position: [f32; 3],
-    color_intensity: [f32; 4],
-}
-
 #[derive(Debug)]
-struct ResidentMesh {
+struct TriangleBuffers {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
+}
+#[derive(Debug)]
+enum MorphBuffers {
+    Triangles(TriangleBuffers),
+    Cairo(cairo::ResidentCell),
+}
+#[derive(Debug)]
+struct ResidentMesh {
+    visibility_edges: OnceLock<Vec<[[f32; 3]; 2]>>,
+    visibility_fan: OnceLock<Vec<SemanticVec3>>,
+    triangles: Option<TriangleBuffers>,
+    uvs: Option<wgpu::Buffer>,
     users: usize,
     boundary: Option<(wgpu::Buffer, u32)>,
     cairo: Option<wgpu::BindGroup>,
 }
 #[derive(Debug)]
 struct Draw {
+    geometry: Arc<MeshResource>,
+    bounds: noon_core::MeshBounds3D,
     handle: GeometryResourceHandle,
     instance: usize,
     material: SemanticSpatialMaterial,
     transparent: bool,
+    morph: Option<(Arc<noon_core::MeshMorph>, MorphBuffers)>,
+    textured: bool,
     center: SemanticVec3,
     stroke: Option<Instance>,
 }
+impl Draw {
+    fn cairo_morph(&self) -> Option<&cairo::ResidentCell> {
+        match &self.morph {
+            Some((_, MorphBuffers::Cairo(cell))) => Some(cell),
+            _ => None,
+        }
+    }
+}
+
 struct StagedDraw {
+    bounds: noon_core::MeshBounds3D,
     handle: GeometryResourceHandle,
     mesh: Arc<MeshResource>,
     instance: Instance,
     material: SemanticSpatialMaterial,
     transparent: bool,
+    morph: Option<Arc<noon_core::MeshMorph>>,
+    textured: bool,
     center: SemanticVec3,
     stroke: Option<Instance>,
 }
@@ -141,24 +183,21 @@ struct GpuState {
     format: wgpu::TextureFormat,
     cairo: Option<cairo::Pipelines>,
     viewport: [u32; 2],
-    pipeline: wgpu::RenderPipeline,
-    pipeline_msaa: wgpu::RenderPipeline,
-    transparent_pipeline: wgpu::RenderPipeline,
-    transparent_pipeline_msaa: wgpu::RenderPipeline,
-    boundary_pipeline: wgpu::RenderPipeline,
-    boundary_pipeline_msaa: wgpu::RenderPipeline,
+    pipelines: PipelineCache,
+    textured: OnceLock<PipelineCache>,
     boundary_metrics: wgpu::Buffer,
     boundary_metrics_value: Option<[f32; 4]>,
     stroke_instances: Option<wgpu::Buffer>,
     stroke_capacity: usize,
     camera: wgpu::Buffer,
     camera_group: wgpu::BindGroup,
-    light: wgpu::Buffer,
-    light_value: Option<PointLight>,
+    light: LightBuffer,
     instances: wgpu::Buffer,
     instance_capacity: usize,
     depth: wgpu::TextureView,
     depth_msaa: OnceLock<wgpu::TextureView>,
+    visibility: [OnceLock<visibility::Targets>; 2],
+    atlas: Option<visibility_atlas::Atlas>,
 }
 
 #[derive(Debug, Default)]
@@ -168,13 +207,18 @@ pub(super) struct SpatialGpuState {
     gpu: Option<GpuState>,
     draws: BTreeMap<usize, Draw>,
     cameras: BTreeMap<usize, SemanticCamera3D>,
-    light_object: Option<usize>,
-    light: Option<PointLight>,
+    lights: BTreeMap<usize, LightUniform>,
     point_lit_draws: usize,
     meshes: HashMap<GeometryResourceHandle, ResidentMesh>,
     mesh_instances: BTreeMap<GeometryResourceHandle, InstanceRanges>,
     depth_ordered_draws: BTreeSet<usize>,
+    opaque_cairo_faces: usize,
+    material_draws: BTreeSet<usize>,
+    opaque_lines: BTreeSet<usize>,
     depth_order: Vec<DepthOrderEntry>,
+    batches: Vec<ordered::Batch>,
+    visibility_plan: visibility_plan::Plan,
+    transparency: transparency::Transparency,
     stroked_draws: BTreeSet<usize>,
     instances: Vec<Instance>,
     free_instances: Vec<usize>,
@@ -207,9 +251,12 @@ impl SpatialGpuState {
             publication.frame(),
             publication.changes(),
             publication.viewer_rows_changed(),
-            publication.geometry_resources(),
-            publication.text_resources(),
-            publication.font_resources(),
+            SpatialResources {
+                geometries: publication.geometry_resources(),
+                texts: publication.text_resources(),
+                fonts: publication.font_resources(),
+                images: Some(publication.raster_image_resources()),
+            },
             publication.painter_order(),
             camera,
         )
@@ -226,9 +273,7 @@ impl SpatialGpuState {
         frame: &FrameState,
         changes: &FrameChanges,
         viewer_rows_changed: bool,
-        geometry_resources: &dyn GeometryResourceLookup,
-        text_resources: &dyn noon_core::TextResourceLookup,
-        font_resources: &dyn noon_core::FontResourceLookup,
+        resources: SpatialResources<'_>,
         painter_order: &[u32],
         camera: super::Camera2D,
     ) -> Result<SpatialUploadStats, SpatialPrepareError> {
@@ -256,9 +301,7 @@ impl SpatialGpuState {
             viewport,
             frame,
             if retry { &clean } else { changes },
-            geometry_resources,
-            text_resources,
-            font_resources,
+            resources,
             painter_order,
             camera,
         )?;
@@ -276,9 +319,7 @@ impl SpatialGpuState {
         viewport: [u32; 2],
         frame: &FrameState,
         changes: &FrameChanges,
-        resources: &dyn GeometryResourceLookup,
-        text_resources: &dyn noon_core::TextResourceLookup,
-        font_resources: &dyn noon_core::FontResourceLookup,
+        resources: SpatialResources<'_>,
         painter_order: &[u32],
         camera: super::Camera2D,
     ) -> Result<SpatialUploadStats, SpatialPrepareError> {
@@ -288,6 +329,7 @@ impl SpatialGpuState {
                 .chain(self.draws.keys().copied())
                 .chain(self.paths.draw_indices())
                 .chain(self.cameras.keys().copied())
+                .chain(self.lights.keys().copied())
                 .collect()
         } else {
             changes
@@ -329,31 +371,18 @@ impl SpatialGpuState {
                 changes,
                 camera,
                 painter_order,
-                resources,
-                text_resources,
-                font_resources,
+                resources.geometries,
+                resources.texts,
+                resources.fonts,
             )
             .map_err(SpatialPrepareError::SpatialPath)?;
         let mut cameras = self.cameras.clone(); // at most one admitted camera
-        let touched_existing_light = self
-            .light_object
-            .is_some_and(|index| indices.contains(&index));
-        let mut light_object = if touched_existing_light {
-            None
-        } else {
-            self.light_object
-        };
-        let mut point_light = if touched_existing_light {
-            None
-        } else {
-            self.light
-        };
+        let mut lights = std::borrow::Cow::Borrowed(&self.lights);
         let mut staged = Vec::new();
         for &index in &indices {
             cameras.remove(&index);
-            if light_object == Some(index) {
-                light_object = None;
-                point_light = None;
+            if lights.contains_key(&index) {
+                lights.to_mut().remove(&index);
             }
             let mut draw = None;
             if let Some(object) = frame.objects.get(index).filter(|_| frame.is_present(index)) {
@@ -383,33 +412,30 @@ impl SpatialGpuState {
                         return Err(SpatialPrepareError::InvalidWorld(index));
                     }
                     if spatial.point_light {
-                        if light_object.is_some() {
-                            return Err(SpatialPrepareError::MultiplePointLights);
-                        }
                         let color = object
                             .style
                             .fill
                             .ok_or(SpatialPrepareError::InvalidWorld(index))?;
                         let intensity = color.alpha * object.style.opacity * object.appearance;
-                        let light = PointLight {
-                            position: [
+                        let uniform = LightUniform {
+                            position_enabled: [
                                 spatial.world.translation.x as f32,
                                 spatial.world.translation.y as f32,
                                 spatial.world.translation.z as f32,
+                                1.0,
                             ],
                             color_intensity: [color.red, color.green, color.blue, intensity],
                         };
-                        if light
-                            .position
+                        if uniform
+                            .position_enabled
                             .iter()
-                            .chain(light.color_intensity.iter())
+                            .chain(uniform.color_intensity.iter())
                             .any(|value| !value.is_finite())
                             || !(0.0..=1.0).contains(&intensity)
                         {
                             return Err(SpatialPrepareError::InvalidWorld(index));
                         }
-                        light_object = Some(index);
-                        point_light = Some(light);
+                        lights.to_mut().insert(index, uniform);
                     } else if let Some(projection) = spatial.camera_projection {
                         let camera = SemanticCamera3D::new(
                             spatial.world.translation,
@@ -425,9 +451,11 @@ impl SpatialGpuState {
                             return Err(SpatialPrepareError::MissingMesh(index));
                         };
                         let handle = resources
+                            .geometries
                             .current_handle(*id)
                             .ok_or(SpatialPrepareError::MissingMesh(index))?;
-                        let Some(GeometryResource::Mesh(mesh)) = resources.get(handle) else {
+                        let Some(GeometryResource::Mesh(mesh)) = resources.geometries.get(handle)
+                        else {
                             return Err(SpatialPrepareError::MissingMesh(index));
                         };
                         if spatial.material == SemanticSpatialMaterial::PointLit {
@@ -438,18 +466,16 @@ impl SpatialGpuState {
                         {
                             return Err(SpatialPrepareError::MissingCairoAppearance(index));
                         }
-                        let color = object.style.fill.unwrap_or(noon_core::Color::TRANSPARENT);
+                        let color = if mesh.topology() == noon_core::MeshTopology::Lines {
+                            noon_core::Color::TRANSPARENT
+                        } else {
+                            object.style.fill.unwrap_or(noon_core::Color::TRANSPARENT)
+                        };
                         let alpha = color.alpha * object.style.opacity * object.appearance;
                         if !alpha.is_finite() || !(0.0..=1.0).contains(&alpha) {
                             return Err(SpatialPrepareError::TransparentMesh(index));
                         }
-                        // Object-depth ordering is well-defined for a retained
-                        // face family. Arbitrary multi-face translucent meshes
-                        // require a different ordering contract and remain rejected.
-                        if alpha > 0.0 && alpha < 1.0 && !mesh.is_single_face() {
-                            return Err(SpatialPrepareError::TransparentMesh(index));
-                        }
-                        let stroke = object
+                        let mut stroke = object
                             .style
                             .stroke
                             .filter(|_| object.style.stroke_width > 0.0)
@@ -490,7 +516,31 @@ impl SpatialGpuState {
                             staged.push((index, None));
                             continue;
                         }
-                        let bounds = mesh.bounds();
+                        let morph = match frame.render_geometries[index].as_deref() {
+                            None => None,
+                            Some(GeometryRef::MeshMorph(pair))
+                                if (pair.cairo_cells().is_some() == is_cairo(spatial.material))
+                                    && (stroke.is_none() || is_cairo(spatial.material))
+                                    && alpha == 1.0
+                                    && object.fill_paint.is_none()
+                                    && (0.0..=1.0).contains(&frame.morph(index)) =>
+                            {
+                                if size_of_val(pair.vertices()) as u64
+                                    > device.limits().max_buffer_size
+                                    || size_of_val(pair.indices()) as u64
+                                        > device.limits().max_buffer_size
+                                    || u32::try_from(pair.indices().len()).is_err()
+                                {
+                                    return Err(SpatialPrepareError::BufferLimit);
+                                }
+                                Some(pair.clone())
+                            }
+                            Some(_) => return Err(SpatialPrepareError::InvalidMeshMorph(index)),
+                        };
+                        let bounds = morph.as_ref().map_or_else(
+                            || mesh.bounds(),
+                            |pair| pair.bounds_at(frame.morph(index)),
+                        );
                         let local_center = SemanticVec3::new(
                             bounds.min.x * 0.5 + bounds.max.x * 0.5,
                             bounds.min.y * 0.5 + bounds.max.y * 0.5,
@@ -500,18 +550,45 @@ impl SpatialGpuState {
                             .world
                             .transform_point(local_center)
                             .ok_or(SpatialPrepareError::InvalidWorld(index))?;
-                        let instance = instance(
+                        let mut instance = instance(
                             spatial.world,
                             [color.red, color.green, color.blue, alpha],
                             spatial.material,
                         )
                         .ok_or(SpatialPrepareError::InvalidWorld(index))?;
+                        if morph.is_some() {
+                            instance.normals[2][3] = frame.morph(index);
+                            if let Some(pen) = &mut stroke {
+                                pen.normals[2][3] = frame.morph(index);
+                            }
+                        }
+                        let paint = object
+                            .fill_paint
+                            .as_deref()
+                            .and_then(noon_core::SemanticPaint::as_image);
+                        let translucent_pixels = if let Some(paint) = paint {
+                            if let Some(images) = resources.images {
+                                let image = images
+                                    .get(paint.resource())
+                                    .ok_or(SpatialPrepareError::MissingMeshImage(index))?;
+                                !image.is_opaque()
+                                    || paint.mapping().address()
+                                        == noon_core::ImageAddressMode::Transparent
+                            } else {
+                                true
+                            }
+                        } else {
+                            false
+                        };
                         draw = Some(StagedDraw {
+                            bounds,
+                            morph,
                             handle,
                             mesh: mesh.clone(),
                             instance,
                             material: spatial.material,
-                            transparent: alpha < 1.0,
+                            transparent: alpha < 1.0 || translucent_pixels,
+                            textured: paint.is_some(),
                             center,
                             stroke,
                         });
@@ -547,7 +624,13 @@ impl SpatialGpuState {
                 remaining_point_lit_draws += 1;
             }
         }
-        if remaining_point_lit_draws > 0 && point_light.is_none() {
+        if lights.len() > MAX_POINT_LIGHTS {
+            return Err(SpatialPrepareError::TooManyPointLights {
+                count: lights.len(),
+                limit: MAX_POINT_LIGHTS,
+            });
+        }
+        if remaining_point_lit_draws > 0 && lights.is_empty() {
             return Err(SpatialPrepareError::MissingPointLight);
         }
         let matrix = match cameras.values().next().copied() {
@@ -565,11 +648,30 @@ impl SpatialGpuState {
             None => None,
         };
         // Validate every new resource and allocation before changing residency or issuing writes.
+        let mut new_cells = HashMap::new();
+        for (index, draw) in &staged {
+            if let Some(pair) = draw.as_ref().and_then(|d| d.morph.as_ref()) {
+                if let Some(cells) = pair.cairo_cells() {
+                    if !self
+                        .draws
+                        .get(index)
+                        .and_then(|d| d.morph.as_ref())
+                        .is_some_and(|(old, _)| Arc::ptr_eq(old, pair))
+                    {
+                        new_cells.insert(*index, cairo::PreparedCell::new(cells)?);
+                    }
+                }
+            }
+        }
         let mut new_meshes = HashMap::new();
         for (_, draw) in &staged {
             if let Some(draw) = draw {
                 if !self.meshes.contains_key(&draw.handle) && !new_meshes.contains_key(&draw.handle)
                 {
+                    if draw.mesh.topology() == noon_core::MeshTopology::Lines {
+                        new_meshes.insert(draw.handle, None);
+                        continue;
+                    }
                     let geometry = boundary::fill_geometry(&draw.mesh)?;
                     let limit = device.limits().max_buffer_size as usize;
                     if size_of_val(geometry.vertices.as_slice()) > limit
@@ -578,7 +680,7 @@ impl SpatialGpuState {
                     {
                         return Err(SpatialPrepareError::BufferLimit);
                     }
-                    new_meshes.insert(draw.handle, geometry);
+                    new_meshes.insert(draw.handle, Some(geometry));
                 }
             }
         }
@@ -599,7 +701,7 @@ impl SpatialGpuState {
                         .cairo_appearance()
                         .ok_or(SpatialPrepareError::MissingCairoAppearance(*index))?;
                     let fallback;
-                    let geometry = if let Some(geometry) = new_meshes.get(&draw.handle) {
+                    let geometry = if let Some(Some(geometry)) = new_meshes.get(&draw.handle) {
                         geometry
                     } else {
                         fallback = boundary::fill_geometry(&draw.mesh)?;
@@ -618,6 +720,21 @@ impl SpatialGpuState {
                 }
             }
         }
+        let mut new_uvs = HashMap::new();
+        for (_, draw) in &staged {
+            if let Some(draw) = draw.as_ref().filter(|d| d.textured) {
+                if let Some(uvs) = draw.mesh.uvs().filter(|_| {
+                    self.meshes
+                        .get(&draw.handle)
+                        .is_none_or(|m| m.uvs.is_none())
+                }) {
+                    if size_of_val(uvs) as u64 > device.limits().max_buffer_size {
+                        return Err(SpatialPrepareError::BufferLimit);
+                    }
+                    new_uvs.insert(draw.handle, draw.mesh.clone());
+                }
+            }
+        }
         let mut new_boundaries = HashMap::new();
         for (_, draw) in &staged {
             if let Some(draw) = draw.as_ref().filter(|draw| draw.stroke.is_some()) {
@@ -627,6 +744,14 @@ impl SpatialGpuState {
                     .is_some_and(|mesh| mesh.boundary.is_some())
                     && !new_boundaries.contains_key(&draw.handle)
                 {
+                    if draw.mesh.topology() == noon_core::MeshTopology::Lines {
+                        let limit = (device.limits().max_buffer_size
+                            / size_of::<boundary::EdgeVertex>() as u64)
+                            .min(u64::from(u32::MAX));
+                        if draw.mesh.indices().len() as u64 / 2 > limit / 6 {
+                            return Err(SpatialPrepareError::BufferLimit);
+                        }
+                    }
                     let edges = boundary::vertices(&draw.mesh)?;
                     if size_of_val(edges.as_slice()) > device.limits().max_buffer_size as usize
                         || u32::try_from(edges.len()).is_err()
@@ -658,6 +783,13 @@ impl SpatialGpuState {
             return Err(SpatialPrepareError::BufferLimit);
         }
 
+        let partition = self.transparency.prepare(
+            &staged,
+            frame,
+            painter_order,
+            full || changes.has_painter_order_change(),
+            device.limits().max_buffer_size,
+        )?;
         let mut stats = SpatialUploadStats {
             rows_visited: indices.len(),
             ..Default::default()
@@ -690,11 +822,11 @@ impl SpatialGpuState {
         stats.instance_bytes += path_stats.instance_bytes;
         stats.camera_bytes += path_stats.camera_bytes;
         for (handle, geometry) in new_meshes {
-            let vertex_bytes = bytemuck::cast_slice(&geometry.vertices);
-            let index_bytes = bytemuck::cast_slice(&geometry.indices);
-            self.meshes.insert(
-                handle,
-                ResidentMesh {
+            let triangles = geometry.map(|geometry| {
+                let vertex_bytes = bytemuck::cast_slice(&geometry.vertices);
+                let index_bytes = bytemuck::cast_slice(&geometry.indices);
+                stats.geometry_bytes += vertex_bytes.len() + index_bytes.len();
+                TriangleBuffers {
                     vertices: create_buffer_with_data(
                         device,
                         queue,
@@ -710,12 +842,32 @@ impl SpatialGpuState {
                         wgpu::BufferUsages::INDEX,
                     ),
                     index_count: geometry.indices.len() as u32,
+                }
+            });
+            self.meshes.insert(
+                handle,
+                ResidentMesh {
+                    visibility_edges: Default::default(),
+                    visibility_fan: Default::default(),
+                    triangles,
+                    uvs: None,
                     users: 0,
                     boundary: None,
                     cairo: None,
                 },
             );
-            stats.geometry_bytes += vertex_bytes.len() + index_bytes.len();
+        }
+        for (handle, mesh) in new_uvs {
+            let bytes = bytemuck::cast_slice(mesh.uvs().expect("staged mesh UVs"));
+            self.meshes.get_mut(&handle).expect("resident geometry").uvs =
+                Some(create_buffer_with_data(
+                    device,
+                    queue,
+                    Some("Noon immutable mesh UVs"),
+                    bytes,
+                    wgpu::BufferUsages::VERTEX,
+                ));
+            stats.geometry_bytes += bytes.len();
         }
         if !new_cairo.is_empty() {
             let gpu = self.gpu.as_mut().expect("Cairo draws require GPU state");
@@ -762,7 +914,19 @@ impl SpatialGpuState {
         let mut dirty = BTreeSet::new();
         let mut released = BTreeSet::new();
         for (index, staged) in staged {
-            let previous = self.draws.remove(&index);
+            let mut previous = self.draws.remove(&index);
+            if previous
+                .as_ref()
+                .is_some_and(|d| is_cairo(d.material) && !d.transparent)
+            {
+                self.opaque_cairo_faces -= 1;
+            }
+            if staged
+                .as_ref()
+                .is_some_and(|d| is_cairo(d.material) && !d.transparent)
+            {
+                self.opaque_cairo_faces += 1;
+            }
             let same_membership = previous
                 .as_ref()
                 .zip(staged.as_ref())
@@ -777,17 +941,26 @@ impl SpatialGpuState {
                     .map(|draw| draw.center);
             self.depth_ordered_draws.remove(&index);
             self.stroked_draws.remove(&index);
+            self.opaque_lines.remove(&index);
+            self.material_draws.remove(&index);
             let same_opaque_membership =
                 previous
                     .as_ref()
                     .zip(staged.as_ref())
                     .is_some_and(|(old, new)| {
                         old.handle == new.handle
+                            && old.morph.is_none()
+                            && !old.textured
+                            && new.morph.is_none()
+                            && !new.textured
                             && !uses_depth_order(old.material, old.transparent)
                             && !uses_depth_order(new.material, new.transparent)
                     });
             if let Some(old) = previous.as_ref().filter(|old| {
-                !uses_depth_order(old.material, old.transparent) && !same_opaque_membership
+                old.morph.is_none()
+                    && !old.textured
+                    && !uses_depth_order(old.material, old.transparent)
+                    && !same_opaque_membership
             }) {
                 self.mesh_instances
                     .get_mut(&old.handle)
@@ -802,6 +975,44 @@ impl SpatialGpuState {
                 released.insert(old.handle);
             }
             if let Some(staged) = staged {
+                let morph = staged.morph.map(|pair| {
+                    if let Some((old, buffers)) = previous.as_mut().and_then(|d| d.morph.take()) {
+                        if Arc::ptr_eq(&old, &pair) {
+                            return (pair, buffers);
+                        }
+                    }
+                    if let Some(cell) = new_cells.remove(&index) {
+                        stats.geometry_bytes += cairo::PreparedCell::BYTES;
+                        let gpu = self.gpu.as_ref().expect("active spatial renderer");
+                        let buffers = cell.retain(
+                            gpu.cairo.as_ref().expect("Cairo pipelines"),
+                            device,
+                            queue,
+                        );
+                        return (pair, MorphBuffers::Cairo(buffers));
+                    }
+                    let vertices = bytemuck::cast_slice(pair.vertices());
+                    let indices = bytemuck::cast_slice(pair.indices());
+                    stats.geometry_bytes += vertices.len() + indices.len();
+                    let buffers = TriangleBuffers {
+                        vertices: create_buffer_with_data(
+                            device,
+                            queue,
+                            Some("Noon paired mesh endpoints"),
+                            vertices,
+                            wgpu::BufferUsages::VERTEX,
+                        ),
+                        indices: create_buffer_with_data(
+                            device,
+                            queue,
+                            Some("Noon paired mesh indices"),
+                            indices,
+                            wgpu::BufferUsages::INDEX,
+                        ),
+                        index_count: pair.indices().len() as u32,
+                    };
+                    (pair, MorphBuffers::Triangles(buffers))
+                });
                 let slot = previous.map(|old| old.instance).unwrap_or_else(|| {
                     self.free_instances.pop().unwrap_or_else(|| {
                         self.instances.push(Instance::zeroed());
@@ -818,7 +1029,10 @@ impl SpatialGpuState {
                         .expect("staged mesh")
                         .users += 1;
                 }
-                if !uses_depth_order(staged.material, staged.transparent) && !same_opaque_membership
+                if morph.is_none()
+                    && !staged.textured
+                    && !uses_depth_order(staged.material, staged.transparent)
+                    && !same_opaque_membership
                 {
                     self.mesh_instances
                         .entry(staged.handle)
@@ -827,17 +1041,28 @@ impl SpatialGpuState {
                 }
                 if uses_depth_order(staged.material, staged.transparent) {
                     self.depth_ordered_draws.insert(index);
+                } else if staged.textured || morph.is_some() {
+                    self.material_draws.insert(index);
                 }
                 if let Some(stroke) = staged.stroke {
                     self.stroked_draws.insert(index);
+                    if staged.mesh.topology() == noon_core::MeshTopology::Lines
+                        && stroke.color[3] == 1.0
+                    {
+                        self.opaque_lines.insert(index);
+                    }
                     dirty_strokes.push((slot, stroke));
                 }
                 self.draws.insert(
                     index,
                     Draw {
+                        bounds: staged.bounds,
+                        geometry: staged.mesh,
                         handle: staged.handle,
                         instance: slot,
                         material: staged.material,
+                        textured: staged.textured,
+                        morph,
                         transparent: staged.transparent,
                         center: staged.center,
                         stroke: staged.stroke,
@@ -903,6 +1128,49 @@ impl SpatialGpuState {
                 });
             }
         }
+        stats.geometry_bytes +=
+            self.transparency
+                .update(partition, cameras.values().next().copied(), device, queue);
+        let visibility_changed = depth_order_changed
+            || !indices.is_empty()
+            || self.viewport != viewport
+            || self.planar_camera != Some(camera);
+        if visibility_changed {
+            let split_coverage =
+                self.opaque_cairo_faces > 0 && self.depth_order.len() > self.opaque_cairo_faces;
+            let split_lines = self.depth_order.len() > 1 && !self.opaque_lines.is_empty();
+            let mut batches = std::mem::take(&mut self.batches);
+            if self.transparency.covers(&self.depth_order) {
+                batches.clear();
+            } else {
+                self.ordered_batches(split_coverage, split_lines, &mut batches);
+            }
+            let mixed = batches.iter().any(|batch| match batch.material {
+                ordered::Material::Fill(row, _) => self.draws[&row].transparent,
+                ordered::Material::Stroke(row, _) => {
+                    self.draws[&row].stroke.is_some_and(|pen| pen.color[3] < 1.)
+                }
+                ordered::Material::Path(id) => self.paths.has_fractional_paint(id),
+            });
+            self.visibility_plan = if mixed {
+                // Hardware tie comparisons use this order only at coincident depth.
+                batches.sort_by_key(|b| {
+                    let key = b.order_key();
+                    (self.paths.painter_rank(key.0).unwrap_or(key.0 as u32), key)
+                });
+                visibility_plan::Plan::new(
+                    self,
+                    &batches,
+                    matrix.expect("active spatial camera"),
+                    viewport,
+                    camera,
+                    &device.limits(),
+                )
+            } else {
+                Default::default()
+            };
+            self.batches = batches;
+        }
         self.cameras = cameras;
         if let Some(gpu) = &mut self.gpu {
             if self.viewport != viewport {
@@ -915,20 +1183,18 @@ impl SpatialGpuState {
                     stats.camera_bytes += size_of_val(&matrix);
                 }
             }
-            if point_light != gpu.light_value {
-                let uniform =
-                    point_light.map_or_else(LightUniform::default, |light| LightUniform {
-                        position_enabled: [
-                            light.position[0],
-                            light.position[1],
-                            light.position[2],
-                            1.0,
-                        ],
-                        color_intensity: light.color_intensity,
-                    });
-                queue.write_buffer(&gpu.light, 0, bytemuck::bytes_of(&uniform));
-                stats.light_bytes = size_of::<LightUniform>();
-                gpu.light_value = point_light;
+            if initialize_gpu || matches!(lights, std::borrow::Cow::Owned(_)) {
+                stats.light_bytes = gpu.light.upload(queue, lights.values().copied());
+            }
+            if visibility_changed {
+                stats.visibility_bytes = visibility_atlas::Atlas::update(
+                    &mut gpu.atlas,
+                    device,
+                    queue,
+                    format,
+                    viewport,
+                    &self.visibility_plan,
+                );
             }
             let metrics = [
                 viewport[0] as f32,
@@ -1011,8 +1277,9 @@ impl SpatialGpuState {
                 }
             }
         }
-        self.light_object = light_object;
-        self.light = point_light;
+        if let std::borrow::Cow::Owned(next) = lights {
+            self.lights = next;
+        }
         self.point_lit_draws = remaining_point_lit_draws;
         self.viewport = viewport;
         self.camera_matrix = matrix;
@@ -1026,11 +1293,22 @@ impl SpatialGpuState {
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         gpu: &'a GpuState,
-        draw: &Draw,
+        draw: &'a Draw,
         sample_count: u32,
+        kind: PipelineKind,
     ) -> usize {
         if draw.stroke.is_none() {
             return 0;
+        }
+        if let Some(cell) = draw.cairo_morph() {
+            cell.draw(
+                pass,
+                gpu,
+                sample_count,
+                PipelineKind::CairoMorphBoundary,
+                draw.instance as u32,
+            );
+            return 1;
         }
         let Some((vertices, count)) = &self.meshes[&draw.handle].boundary else {
             return 0;
@@ -1039,11 +1317,12 @@ impl SpatialGpuState {
             return 0;
         }
         if is_cairo(draw.material) {
-            pass.set_pipeline(gpu.cairo.as_ref().expect("Cairo pipelines").select(
-                sample_count,
-                true,
-                true,
-            ));
+            pass.set_pipeline(
+                gpu.cairo
+                    .as_ref()
+                    .expect("Cairo pipelines")
+                    .select(sample_count, PipelineKind::CairoBoundary),
+            );
             pass.set_bind_group(
                 1,
                 self.meshes[&draw.handle]
@@ -1053,11 +1332,7 @@ impl SpatialGpuState {
                 &[],
             );
         } else {
-            pass.set_pipeline(if sample_count == 1 {
-                &gpu.boundary_pipeline
-            } else {
-                &gpu.boundary_pipeline_msaa
-            });
+            pass.set_pipeline(gpu.pipelines.select(sample_count, kind));
         }
         pass.set_bind_group(0, &gpu.camera_group, &[]);
         pass.set_vertex_buffer(0, vertices.slice(..));
@@ -1080,8 +1355,10 @@ impl SpatialGpuState {
         self.paths.is_active()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn encode(
         &self,
+        images: Option<&RasterImageGpuRenderer>,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
         resolve: Option<&wgpu::TextureView>,
@@ -1092,10 +1369,17 @@ impl SpatialGpuState {
         let Some(gpu) = self.gpu.as_ref().filter(|_| self.is_active()) else {
             return DrawStats::default();
         };
+        let scene_depth = if sample_count == 1 {
+            &gpu.depth
+        } else {
+            gpu.depth_msaa
+                .get_or_init(|| depth(&gpu.device, gpu.viewport, 4))
+        };
+        let visibility = !self.visibility_plan.groups.is_empty();
         let attachments = [Some(wgpu::RenderPassColorAttachment {
             view: color,
             depth_slice: None,
-            resolve_target: resolve,
+            resolve_target: if visibility { None } else { resolve },
             ops: wgpu::Operations {
                 load: wgpu::LoadOp::Clear(clear),
                 store: wgpu::StoreOp::Store,
@@ -1105,12 +1389,7 @@ impl SpatialGpuState {
             label: Some("Noon retained mesh depth pass"),
             color_attachments: &attachments,
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: if sample_count == 1 {
-                    &gpu.depth
-                } else {
-                    gpu.depth_msaa
-                        .get_or_init(|| depth(&gpu.device, gpu.viewport, 4))
-                },
+                view: scene_depth,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Store,
@@ -1123,28 +1402,54 @@ impl SpatialGpuState {
         });
         let mut draw_calls = 0;
         if !self.draws.is_empty() {
-            pass.set_pipeline(if sample_count == 1 {
-                &gpu.pipeline
-            } else {
-                &gpu.pipeline_msaa
-            });
+            pass.set_pipeline(gpu.pipelines.select(sample_count, PipelineKind::Mesh));
             pass.set_bind_group(0, &gpu.camera_group, &[]);
             pass.set_vertex_buffer(1, gpu.instances.slice(..));
             for (handle, ranges) in &self.mesh_instances {
                 let mesh = &self.meshes[handle];
                 pass.set_bind_group(0, &gpu.camera_group, &[]);
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                let triangles = mesh
+                    .triangles
+                    .as_ref()
+                    .expect("fill draws have triangle geometry");
+                pass.set_vertex_buffer(0, triangles.vertices.slice(..));
+                pass.set_index_buffer(triangles.indices.slice(..), wgpu::IndexFormat::Uint32);
                 for (start, end) in ranges.iter() {
-                    pass.draw_indexed(0..mesh.index_count, 0, start as u32..end as u32);
+                    pass.draw_indexed(0..triangles.index_count, 0, start as u32..end as u32);
                     draw_calls += 1;
                 }
+            }
+        }
+        for &index in &self.material_draws {
+            let draw = &self.draws[&index];
+            if let Some((_, MorphBuffers::Triangles(triangles))) = &draw.morph {
+                pass.set_pipeline(gpu.pipelines.select(sample_count, PipelineKind::Morph));
+                pass.set_bind_group(0, &gpu.camera_group, &[]);
+                pass.set_vertex_buffer(1, gpu.instances.slice(..));
+                encode_triangles(&mut pass, triangles, draw.instance as u32);
+                draw_calls += 1;
+            } else if gpu.bind_texture(
+                &mut pass,
+                images,
+                index,
+                sample_count,
+                false,
+                self.meshes[&draw.handle].uvs.as_ref(),
+            ) {
+                encode_face(&mut pass, &self.meshes[&draw.handle], draw.instance as u32);
+                draw_calls += 1;
             }
         }
         for &index in &self.stroked_draws {
             let draw = &self.draws[&index];
             if !uses_depth_order(draw.material, draw.transparent) {
-                draw_calls += self.encode_boundary(&mut pass, gpu, draw, sample_count);
+                draw_calls += self.encode_boundary(
+                    &mut pass,
+                    gpu,
+                    draw,
+                    sample_count,
+                    PipelineKind::Boundary,
+                );
             }
         }
         // Opaque world paths populate depth before translucent faces blend.
@@ -1155,47 +1460,95 @@ impl SpatialGpuState {
             self.cameras.values().next(),
         );
         draw_calls += world_path_draws;
-        let mut path_pass = None;
-        for entry in &self.depth_order {
-            let index = match entry.draw {
-                DepthDraw::Mesh(index) => index,
-                DepthDraw::Path(id) => {
-                    draw_calls +=
-                        self.paths
-                            .encode_depth_draw(&mut pass, id, sample_count, &mut path_pass);
+        // Fully covered Cairo pixels can occlude independent translucent draws.
+        // Keep fractional pixel coverage in the ordered blending pass. A pure
+        // opaque Cairo scene still needs just its single ordered color pass.
+        let split_coverage =
+            self.opaque_cairo_faces > 0 && self.depth_order.len() > self.opaque_cairo_faces;
+        if split_coverage {
+            let pipelines = gpu.cairo.as_ref().expect("active Cairo fills");
+            pass.set_pipeline(pipelines.select(sample_count, PipelineKind::CairoInterior));
+            pass.set_bind_group(0, &gpu.camera_group, &[]);
+            pass.set_vertex_buffer(1, gpu.instances.slice(..));
+            for entry in &self.depth_order {
+                let DepthDraw::Mesh(index) = entry.draw else {
                     continue;
-                }
-            };
-            path_pass = None;
-            let draw = &self.draws[&index];
-            let mesh = &self.meshes[&draw.handle];
-            if self.instances[draw.instance].color[3] > 0.0 {
-                if is_cairo(draw.material) {
-                    pass.set_pipeline(gpu.cairo.as_ref().expect("Cairo pipelines").select(
-                        sample_count,
-                        draw.transparent,
-                        false,
-                    ));
+                };
+                let draw = &self.draws[&index];
+                if is_cairo(draw.material) && !draw.transparent {
+                    if let Some(cell) = draw.cairo_morph() {
+                        cell.draw(
+                            &mut pass,
+                            gpu,
+                            sample_count,
+                            PipelineKind::CairoMorphInterior,
+                            draw.instance as u32,
+                        );
+                        draw_calls += 1;
+                        continue;
+                    }
+                    pass.set_pipeline(pipelines.select(sample_count, PipelineKind::CairoInterior));
+                    let mesh = &self.meshes[&draw.handle];
                     pass.set_bind_group(1, mesh.cairo.as_ref().expect("Cairo appearance"), &[]);
-                } else {
-                    pass.set_pipeline(if sample_count == 1 {
-                        &gpu.transparent_pipeline
-                    } else {
-                        &gpu.transparent_pipeline_msaa
-                    });
+                    encode_face(&mut pass, mesh, draw.instance as u32);
+                    draw_calls += 1;
                 }
-                pass.set_bind_group(0, &gpu.camera_group, &[]);
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_vertex_buffer(1, gpu.instances.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(
-                    0..mesh.index_count,
-                    0,
-                    draw.instance as u32..draw.instance as u32 + 1,
-                );
-                draw_calls += 1;
             }
-            draw_calls += self.encode_boundary(&mut pass, gpu, draw, sample_count);
+        }
+        // Depth-test fully covered wire pixels before any filtered or translucent layers.
+        let split_lines = self.depth_order.len() > 1 && !self.opaque_lines.is_empty();
+        if split_lines {
+            for index in &self.opaque_lines {
+                draw_calls += self.encode_boundary(
+                    &mut pass,
+                    gpu,
+                    &self.draws[index],
+                    sample_count,
+                    PipelineKind::BoundaryInterior,
+                );
+            }
+        }
+        if visibility {
+            drop(pass);
+            draw_calls += self.encode_visibility(
+                encoder,
+                gpu,
+                images,
+                visibility::Surface {
+                    color,
+                    resolve,
+                    depth: scene_depth,
+                },
+                sample_count,
+            );
+            return DrawStats {
+                draw_calls,
+                instances_drawn: self.draws.len() + self.paths.draw_count() - hidden_silhouettes,
+            };
+        }
+        if self.transparency.covers(&self.depth_order) {
+            draw_calls += self.transparency.encode(
+                &mut pass,
+                gpu,
+                &self.meshes,
+                &self.draws,
+                images,
+                sample_count,
+            );
+        } else {
+            let mut path_pass = None;
+            for batch in &self.batches {
+                draw_calls += self.encode_batch(
+                    &mut pass,
+                    gpu,
+                    images,
+                    sample_count,
+                    batch,
+                    batch.range.clone(),
+                    Layer::Paint,
+                    &mut path_pass,
+                );
+            }
         }
         draw_calls += self
             .paths
@@ -1211,6 +1564,21 @@ impl SpatialGpuState {
             instances_drawn: self.draws.len() + self.paths.draw_count() - hidden_silhouettes,
         }
     }
+}
+
+fn encode_face<'a>(pass: &mut wgpu::RenderPass<'a>, mesh: &'a ResidentMesh, instance: u32) {
+    let triangles = mesh.triangles.as_ref().expect("fill draw has triangles");
+    encode_triangles(pass, triangles, instance);
+}
+
+fn encode_triangles<'a>(
+    pass: &mut wgpu::RenderPass<'a>,
+    triangles: &'a TriangleBuffers,
+    instance: u32,
+) {
+    pass.set_vertex_buffer(0, triangles.vertices.slice(..));
+    pass.set_index_buffer(triangles.indices.slice(..), wgpu::IndexFormat::Uint32);
+    pass.draw_indexed(0..triangles.index_count, 0, instance..instance + 1);
 }
 
 /// Compact ordered half-open instance ranges. Membership changes touch only the
@@ -1345,12 +1713,12 @@ fn lower_vertices(mesh: &MeshResource) -> Result<Vec<Vertex>, SpatialPrepareErro
         .iter()
         .enumerate()
         .map(|(index, point)| {
-            let normal = mesh.normals().map_or(SemanticVec3::ZERO, |normals| {
-                normalize_normal(normals[index])
+            let normal = mesh.normals().map_or([0.; 3], |normals| {
+                noon_core::unit_mesh_normal(normals[index])
             });
             let vertex = Vertex {
                 position: [point.x as f32, point.y as f32, point.z as f32],
-                normal: [normal.x as f32, normal.y as f32, normal.z as f32],
+                normal,
             };
             vertex
                 .position
@@ -1361,15 +1729,6 @@ fn lower_vertices(mesh: &MeshResource) -> Result<Vec<Vertex>, SpatialPrepareErro
                 .ok_or(SpatialPrepareError::UnrepresentableVertex)
         })
         .collect()
-}
-fn normalize_normal(value: SemanticVec3) -> SemanticVec3 {
-    let largest = value.x.abs().max(value.y.abs()).max(value.z.abs());
-    if largest == 0.0 || !largest.is_finite() {
-        return SemanticVec3::ZERO;
-    }
-    let scaled = SemanticVec3::new(value.x / largest, value.y / largest, value.z / largest);
-    let length = scaled.x.hypot(scaled.y).hypot(scaled.z);
-    SemanticVec3::new(scaled.x / length, scaled.y / length, scaled.z / length)
 }
 
 impl GpuState {
@@ -1421,13 +1780,7 @@ impl GpuState {
             bytemuck::cast_slice(&[0.0_f32; 16]),
             wgpu::BufferUsages::UNIFORM,
         );
-        let light = create_buffer_with_data(
-            device,
-            queue,
-            Some("Noon effective spatial point light"),
-            bytemuck::bytes_of(&LightUniform::default()),
-            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        );
+        let light = LightBuffer::new(device, queue);
         let boundary_metrics = create_buffer_with_data(
             device,
             queue,
@@ -1449,7 +1802,7 @@ impl GpuState {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: light.as_entire_binding(),
+                    resource: light.buffer.as_entire_binding(),
                 },
             ],
         });
@@ -1462,6 +1815,9 @@ impl GpuState {
             label: Some("Noon retained mesh shader"),
             source: wgpu::ShaderSource::Wgsl(
                 concat!(
+                    include_str!("lighting.wgsl"),
+                    "\n",
+                    include_str!("layer.wgsl"),
                     include_str!("mesh.wgsl"),
                     "\n",
                     include_str!("spatial_math.wgsl")
@@ -1469,24 +1825,6 @@ impl GpuState {
                 .into(),
             ),
         });
-        let pipeline_msaa = pipeline(
-            device,
-            &pipeline_layout,
-            &shader,
-            format,
-            4,
-            false,
-            PipelineKind::Mesh,
-        );
-        let opaque_pipeline = pipeline(
-            device,
-            &pipeline_layout,
-            &shader,
-            format,
-            1,
-            false,
-            PipelineKind::Mesh,
-        );
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Noon empty mesh instances"),
             size: 4,
@@ -1499,44 +1837,8 @@ impl GpuState {
             format,
             cairo: None,
             viewport,
-            pipeline: opaque_pipeline,
-            pipeline_msaa,
-            transparent_pipeline: pipeline(
-                device,
-                &pipeline_layout,
-                &shader,
-                format,
-                1,
-                true,
-                PipelineKind::Mesh,
-            ),
-            transparent_pipeline_msaa: pipeline(
-                device,
-                &pipeline_layout,
-                &shader,
-                format,
-                4,
-                true,
-                PipelineKind::Mesh,
-            ),
-            boundary_pipeline: pipeline(
-                device,
-                &pipeline_layout,
-                &shader,
-                format,
-                1,
-                true,
-                PipelineKind::Boundary,
-            ),
-            boundary_pipeline_msaa: pipeline(
-                device,
-                &pipeline_layout,
-                &shader,
-                format,
-                4,
-                true,
-                PipelineKind::Boundary,
-            ),
+            pipelines: PipelineCache::new(device, pipeline_layout, shader, format),
+            textured: Default::default(),
             boundary_metrics,
             boundary_metrics_value: None,
             stroke_instances: None,
@@ -1544,17 +1846,20 @@ impl GpuState {
             camera,
             camera_group,
             light,
-            light_value: None,
             instances,
             instance_capacity: 0,
             depth: depth(device, viewport, 1),
             depth_msaa: OnceLock::new(),
+            visibility: Default::default(),
+            atlas: None,
         }
     }
     fn resize(&mut self, device: &wgpu::Device, viewport: [u32; 2]) {
         self.viewport = viewport;
         self.depth = depth(device, viewport, 1);
         self.depth_msaa.take();
+        self.visibility = Default::default();
+        self.atlas = None;
     }
 }
 fn depth(device: &wgpu::Device, viewport: [u32; 2], count: u32) -> wgpu::TextureView {
@@ -1575,12 +1880,79 @@ fn depth(device: &wgpu::Device, viewport: [u32; 2], count: u32) -> wgpu::Texture
         })
         .create_view(&wgpu::TextureViewDescriptor::default())
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum PipelineKind {
     Mesh,
+    Morph,
+    BlendedMesh,
+    Texture,
+    BlendedTexture,
+    ExplicitTexture,
+    BlendedExplicitTexture,
     Boundary,
+    BoundaryInterior,
+    BoundaryFringe,
     CairoMesh,
+    CairoInterior,
+    CairoFringe,
+    CairoMorph,
+    CairoMorphInterior,
+    CairoMorphFringe,
+    CairoMorphBoundary,
     CairoBoundary,
+}
+
+/// Only create the pipelines and sample counts a scene actually draws.
+#[derive(Debug)]
+struct PipelineCache {
+    device: wgpu::Device,
+    layout: wgpu::PipelineLayout,
+    shader: wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+    variants: [[OnceLock<wgpu::RenderPipeline>; 2]; PipelineKind::CairoBoundary as usize + 1],
+    layers: OnceLock<
+        Box<[crate::gpu::layer::LayerPipelines; PipelineKind::CairoBoundary as usize + 1]>,
+    >,
+}
+impl PipelineCache {
+    fn new(
+        device: &wgpu::Device,
+        layout: wgpu::PipelineLayout,
+        shader: wgpu::ShaderModule,
+        format: wgpu::TextureFormat,
+    ) -> Self {
+        Self {
+            device: device.clone(),
+            layout,
+            shader,
+            format,
+            variants: Default::default(),
+            layers: Default::default(),
+        }
+    }
+    fn select(&self, count: u32, kind: PipelineKind) -> &wgpu::RenderPipeline {
+        self.layer(count, kind, Layer::Paint)
+    }
+
+    fn layer(&self, count: u32, kind: PipelineKind, layer: Layer) -> &wgpu::RenderPipeline {
+        let sample = usize::from(count != 1);
+        let slot = if layer == Layer::Paint {
+            &self.variants[kind as usize][sample]
+        } else {
+            &self.layers.get_or_init(Default::default)[kind as usize][sample][layer as usize - 1]
+        };
+        slot.get_or_init(|| {
+            pipeline(
+                &self.device,
+                &self.layout,
+                &self.shader,
+                self.format,
+                count,
+                kind,
+                layer,
+            )
+        })
+    }
 }
 
 fn pipeline(
@@ -1589,63 +1961,104 @@ fn pipeline(
     shader: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
     count: u32,
-    transparent: bool,
     kind: PipelineKind,
+    layer: Layer,
 ) -> wgpu::RenderPipeline {
-    let boundary = matches!(kind, PipelineKind::Boundary | PipelineKind::CairoBoundary);
-    let cairo = matches!(kind, PipelineKind::CairoMesh | PipelineKind::CairoBoundary);
+    use PipelineKind::*;
+    let (vertex, fragment) = match kind {
+        Morph => ("vs_morph", "fs_main"),
+        Mesh | BlendedMesh => ("vs_main", "fs_main"),
+        Texture | BlendedTexture => ("vs_texture", "fs_texture"),
+        ExplicitTexture | BlendedExplicitTexture => ("vs_texture_uv", "fs_texture"),
+        Boundary => ("vs_boundary", "fs_boundary"),
+        BoundaryInterior => ("vs_boundary", "fs_boundary_interior"),
+        BoundaryFringe => ("vs_boundary", "fs_boundary_fringe"),
+        CairoMorph => ("vs_cairo_morph", "fs_cairo"),
+        CairoMorphInterior => ("vs_cairo_morph", "fs_cairo_interior"),
+        CairoMorphFringe => ("vs_cairo_morph", "fs_cairo_fringe"),
+        CairoMorphBoundary => ("vs_cairo_morph_boundary", "fs_cairo_boundary"),
+        CairoMesh => ("vs_cairo", "fs_cairo"),
+        CairoInterior => ("vs_cairo", "fs_cairo_interior"),
+        CairoFringe => ("vs_cairo", "fs_cairo_fringe"),
+        CairoBoundary => ("vs_cairo_boundary", "fs_cairo_boundary"),
+    };
+    let boundary = matches!(
+        kind,
+        Boundary | BoundaryInterior | BoundaryFringe | CairoBoundary | CairoMorphBoundary
+    );
+    let procedural = matches!(
+        kind,
+        CairoMorph | CairoMorphInterior | CairoMorphFringe | CairoMorphBoundary
+    );
+    let transparent = !matches!(
+        kind,
+        Mesh | Morph
+            | Texture
+            | ExplicitTexture
+            | CairoInterior
+            | CairoMorphInterior
+            | BoundaryInterior
+    );
     const VERTEX: [wgpu::VertexAttribute; 2] =
         wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+    const MORPH: [wgpu::VertexAttribute; 4] =
+        wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,10=>Float32x3,11=>Float32x3];
     const EDGE: [wgpu::VertexAttribute; 4] =
         wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 10 => Float32x2, 11 => Float32x3];
     const INSTANCE: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
         5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4];
+    let (depth_write, depth_compare) = layer.depth(!transparent, wgpu::CompareFunction::LessEqual);
+    let entry = layer.entry(fragment);
+    let targets = layer.targets(
+        format,
+        transparent.then_some(wgpu::BlendState::ALPHA_BLENDING),
+    );
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("Noon retained opaque mesh pipeline"),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some(match kind {
-                PipelineKind::Mesh => "vs_main",
-                PipelineKind::Boundary => "vs_boundary",
-                PipelineKind::CairoMesh => "vs_cairo",
-                PipelineKind::CairoBoundary => "vs_cairo_boundary",
-            }),
+            entry_point: Some(vertex),
             compilation_options: Default::default(),
             buffers: &[
-                Some(wgpu::VertexBufferLayout {
+                (!procedural).then_some(wgpu::VertexBufferLayout {
                     array_stride: if boundary {
                         size_of::<boundary::EdgeVertex>()
+                    } else if matches!(kind, Morph) {
+                        size_of::<noon_core::MeshMorphVertex>()
                     } else {
                         size_of::<Vertex>()
                     } as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: if boundary { &EDGE } else { &VERTEX },
+                    attributes: if boundary {
+                        &EDGE
+                    } else if matches!(kind, Morph) {
+                        &MORPH
+                    } else {
+                        &VERTEX
+                    },
                 }),
                 Some(wgpu::VertexBufferLayout {
                     array_stride: size_of::<Instance>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &INSTANCE,
                 }),
-            ],
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<[f32; 2]>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![10 => Float32x2],
+                }),
+            ][..if matches!(kind, ExplicitTexture | BlendedExplicitTexture) {
+                3
+            } else {
+                2
+            }],
         },
         fragment: Some(wgpu::FragmentState {
             module: shader,
-            entry_point: Some(if cairo && boundary {
-                "fs_cairo_boundary"
-            } else if cairo {
-                "fs_cairo"
-            } else if boundary {
-                "fs_boundary"
-            } else {
-                "fs_main"
-            }),
+            entry_point: Some(&entry),
             compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: (transparent || cairo).then_some(wgpu::BlendState::ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &targets[..if layer == Layer::Capture { 2 } else { 1 }],
         }),
         primitive: wgpu::PrimitiveState {
             cull_mode: None,
@@ -1656,8 +2069,8 @@ fn pipeline(
             // Cairo faces composite filtered coverage in cached camera order.
             // Their partial pixels must not occlude subsequent faces; native
             // opaque geometry still supplies the shared depth occluders.
-            depth_write_enabled: Some(!transparent && !cairo),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            depth_write_enabled: Some(depth_write),
+            depth_compare: Some(depth_compare),
             stencil: Default::default(),
             bias: if boundary {
                 wgpu::DepthBiasState {
@@ -1799,9 +2212,12 @@ mod tests {
                 [64, 64],
                 frame,
                 &FrameChanges::all(),
-                &resources,
-                &texts,
-                &fonts,
+                super::SpatialResources {
+                    geometries: &resources,
+                    texts: &texts,
+                    fonts: &fonts,
+                    images: None,
+                },
                 order,
                 camera,
             )
@@ -1935,9 +2351,12 @@ mod tests {
                 [64, 64],
                 frame,
                 changes,
-                scene.geometry_resources(),
-                scene.text_resources(),
-                scene.font_resources(),
+                super::SpatialResources {
+                    geometries: scene.geometry_resources(),
+                    texts: scene.text_resources(),
+                    fonts: scene.font_resources(),
+                    images: Some(scene.raster_image_resources()),
+                },
                 order,
                 camera,
             )

@@ -19,6 +19,7 @@ fn geometry_bytes(geometry: &GeometryRef) -> Option<usize> {
             let bytes = path.retained_bytes();
             (bytes != usize::MAX).then_some(bytes)
         }
+        GeometryRef::MeshMorph(pair) => Some(pair.retained_bytes()),
         _ => Some(0),
     }
 }
@@ -104,7 +105,7 @@ fn track_geometry_bytes(track: &CompiledTrack) -> Option<usize> {
         _ => 0,
     };
     let plan = match &track.transform_geometry_plan {
-        Some(crate::TransformGeometryPlan::PathPair {
+        Some(crate::TransformGeometryPlan::Paired {
             geometry,
             prestart_geometry,
             ..

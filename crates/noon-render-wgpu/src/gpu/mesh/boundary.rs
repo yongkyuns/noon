@@ -15,8 +15,25 @@ pub(super) struct EdgeVertex {
     face_point: [f32; 3],
 }
 
+impl EdgeVertex {
+    pub(super) fn endpoints(&self) -> [[f32; 3]; 2] {
+        [self.start, self.end]
+    }
+}
+
 pub(super) fn vertices(mesh: &MeshResource) -> Result<Vec<EdgeVertex>, SpatialPrepareError> {
     let positions = super::lower_vertices(mesh)?;
+    if mesh.topology() == noon_core::MeshTopology::Lines {
+        let mut edges = Vec::with_capacity(mesh.indices().len() / 2 * 6);
+        for &[a, b] in mesh.indices().as_chunks::<2>().0 {
+            let start = positions[a as usize].position;
+            let end = positions[b as usize].position;
+            if start != end {
+                push_edge(&mut edges, start, end, start);
+            }
+        }
+        return Ok(edges);
+    }
     let face_center = mesh
         .cairo_appearance()
         .and_then(|appearance| appearance.boundary_controls)
@@ -66,25 +83,34 @@ pub(super) fn vertices(mesh: &MeshResource) -> Result<Vec<EdgeVertex>, SpatialPr
                     f64::from(segment + 1) / f64::from(segments),
                 ))?
             };
-            for corner in [
-                [0., -1.],
-                [1., -1.],
-                [1., 1.],
-                [0., -1.],
-                [1., 1.],
-                [0., 1.],
-            ] {
-                result.push(EdgeVertex {
-                    start,
-                    end,
-                    corner,
-                    face_point: face_center.unwrap_or(positions[opposite as usize].position),
-                });
-            }
+            push_edge(
+                &mut result,
+                start,
+                end,
+                face_center.unwrap_or(positions[opposite as usize].position),
+            );
             start = end;
         }
     }
     Ok(result)
+}
+
+fn push_edge(edges: &mut Vec<EdgeVertex>, start: [f32; 3], end: [f32; 3], face_point: [f32; 3]) {
+    for corner in [
+        [0., -1.],
+        [1., -1.],
+        [1., 1.],
+        [0., -1.],
+        [1., 1.],
+        [0., 1.],
+    ] {
+        edges.push(EdgeVertex {
+            start,
+            end,
+            corner,
+            face_point,
+        });
+    }
 }
 
 pub(super) struct FillGeometry {
@@ -112,6 +138,17 @@ pub(super) fn fill_geometry(mesh: &MeshResource) -> Result<FillGeometry, Spatial
         });
     };
     let points = mesh.positions();
+    let segments =
+        std::array::from_fn(|i| segment_count(points[i], Some(controls[i]), points[(i + 1) % 4]));
+    sampled_fill(points, controls, &corners, segments)
+}
+
+pub(super) fn sampled_fill(
+    points: &[SemanticVec3],
+    controls: [[SemanticVec3; 2]; 4],
+    corners: &[Vertex],
+    segments: [u32; 4],
+) -> Result<FillGeometry, SpatialPrepareError> {
     let mut vertices = Vec::with_capacity(17);
     vertices.push(Vertex {
         position: lower_point(face_center(points))?,
@@ -125,7 +162,7 @@ pub(super) fn fill_geometry(mesh: &MeshResource) -> Result<FillGeometry, Spatial
     for from in 0..4 {
         let to = (from + 1) % 4;
         let controls = controls[from];
-        let segments = segment_count(points[from], Some(controls), points[to]);
+        let segments = segments[from];
         for segment in 0..segments {
             let t = f64::from(segment) / f64::from(segments);
             let point = cubic(points[from], controls, points[to], t);
@@ -260,7 +297,11 @@ fn topology(mesh: &MeshResource) -> BTreeMap<(u32, u32), (u32, u32)> {
     edges
 }
 
-fn segment_count(from: SemanticVec3, controls: Option<[SemanticVec3; 2]>, to: SemanticVec3) -> u32 {
+pub(super) fn segment_count(
+    from: SemanticVec3,
+    controls: Option<[SemanticVec3; 2]>,
+    to: SemanticVec3,
+) -> u32 {
     controls.map_or(1, |controls| {
         let linear = [
             interpolate(from, to, 1. / 3.),

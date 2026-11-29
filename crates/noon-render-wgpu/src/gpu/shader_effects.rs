@@ -391,7 +391,9 @@ impl GpuRenderer {
             path.and_then(|path| self.shader_path_bounds(index, path))
                 .or_else(|| {
                     geometry.and_then(|geometry| match geometry {
-                        GeometryRef::VectorPath(_) | GeometryRef::External(_) => None,
+                        GeometryRef::VectorPath(_)
+                        | GeometryRef::MeshMorph(_)
+                        | GeometryRef::External(_) => None,
                         geometry => geometry.local_bounds(),
                     })
                 })

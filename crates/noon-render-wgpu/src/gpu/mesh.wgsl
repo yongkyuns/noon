@@ -2,11 +2,6 @@ struct Camera {
     view_projection: mat4x4<f32>,
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
-struct Lighting {
-    position_enabled: vec4<f32>,
-    color_intensity: vec4<f32>,
-};
-@group(0) @binding(1) var<uniform> lighting: Lighting;
 @group(0) @binding(2) var<uniform> boundary_metrics: vec4<f32>;
 
 struct VertexInput {
@@ -28,7 +23,7 @@ struct VertexOutput {
     @location(2) world_normal: vec3<f32>,
     @location(3) point_lit: f32,
 };
-@vertex fn vs_main(input: VertexInput) -> VertexOutput {
+fn mesh_vertex(input: VertexInput) -> VertexOutput {
     let world = mat4x4<f32>(input.world0, input.world1, input.world2, input.world3);
     let normal_matrix = mat3x3<f32>(input.normal0.xyz, input.normal1.xyz, input.normal2.xyz);
     let world_position = world * vec4<f32>(input.position, 1.0);
@@ -41,10 +36,23 @@ struct VertexOutput {
     output.point_lit = input.normal0.w;
     return output;
 }
-@fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    var result = input.color;
-    if input.point_lit > 0.5 && lighting.position_enabled.w > 0.5 {
-        let normal = stable_normalize(input.world_normal);
+@vertex fn vs_main(input: VertexInput) -> VertexOutput {
+    return mesh_vertex(input);
+}
+@vertex fn vs_morph(input: VertexInput, @location(10) target_position: vec3<f32>, @location(11) target_normal: vec3<f32>) -> VertexOutput {
+    var sample = input;
+    sample.position = mix(input.position, target_position, input.normal2.w);
+    sample.normal = mix(input.normal, target_normal, input.normal2.w);
+    return mesh_vertex(sample);
+}
+fn mesh_shading(input: VertexOutput, base: vec4<f32>) -> vec4<f32> {
+    var result = base;
+    if input.point_lit <= 0.5 { return result; }
+    let normal = stable_normalize(input.world_normal);
+    if normal.w <= 0.5 { return result; }
+    for (var i = 0u; i < MAX_POINT_LIGHTS; i++) {
+        let lighting = lights[i];
+        if lighting.position_enabled.w == 0.0 { break; }
         // Scale the positions before subtraction as well, so opposite large
         // finite positions cannot overflow while computing the direction.
         let position_scale = max(
@@ -56,7 +64,7 @@ struct VertexOutput {
             toward_light = lighting.position_enabled.xyz / position_scale - input.world_position / position_scale;
         }
         let direction = stable_normalize(toward_light);
-        if normal.w > 0.5 && direction.w > 0.5 {
+        if direction.w > 0.5 {
             let cosine = dot(normal.xyz, direction.xyz);
             let cubic = cosine * cosine * cosine;
             var response = 0.25 * cubic;
@@ -67,6 +75,13 @@ struct VertexOutput {
         }
     }
     return result;
+}
+
+@fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    return mesh_shading(input, input.color);
+}
+@fragment fn capture_main(input: VertexOutput) -> LayerSample {
+    return layer_sample(mesh_shading(input, input.color), input.position.z, false, false);
 }
 
 struct EdgeInput {
@@ -179,7 +194,30 @@ fn boundary_coverage(position: vec2<f32>, line: vec4<f32>) -> f32 {
     result.color = input.color;
     return result;
 }
-@fragment fn fs_boundary(input: EdgeOutput) -> @location(0) vec4<f32> {
+fn boundary_sample(input: EdgeOutput) -> vec4<f32> {
     return vec4<f32>(input.color.rgb,
         input.color.a * boundary_coverage(input.position.xy, input.line));
+}
+
+@fragment fn fs_boundary(input: EdgeOutput) -> @location(0) vec4<f32> {
+    return boundary_sample(input);
+}
+@fragment fn capture_boundary(input: EdgeOutput) -> LayerSample {
+    return layer_sample(boundary_sample(input), input.position.z, true, false);
+}
+@fragment fn fs_boundary_interior(input: EdgeOutput) -> @location(0) vec4<f32> {
+    let color = boundary_sample(input);
+    if color.a < 1.0 { discard; }
+    return color;
+}
+fn boundary_fringe_sample_color(input: EdgeOutput) -> vec4<f32> {
+    let color = boundary_sample(input);
+    if color.a >= 1.0 { discard; }
+    return color;
+}
+@fragment fn fs_boundary_fringe(input: EdgeOutput) -> @location(0) vec4<f32> {
+    return boundary_fringe_sample_color(input);
+}
+@fragment fn capture_boundary_fringe(input: EdgeOutput) -> LayerSample {
+    return layer_sample(boundary_fringe_sample_color(input), input.position.z, true, false);
 }

@@ -22,7 +22,7 @@ pub enum TransformGeometryPlan {
         to_start: noon_core::Vec2,
         to_end: noon_core::Vec2,
     },
-    PathPair {
+    Paired {
         geometry: Arc<GeometryRef>,
         /// Shape frame with independently sampled translation; semantic TRS stays separate.
         render_frame: Option<noon_core::MorphRenderFrame>,
@@ -58,6 +58,13 @@ pub(crate) fn compile_transform_geometry_values(
                 source_transform,
                 ..
             } => {
+                if matches!(geometry, GeometryRef::MeshMorph(_)) && render_frame.is_none() {
+                    return Ok(Some(TransformGeometryPlan::Paired {
+                        geometry: Arc::new(geometry.clone()),
+                        render_frame: None,
+                        prestart_geometry: None,
+                    }));
+                }
                 let GeometryRef::VectorPath(source) = geometry else {
                     return Err(TransformCompileFailure::UnsupportedGeometry);
                 };
@@ -69,7 +76,7 @@ pub(crate) fn compile_transform_geometry_values(
                 // Filled-path support is style-dependent and was validated before
                 // PreparedMorph construction. This second pass has no style context, so
                 // it deliberately revalidates only renderer-independent correspondence.
-                Ok(Some(TransformGeometryPlan::PathPair {
+                Ok(Some(TransformGeometryPlan::Paired {
                     geometry: Arc::new(geometry.clone()),
                     render_frame: *render_frame,
                     prestart_geometry: render_frame
@@ -220,7 +227,7 @@ pub(crate) fn compile_content_morph(
     } else {
         from_style
     };
-    let TransformGeometryPlan::PathPair {
+    let TransformGeometryPlan::Paired {
         geometry,
         render_frame,
         ..
@@ -322,7 +329,7 @@ fn compile_path_pair(
             )
             && (!fill_topology_required || filled_morph_is_supported(&frame_source, &frame_target))
         {
-            return Ok(TransformGeometryPlan::PathPair {
+            return Ok(TransformGeometryPlan::Paired {
                 geometry: Arc::new(GeometryRef::path(
                     frame_source.with_morph_target(frame_target),
                 )),
@@ -331,7 +338,7 @@ fn compile_path_pair(
             });
         }
     }
-    Ok(TransformGeometryPlan::PathPair {
+    Ok(TransformGeometryPlan::Paired {
         geometry: Arc::new(GeometryRef::path(source.with_morph_target(target))),
         render_frame: None,
         prestart_geometry: None,
@@ -476,7 +483,7 @@ mod tests {
                 render_frame,
                 source_transform: Transform2D::IDENTITY,
             };
-            let Some(TransformGeometryPlan::PathPair {
+            let Some(TransformGeometryPlan::Paired {
                 geometry: prepared, ..
             }) = compile_transform_geometry_values(Property::Morph, &values).unwrap()
             else {
@@ -531,10 +538,7 @@ mod tests {
             time_map: noon_core::CompositionTimeMap::identity(),
         };
         assert_eq!(direct, compile_transform_geometry_plan(&track).unwrap());
-        assert!(matches!(
-            direct,
-            Some(TransformGeometryPlan::PathPair { .. })
-        ));
+        assert!(matches!(direct, Some(TransformGeometryPlan::Paired { .. })));
     }
 
     #[test]
@@ -571,7 +575,7 @@ mod tests {
                 target.clone(),
             )
             .unwrap();
-            let TransformGeometryPlan::PathPair {
+            let TransformGeometryPlan::Paired {
                 geometry,
                 render_frame,
                 ..
@@ -619,7 +623,7 @@ mod tests {
             ..to
         };
 
-        let TransformGeometryPlan::PathPair {
+        let TransformGeometryPlan::Paired {
             geometry,
             render_frame: Some(render_frame),
             ..
@@ -627,7 +631,7 @@ mod tests {
         else {
             panic!("screen-space path pair must use a fixed frame")
         };
-        let TransformGeometryPlan::PathPair {
+        let TransformGeometryPlan::Paired {
             geometry: translated_geometry,
             render_frame: Some(translated_render_frame),
             ..
@@ -1028,7 +1032,7 @@ mod tests {
         .expect("transparent fill must not request filled topology for an open path");
         assert!(matches!(
             plan,
-            TransformGeometryPlan::PathPair {
+            TransformGeometryPlan::Paired {
                 render_frame: Some(frame),
                 ..
             } if frame == noon_core::MorphRenderFrame::fixed(Transform2D::IDENTITY)

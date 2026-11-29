@@ -24,6 +24,52 @@ fn world_values(values: &[f64]) -> Result<noon::SemanticWorldTransform3D, JsValu
 
 #[wasm_bindgen]
 impl CanonicalAuthoringSceneContext {
+    #[wasm_bindgen(js_name = setMeshSurfaceFillByValue)]
+    pub fn set_mesh_surface_fill_by_value(
+        &mut self,
+        source: &WasmAuthoringMobjectHandle,
+        frame: &crate::authoring_coordinates::WasmThreeDAxesFrame,
+        axis: usize,
+        colors: &[f64],
+        pivots: &[f64],
+    ) -> Result<(), JsValue> {
+        let scale = noon::integration::spatial_input::surface_color_scale(
+            frame.frame,
+            axis,
+            colors,
+            pivots,
+        )
+        .map_err(js_error)?;
+        let running = self.inner.requires_live_mutation_routing();
+        self.inner
+            .local_authoring_scene()
+            .map_err(js_error)?
+            .set_mesh_surface_fill_by_value(source.semantic_mobject(), &scale)
+            .map_err(|e| js_error(crate::AuthoringFailure::from_scene_mutation(e, running)))
+    }
+    #[wasm_bindgen(js_name = setSurfaceFillByValue)]
+    pub fn set_surface_fill_by_value(
+        &mut self,
+        family: &WasmAuthoringFamilyHandle,
+        frame: &crate::authoring_coordinates::WasmThreeDAxesFrame,
+        axis: usize,
+        colors: &[f64],
+        pivots: &[f64],
+    ) -> Result<(), JsValue> {
+        let surface = family
+            .semantic_surface_family()?
+            .ok_or_else(|| invalid("value coloring requires a Surface family"))?;
+        let scale = noon::integration::spatial_input::surface_color_scale(
+            frame.frame,
+            axis,
+            colors,
+            pivots,
+        )
+        .map_err(js_error)?;
+        self.inner
+            .set_surface_fill_by_value(surface, &scale)
+            .map_err(js_error)
+    }
     #[wasm_bindgen(js_name = setSurfaceCheckerboard)]
     pub fn set_surface_checkerboard(
         &mut self,
@@ -47,6 +93,62 @@ impl CanonicalAuthoringSceneContext {
         self.inner
             .set_surface_checkerboard(surface, colors, opacity)
             .map_err(js_error)
+    }
+
+    #[wasm_bindgen(js_name = meshSurfaceGridOptions)]
+    pub fn mesh_surface_grid_options(
+        &self,
+        source: &WasmAuthoringMobjectHandle,
+        u: usize,
+        v: usize,
+        color: &[f64],
+        width: f64,
+        nudge: f64,
+    ) -> Result<WasmMeshOptions, JsValue> {
+        let scene = self
+            .inner
+            .effective_observation_scene()
+            .map_err(js_error)?
+            .unwrap_or(&self.inner.scene);
+        noon::integration::spatial_input::SpatialMeshInput::surface_grid(
+            source.semantic_mobject().into(),
+            Some(scene),
+            u,
+            v,
+            color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(js_error)
+    }
+
+    #[wasm_bindgen(js_name = familySurfaceGridOptions)]
+    pub fn family_surface_grid_options(
+        &self,
+        source: &WasmAuthoringFamilyHandle,
+        u: usize,
+        v: usize,
+        color: &[f64],
+        width: f64,
+        nudge: f64,
+    ) -> Result<WasmMeshOptions, JsValue> {
+        let scene = self
+            .inner
+            .effective_observation_scene()
+            .map_err(js_error)?
+            .unwrap_or(&self.inner.scene);
+        noon::integration::spatial_input::SpatialMeshInput::surface_grid(
+            (&source.semantic_family()?).into(),
+            Some(scene),
+            u,
+            v,
+            color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(js_error)
     }
 
     /// Create a detached indexed mesh in the owning Scene.

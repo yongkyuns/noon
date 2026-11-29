@@ -1079,7 +1079,7 @@ where
         };
         let source = object_state(store, leaf, leaf.target)?;
         let target = object_state(store, leaf, target_state)?;
-        validate_affine_payload(source, target, leaf.options)
+        validate_affine_payload(store, source, target, leaf.options)
             .map_err(|issue| existing_payload_error(leaf, target_state, issue))?;
         let from = if let Some(captured) = captures.get(&leaf.execution_object_id).cloned() {
             captured
@@ -1769,11 +1769,12 @@ pub enum AffinePayloadIssue {
 }
 
 pub(super) fn validate_affine_payload(
+    store: &SemanticStore,
     source: &noon_core::SemanticObjectState,
     target: &noon_core::SemanticObjectState,
     options: noon_core::ResolvedAnimationOptions,
 ) -> Result<(), AffinePayloadIssue> {
-    validate_transform_payload_shape(source, target, options).map_err(Into::into)
+    validate_transform_payload_shape(store, source, target, options).map_err(Into::into)
 }
 
 impl From<TransformPayloadValidationIssue> for AffinePayloadIssue {
@@ -2824,6 +2825,36 @@ pub(super) fn lower_transform_channels(
     interpolation: noon_core::SemanticTransformInterpolation,
     path_arc: f64,
 ) -> Result<Vec<LoweredAffineChannel>, AffinePayloadIssue> {
+    if let Some([start, end]) = super::transform_payload::mesh_endpoints(store, source, target) {
+        let pair = noon_core::MeshMorph::between(start, end)
+            .ok_or(AffinePayloadIssue::UnsupportedContentChange)?;
+        let world = from
+            .world_transform
+            .ok_or(AffinePayloadIssue::InvalidEffectiveTransform)?;
+        let destination = target
+            .transform
+            .world_transform()
+            .ok_or(AffinePayloadIssue::InvalidEffectiveTransform)?;
+        let mut channels = Vec::with_capacity(2);
+        if world != destination {
+            channels.push(world_transform_channel(world, destination));
+        }
+        channels.push(LoweredAffineChannel {
+            property: Property::Morph,
+            conflict_property: SemanticObjectProperty::Translation,
+            completion: SemanticAnimationCompletion::ContentMorph {
+                content: target.content,
+            },
+            values: TrackValues::PreparedMorph {
+                from: 0.,
+                to: 1.,
+                geometry: noon_core::GeometryRef::MeshMorph(std::sync::Arc::new(pair)),
+                render_frame: None,
+                source_transform: from.transform,
+            },
+        });
+        return Ok(channels);
+    }
     if path_arc.abs() >= noon_core::MANIM_STRAIGHT_PATH_ARC_THRESHOLD {
         if interpolation != noon_core::SemanticTransformInterpolation::Affine
             || source.content != target.content

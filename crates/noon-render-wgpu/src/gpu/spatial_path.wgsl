@@ -247,8 +247,14 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     return cairo_source_color(input.color, input.opacity);
 }
 
-@fragment
-fn fs_fading_fill(input: VertexOutput) -> @location(0) vec4<f32> {
+fn fading_fill_sample_color(input: VertexOutput) -> vec4<f32> {
     let coverage = smoothstep(0.0, 1.0, input.reveal);
     return cairo_source_color(input.color, input.opacity * coverage);
+}
+@fragment
+fn fs_fading_fill(input: VertexOutput) -> @location(0) vec4<f32> {
+    return fading_fill_sample_color(input);
+}
+@fragment fn capture_fading_fill(input: VertexOutput) -> LayerSample {
+    return layer_sample(fading_fill_sample_color(input), input.position.z, false, true);
 }

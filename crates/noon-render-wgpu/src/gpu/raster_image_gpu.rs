@@ -1,7 +1,7 @@
 //! Disposable image texture/instance residency in the existing retained renderer.
 use super::{
     create_buffer_with_data,
-    raster_image_prepare::{ImageUniform, RasterImageFramePreparer},
+    raster_image_prepare::{ImageMappingUniform, ImageUniform, RasterImageFramePreparer},
     CameraUniform, PATH_SAMPLE_COUNT,
 };
 use noon_core::RasterImageResourceHandle;
@@ -48,6 +48,12 @@ struct TextureResidency {
     video_frame: Option<usize>,
 }
 #[derive(Debug)]
+struct MeshImageBinding {
+    value: ImageMappingUniform,
+    buffer: wgpu::Buffer,
+    group: wgpu::BindGroup,
+}
+#[derive(Debug)]
 struct ObjectResidency {
     resource: RasterImageResourceHandle,
     uniform: ImageUniform,
@@ -88,7 +94,9 @@ impl ExternalImageBinding {
 pub(super) struct RasterImageGpuRenderer {
     pipeline: wgpu::RenderPipeline,
     pipeline_msaa: wgpu::RenderPipeline,
-    texture_layout: wgpu::BindGroupLayout,
+    pub(super) texture_layout: wgpu::BindGroupLayout,
+    pub(super) mesh_mapping_layout: std::sync::OnceLock<wgpu::BindGroupLayout>,
+    mesh_mappings: HashMap<usize, MeshImageBinding>,
     object_layout: wgpu::BindGroupLayout,
     textures: HashMap<RasterImageResourceHandle, TextureResidency>,
     objects: HashMap<usize, ObjectResidency>,
@@ -145,6 +153,8 @@ impl RasterImageGpuRenderer {
             textures: HashMap::new(),
             objects: HashMap::new(),
             paints: HashMap::new(),
+            mesh_mappings: HashMap::new(),
+            mesh_mapping_layout: Default::default(),
             owner: None,
             generation: None,
             pixel_bytes: 0,
@@ -287,6 +297,7 @@ impl RasterImageGpuRenderer {
             stats.textures_retired = self.textures.len();
             self.objects.clear();
             self.paints.clear();
+            self.mesh_mappings.clear();
             self.textures.clear();
             self.pixel_bytes = 0;
             self.owner = Some(prepared.owner.clone());
@@ -382,6 +393,7 @@ impl RasterImageGpuRenderer {
                 .collect()
         };
         for index in removed_paints {
+            self.mesh_mappings.remove(&index);
             if let Some(handle) = self.paints.remove(&index) {
                 self.release_texture(handle, &mut retired);
             }
@@ -390,6 +402,46 @@ impl RasterImageGpuRenderer {
             let Some(row) = prepared.paints.get(&index) else {
                 return;
             };
+            if let Some(value) = row.mesh_mapping {
+                let binding = self.mesh_mappings.entry(index).or_insert_with(|| {
+                    let layout = self.mesh_mapping_layout.get_or_init(|| {
+                        uniform_layout(
+                            device,
+                            "Noon mesh UV mapping",
+                            wgpu::ShaderStages::VERTEX_FRAGMENT,
+                            size_of::<ImageMappingUniform>(),
+                        )
+                    });
+                    let buffer = create_buffer_with_data(
+                        device,
+                        queue,
+                        Some("Noon mesh UV mapping"),
+                        bytemuck::bytes_of(&value),
+                        wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    );
+                    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("Noon mesh UV parameters"),
+                        layout,
+                        entries: &[wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: buffer.as_entire_binding(),
+                        }],
+                    });
+                    stats.instance_bytes_uploaded += size_of::<ImageMappingUniform>();
+                    MeshImageBinding {
+                        value,
+                        buffer,
+                        group,
+                    }
+                });
+                if binding.value != value {
+                    queue.write_buffer(&binding.buffer, 0, bytemuck::bytes_of(&value));
+                    stats.instance_bytes_uploaded += size_of::<ImageMappingUniform>();
+                    binding.value = value;
+                }
+            } else {
+                self.mesh_mappings.remove(&index);
+            }
             if self.paints.get(&index) == Some(&row.handle) {
                 return;
             }
@@ -560,6 +612,13 @@ impl RasterImageGpuRenderer {
         );
         texture.video_frame = Some(index);
         Ok(texture.pixel_bytes)
+    }
+
+    pub(super) fn mesh_texture(&self, row: usize) -> Option<(&wgpu::BindGroup, &wgpu::BindGroup)> {
+        Some((
+            &self.mesh_mappings.get(&row)?.group,
+            self.texture_binding(*self.paints.get(&row)?)?,
+        ))
     }
 
     pub(super) fn texture_binding(

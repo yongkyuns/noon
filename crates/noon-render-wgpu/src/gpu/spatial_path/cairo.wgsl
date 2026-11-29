@@ -1,8 +1,3 @@
-struct Lighting {
-    position_enabled: vec4<f32>,
-    color_intensity: vec4<f32>,
-};
-@group(0) @binding(1) var<uniform> lighting: Lighting;
 @group(0) @binding(2) var<uniform> boundary_metrics: vec4<f32>;
 struct CairoPath {
     p0: vec4<f32>,
@@ -125,7 +120,7 @@ struct CairoPathOutput {
     }
     return result;
 }
-@fragment fn fs_cairo(input: CairoPathOutput) -> @location(0) vec4<f32> {
+fn cairo_sample_color(input: CairoPathOutput) -> vec4<f32> {
     let delta = input.end - input.start;
     let scale = max(abs(delta.x), abs(delta.y));
     var color = input.first_color;
@@ -145,4 +140,10 @@ struct CairoPathOutput {
         output *= coverage;
     }
     return output;
+}
+@fragment fn fs_cairo(input: CairoPathOutput) -> @location(0) vec4<f32> {
+    return cairo_sample_color(input);
+}
+@fragment fn capture_cairo(input: CairoPathOutput) -> LayerSample {
+    return layer_sample(cairo_sample_color(input), input.position.z, false, true);
 }

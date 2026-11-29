@@ -453,9 +453,9 @@ mod radial_authoring_tests;
 pub use noon_core::SketchStroke;
 pub use noon_geometry::manim_default_vector_field_ranges_2d;
 pub use noon_geometry::{
-    cone_mesh, cube_mesh, cylinder_mesh, line_3d_mesh, prism_mesh, sphere_mesh, surface_mesh,
-    torus_mesh, triangular_polyhedron_mesh, CairoSurfaceGrid, SurfaceError, SurfaceGrid,
-    SurfaceSample, UvSurfacePlan,
+    arrow_3d_mesh, cone_mesh, cube_mesh, cylinder_mesh, line_3d_mesh, prism_mesh, sphere_mesh,
+    surface_mesh, torus_mesh, triangular_polyhedron_mesh, CairoSurfaceGrid, SurfaceError,
+    SurfaceGrid, SurfaceSample, UvSurfacePlan,
 };
 pub use noon_geometry::{AxesFrame, CoordinateError, NumberLineFrame, PolarFrame};
 pub use noon_geometry::{
@@ -494,7 +494,9 @@ pub use source_reconciliation::{
     SourceCandidate, SourceCandidateError, SourceGeneration, SourceObjectDeclaration,
     SourceReconciler, SourceReconciliationError, SourceReconciliationResult,
 };
-pub use spatial_authoring::{MeshOptions, SpatialPathOptions, SurfaceFamily, SurfaceOptions};
+pub use spatial_authoring::{
+    MeshOptions, SpatialPathOptions, SurfaceColorScale, SurfaceFamily, SurfaceOptions,
+};
 pub use state_replacement::ManimBecomeOptions;
 pub use svg_authoring::{SvgAuthoringError, SvgImportOptions, SvgUnsupportedFeature};
 pub use svg_default_style::SvgDefaultStyle;

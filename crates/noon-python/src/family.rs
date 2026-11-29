@@ -556,6 +556,47 @@ impl FamilyHandle {
             })
             .map_err(engine_error)
     }
+    #[pyo3(name = "surfaceGridOptions")]
+    fn surface_grid_options(
+        &self,
+        u: usize,
+        v: usize,
+        color: Vec<f64>,
+        width: f64,
+        nudge: f64,
+    ) -> PyResult<crate::spatial::MeshInput> {
+        noon::integration::spatial_input::SpatialMeshInput::surface_grid(
+            (&self.family).into(),
+            None,
+            u,
+            v,
+            &color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(engine_error)
+    }
+    #[pyo3(name = "setFillByValue")]
+    fn set_fill_by_value(
+        &self,
+        frame: &crate::coordinates::ThreeDAxesObservation,
+        axis: usize,
+        colors: Vec<f64>,
+        pivots: Vec<f64>,
+    ) -> PyResult<()> {
+        let scale = noon::integration::spatial_input::surface_color_scale(
+            frame.frame,
+            axis,
+            &colors,
+            &pivots,
+        )
+        .map_err(engine_error)?;
+        noon::SurfaceFamily::from_family(self.family.clone())
+            .map_err(engine_error)?
+            .set_fill_by_value(&scale)
+            .map_err(engine_error)
+    }
     #[pyo3(name = "setFillByCheckerboard")]
     fn checkerboard(&self, first: Vec<f64>, second: Vec<f64>, opacity: f64) -> PyResult<()> {
         noon::SurfaceFamily::from_family(self.family.clone())

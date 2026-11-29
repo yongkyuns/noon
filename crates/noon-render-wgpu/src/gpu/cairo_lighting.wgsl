@@ -26,7 +26,7 @@ fn cairo_normal(first: vec3<f32>, second: vec3<f32>) -> vec3<f32> {
 }
 fn cairo_color(color: vec4<f32>, point: vec3<f32>, normal: vec3<f32>) -> vec4<f32> {
     var light = vec3<f32>(-7.0, -9.0, 10.0);
-    if lighting.position_enabled.w > 0.5 { light = lighting.position_enabled.xyz; }
+    if lights[0].position_enabled.w > 0.5 { light = lights[0].position_enabled.xyz; }
     let scale = max(max_component(light), max_component(point));
     var direction = vec3<f32>(0.0);
     if scale > 0.0 { direction = stable_normalize(light / scale - point / scale).xyz; }

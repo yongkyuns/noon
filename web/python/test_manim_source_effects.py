@@ -9,6 +9,18 @@ from _manim_source_execution import source_execution_proof, source_is_scene_only
 
 
 class SourceEffectsTests(unittest.TestCase):
+    def test_translucent_cube_enters_prepared_playback(self):
+        source = "from noon import *\nclass S(ThreeDScene):\n def construct(self):\n  self.add_world_mobjects(Cube(fill_opacity=0.55))"
+        self.assertTrue(source_execution_proof(source)["admitted"])
+        self.assertFalse(source_execution_proof(source.replace("0.55", "external()"))["admitted"])
+
+    def test_literal_mesh_texture_only_prepares_inert_pixel_data_and_sampling(self):
+        source = Path(__file__).with_name("examples").joinpath("textured_surface.py").read_text()
+        self.assertTrue(source_execution_proof(source)["admitted"])
+        for mutation in (source.replace("[255, 64", "[external(), 64"), source.replace('"nearest"', "choose()"),
+                         source.replace("        face.set_fill", "        pixels.clear()\n        face.set_fill")):
+            self.assertFalse(source_execution_proof(mutation)["admitted"])
+
     def test_hand_drawn_demo_uses_prepared_playback(self):
         for name in (
             "hand_drawn.py", "hand_drawn_paths.py", "showcase_sketch_text.py", "sketch_paths_3d.py",
@@ -21,6 +33,29 @@ class SourceEffectsTests(unittest.TestCase):
                 source = Path(__file__).with_name("examples").joinpath(name).read_text()
                 self.assertEqual(source_execution_proof(source, auto_prepare_latex=True),
                                  {"admitted": True, "reason": None})
+
+    def test_mesh_transform_prepares_its_two_inert_endpoints(self):
+        source = Path(__file__).with_name("examples").joinpath("surface_deformation.py").read_text()
+        self.assertTrue(source_execution_proof(source)["admitted"])
+        self.assertFalse(source_execution_proof(source.replace("u * v", "deformation(u, v)"))["admitted"])
+
+    def test_value_colored_surface_prepares_only_for_a_closed_sampler_and_scale(self):
+        source = Path(__file__).with_name("examples").joinpath("surface_relief.py").read_text()
+        self.assertTrue(source_execution_proof(source)["admitted"])
+        self.assertFalse(source_execution_proof(source.replace("u * v", "height(u, v)"))["admitted"])
+        self.assertFalse(source_execution_proof(source.replace("(BLUE, -1.0)", "(BLUE, pivot())"))["admitted"])
+
+    def test_arrow3d_prepares_with_finite_endpoints(self):
+        source = dedent("""
+            from noon import *
+            class SpatialVector(ThreeDScene):
+                def construct(self):
+                    arrow = Arrow3D((0, 0, 0), (2, 1, 0), height=0.4, color=ORANGE)
+                    self.add_world_mobjects(arrow)
+                    self.wait(1)
+        """)
+        self.assertTrue(source_execution_proof(source)["admitted"])
+        self.assertFalse(source_execution_proof(source.replace("(2, 1, 0)", "endpoint()"))["admitted"])
 
     def test_sketch_line3d_prepares_explicit_unshaded_options(self):
         source = Path(__file__).with_name("examples").joinpath("line3d_sketch_silhouette.py").read_text()
@@ -1068,7 +1103,7 @@ class Example(Scene):
             '        palette.append((4, 5, 6))\n        paint = ImagePaint(pixels)\n',
             'from noon import *\nclass Example(Scene):\n'
             '    def construct(self):\n        pixels = [[[1, 2, 3, 255]]]\n'
-            '        paint = ImagePaint(pixels, sampling="nearest")\n',
+            '        paint = ImagePaint(pixels, sampling=choose_filter())\n',
             'from noon import *\nclass Example(Scene):\n'
             '    def construct(self):\n        pixels = [[[1, 2, 3, 255]]]\n'
             '        paint = ImagePaint(*[pixels])\n',

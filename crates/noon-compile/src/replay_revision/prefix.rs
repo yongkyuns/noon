@@ -155,6 +155,18 @@ fn local_channel_for_objects(
             same_planar_owner(before, after)
                 || (world_path_reveal_owner(before) && world_path_reveal_owner(after))
         }
+        Property::Morph => {
+            same_planar_owner(before, after)
+                || (same_world_spatial_owner(before, after)
+                    && before
+                        .spatial
+                        .as_deref()
+                        .is_some_and(crate::CompiledSpatialState::supports_mesh_morph)
+                    && after
+                        .spatial
+                        .as_deref()
+                        .is_some_and(crate::CompiledSpatialState::supports_mesh_morph))
+        }
         property if local_property(property) => same_planar_owner(before, after),
         Property::WorldTransform => {
             (camera_owner(before) && camera_owner(after)) || same_world_spatial_owner(before, after)
@@ -168,11 +180,15 @@ fn local_track_for_object(track: Option<&CompiledTrack>, object: Option<&Compile
     track.is_none_or(|track| {
         let typed_spatial_track = matches!(
             track.property,
-            Property::WorldTransform | Property::CameraProfile | Property::Reveal
+            Property::WorldTransform | Property::CameraProfile | Property::Reveal | Property::Morph
         ) && object.is_some_and(|object| match track.property {
             Property::WorldTransform => spatial_history_owner(object),
             Property::CameraProfile => camera_owner(object),
             Property::Reveal => world_path_reveal_owner(object),
+            Property::Morph => object
+                .spatial
+                .as_deref()
+                .is_some_and(crate::CompiledSpatialState::supports_mesh_morph),
             _ => false,
         }) && object.is_some_and(|object| {
             crate::valid_compiled_track_for_spatial(
@@ -183,7 +199,14 @@ fn local_track_for_object(track: Option<&CompiledTrack>, object: Option<&Compile
             )
         }) && match (&track.property, &track.values) {
             (Property::WorldTransform, TrackValues::WorldTransform { .. })
-            | (Property::Reveal, TrackValues::Scalar { .. }) => true,
+            | (Property::Reveal, TrackValues::Scalar { .. })
+            | (
+                Property::Morph,
+                TrackValues::PreparedMorph {
+                    geometry: noon_core::GeometryRef::MeshMorph(_),
+                    ..
+                },
+            ) => true,
             (
                 Property::CameraProfile,
                 TrackValues::CameraProfile {

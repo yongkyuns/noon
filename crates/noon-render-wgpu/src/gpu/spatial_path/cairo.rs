@@ -33,6 +33,9 @@ pub(super) struct Geometry {
 pub(super) struct Pipelines {
     layout: wgpu::BindGroupLayout,
     pub world: [wgpu::RenderPipeline; 2],
+    pub(super) pipeline_layout: wgpu::PipelineLayout,
+    pub(super) shader: wgpu::ShaderModule,
+    pub(super) layers: crate::gpu::layer::LayerPipelines,
 }
 
 impl Pipelines {
@@ -68,8 +71,9 @@ impl Pipelines {
             label: Some("Noon retained Cairo path shader"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
-                    "{}\n{}\n{}\n{}\n{}\n{}",
+                    "{}\n{}\n{}\n{}\n{}\n{}\n{}",
                     super::PATH_SHADER,
+                    include_str!("../lighting.wgsl"),
                     include_str!("../spatial_math.wgsl"),
                     include_str!("../cairo_lighting.wgsl"),
                     include_str!("../../polygon_coverage.wgsl"),
@@ -87,9 +91,16 @@ impl Pipelines {
                 format,
                 samples,
                 super::PathPass::Cairo,
+                super::Layer::Paint,
             )
         });
-        Self { layout, world }
+        Self {
+            layout,
+            world,
+            pipeline_layout,
+            shader,
+            layers: Default::default(),
+        }
     }
 
     pub(super) fn retain(

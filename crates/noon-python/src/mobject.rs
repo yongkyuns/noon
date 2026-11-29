@@ -60,6 +60,46 @@ impl MobjectHandle {
 #[pymethods]
 #[allow(clippy::too_many_arguments)]
 impl MobjectHandle {
+    #[pyo3(name = "setFillByValue")]
+    fn set_mesh_fill_by_value(
+        &mut self,
+        frame: &crate::coordinates::ThreeDAxesObservation,
+        axis: usize,
+        colors: Vec<f64>,
+        pivots: Vec<f64>,
+    ) -> PyResult<()> {
+        let scale = noon::integration::spatial_input::surface_color_scale(
+            frame.frame,
+            axis,
+            &colors,
+            &pivots,
+        )
+        .map_err(engine_error)?;
+        self.handle
+            .set_surface_fill_by_value(&scale)
+            .map_err(engine_error)
+    }
+    #[pyo3(name = "surfaceGridOptions")]
+    fn surface_grid_options(
+        &self,
+        u: usize,
+        v: usize,
+        color: Vec<f64>,
+        width: f64,
+        nudge: f64,
+    ) -> PyResult<crate::spatial::MeshInput> {
+        noon::integration::spatial_input::SpatialMeshInput::surface_grid(
+            (&self.handle).into(),
+            None,
+            u,
+            v,
+            &color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(engine_error)
+    }
     #[pyo3(name = "recordSourceSite")]
     fn record_source_site(&self, line: u32, caller_line: u32) -> PyResult<()> {
         self.handle

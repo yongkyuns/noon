@@ -79,9 +79,10 @@ pub use encoded_display::{
 };
 pub use overlay::{AnalyticOverlay, OverlayGpuState, OverlayPrepareError};
 mod inset_capture;
+mod layer;
 mod mesh;
 mod spatial_path;
-pub use mesh::{SpatialPrepareError, SpatialUploadStats};
+pub use mesh::{SpatialPrepareError, SpatialResources, SpatialUploadStats};
 pub use spatial_path::SpatialPathError;
 mod raster_image_gpu;
 mod raster_image_prepare;
@@ -1024,6 +1025,34 @@ impl GpuRenderer {
         font_resources: &dyn noon_core::FontResourceLookup,
         painter_order: &[u32],
     ) -> Result<SpatialUploadStats, SpatialPrepareError> {
+        self.prepare_spatial_frame(
+            device,
+            queue,
+            context,
+            frame,
+            changes,
+            SpatialResources {
+                geometries: geometry_resources,
+                texts: text_resources,
+                fonts: font_resources,
+                images: None,
+            },
+            painter_order,
+        )
+    }
+
+    /// Prepare the spatial layer against a complete worker resource snapshot.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_spatial_frame(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        context: noon_core::PublicationContext,
+        frame: &FrameState,
+        changes: &FrameChanges,
+        resources: SpatialResources<'_>,
+        painter_order: &[u32],
+    ) -> Result<SpatialUploadStats, SpatialPrepareError> {
         self.spatial.prepare_with_resources(
             device,
             queue,
@@ -1033,9 +1062,7 @@ impl GpuRenderer {
             frame,
             changes,
             false,
-            geometry_resources,
-            text_resources,
-            font_resources,
+            resources,
             painter_order,
             self.camera,
         )
@@ -1729,10 +1756,18 @@ impl GpuRenderer {
         timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) -> DrawStats {
         if samples == 1 {
-            self.spatial
-                .encode(encoder, scene, None, clear, samples, timestamp_writes)
+            self.spatial.encode(
+                self.images.as_ref(),
+                encoder,
+                scene,
+                None,
+                clear,
+                samples,
+                timestamp_writes,
+            )
         } else {
             self.spatial.encode(
+                self.images.as_ref(),
                 encoder,
                 &self.path_msaa_view,
                 Some(scene),

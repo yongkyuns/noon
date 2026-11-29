@@ -11,7 +11,10 @@ use noon_geometry::{CairoSurfaceGrid, SurfaceGrid};
 use std::{rc::Rc, sync::Arc};
 
 mod mesh_creases;
+mod surface_color;
+mod surface_mesh;
 pub(crate) use mesh_creases::polyhedron_sketch_options;
+pub use surface_color::SurfaceColorScale;
 
 /// Inert mesh constructor input. Generation/sampling happens once before admission;
 /// instance motion subsequently changes the ordinary effective world transform.
@@ -551,58 +554,6 @@ impl SurfaceFamily {
         self.family
     }
 
-    /// Reassign cell colors from retained UV roles in one atomic authored edit.
-    /// Use [`Scene::set_surface_checkerboard`] when publishing through a live owner.
-    pub fn set_fill_by_checkerboard(
-        &self,
-        colors: [Color; 2],
-        opacity: f64,
-    ) -> Result<(), AuthoringError> {
-        let transaction = self.prepare_checkerboard_transaction(colors, opacity)?;
-        transaction
-            .apply(&mut self.family.integration_store().borrow_mut())
-            .map(|_| ())
-            .map_err(AuthoringError::from)
-    }
-
-    pub(crate) fn prepare_checkerboard_transaction(
-        &self,
-        colors: [Color; 2],
-        opacity: f64,
-    ) -> Result<SemanticMutationTransaction, AuthoringError> {
-        validate_unit_interval("fill opacity", opacity)?;
-        let leaves = self
-            .family
-            .integration_store()
-            .borrow()
-            .ordered_leaf_nodes(self.family.node_id())
-            .map_err(AuthoringError::from)?;
-        let store = self.family.integration_store();
-        let borrowed = store.borrow();
-        let mut transaction = SemanticMutationTransaction::new();
-        for leaf in leaves {
-            let state = borrowed
-                .semantic_object_state_checked(leaf)
-                .map_err(AuthoringError::from)?;
-            let Some([u, v]) = state.surface_uv_cell() else {
-                continue;
-            };
-            validate_surface_leaf(&borrowed, state)?;
-            let previous = state.style.clone();
-            let mut style = previous.clone();
-            style.fill = Some(SemanticPaint::Solid(if (u % 2 + v % 2) % 2 == 0 {
-                colors[0]
-            } else {
-                colors[1]
-            }));
-            style.fill_opacity = opacity;
-            if style != previous {
-                transaction.replace_style(leaf, style);
-            }
-        }
-        Ok(transaction)
-    }
-
     pub fn set_style(&self, update: crate::StyleUpdate) -> Result<(), AuthoringError> {
         self.family.set_style(update)
     }
@@ -639,11 +590,11 @@ fn validate_unit_interval(name: &str, value: f64) -> Result<(), AuthoringError> 
     Ok(())
 }
 
-fn validate_surface_leaf(
-    store: &noon_core::SemanticStore,
+fn validate_surface_leaf<'a>(
+    store: &'a noon_core::SemanticStore,
     state: &SemanticObjectState,
-) -> Result<[usize; 2], AuthoringError> {
-    let cell = state.surface_uv_cell().ok_or(AuthoringError::Unsupported(
+) -> Result<&'a Arc<MeshResource>, AuthoringError> {
+    state.surface_uv_cell().ok_or(AuthoringError::Unsupported(
         crate::UnsupportedAuthoringOperation::SurfaceCellRole,
     ))?;
     let Some(noon_core::StoredGeometry::Resource(handle)) = state.content.geometry() else {
@@ -658,7 +609,8 @@ fn validate_surface_leaf(
     };
     // A Surface cell is a retained four-corner quad split along the canonical
     // v-low/u-high diagonal. UV metadata on an arbitrary mesh is insufficient.
-    if mesh.positions().len() != 4
+    if mesh.topology() != noon_core::MeshTopology::Triangles
+        || mesh.positions().len() != 4
         || mesh.normals().is_none_or(|normals| normals.len() != 4)
         || (state.spatial_material() == SemanticSpatialMaterial::PointLit
             && !mesh.has_usable_normals())
@@ -668,7 +620,7 @@ fn validate_surface_leaf(
             crate::UnsupportedAuthoringOperation::SurfaceCellRole,
         ));
     }
-    Ok(cell)
+    Ok(mesh)
 }
 
 fn surface_mesh_options(
@@ -822,7 +774,7 @@ impl Scene {
                 self.integration_store(),
                 target,
                 edit,
-                |store, node| effective_world_or_authored(session, store, node),
+                |store, node| effective_pose_or_authored(session, store, node),
             )?
         } else {
             crate::world_affine::prepare_world_affine(self.integration_store(), target, edit)?
@@ -867,12 +819,18 @@ impl Scene {
     /// the authored pose is the effective pose; detached live objects fall
     /// back to their authored pose after session provenance has been checked.
     pub fn effective_world_center(&self, object: &Mobject) -> Result<SemanticVec3, AuthoringError> {
-        let world = self.world_transform(object)?;
+        self.require_object(object)?;
+        let store = self.integration_store().borrow();
+        let node = object.node_id();
+        let sample = match self.running_execution() {
+            Some(session) => effective_pose_or_authored(session, &store, node)?,
+            None => object.world_transform()?.into(),
+        };
         crate::world_affine::world_bounds_center(
-            &self.integration_store().borrow(),
-            object.node_id(),
-            &object.state()?,
-            world,
+            &store,
+            node,
+            store.semantic_object_state_checked(node)?,
+            sample,
         )
     }
 
@@ -888,10 +846,11 @@ impl Scene {
             self.integration_store(),
             target,
             |store, node, state| match session {
-                Some(session) => effective_world_or_authored(session, store, node),
+                Some(session) => effective_pose_or_authored(session, store, node),
                 None => state
                     .transform
                     .world_transform()
+                    .map(Into::into)
                     .ok_or(AuthoringError::NonFiniteObjectState),
             },
         )
@@ -1260,21 +1219,6 @@ impl Scene {
         })
     }
 
-    /// Atomically recolor a sampled Surface through the owning Scene. The same
-    /// prepared edit is used before and after execution starts.
-    pub fn set_surface_checkerboard(
-        &mut self,
-        surface: &SurfaceFamily,
-        colors: [Color; 2],
-        opacity: f64,
-    ) -> Result<(), AuthoringError> {
-        if !Rc::ptr_eq(self.integration_store(), surface.family.integration_store()) {
-            return Err(AuthoringError::ForeignStore);
-        }
-        let transaction = surface.prepare_checkerboard_transaction(colors, opacity)?;
-        self.apply_semantic_transaction(transaction).map(|_| ())
-    }
-
     /// Initialize this Scene's one 3D camera before root content is attached.
     /// It remains an ordinary semantic Mobject whose world tracks drive Runtime.
     pub fn camera_3d(&mut self, camera: SemanticCamera3D) -> Result<Mobject, AuthoringError> {
@@ -1466,7 +1410,7 @@ impl Mobject {
             &self.integration_store().borrow(),
             self.node_id(),
             &state,
-            self.world_transform()?,
+            self.world_transform()?.into(),
         )
     }
 
@@ -1494,6 +1438,30 @@ fn effective_world(
         .object
         .world_transform()
         .ok_or(AuthoringError::NonFiniteObjectState)
+}
+
+pub(crate) fn effective_pose_or_authored(
+    session: &crate::ExecutionSession,
+    store: &noon_core::SemanticStore,
+    node: noon_core::SemanticNodeId,
+) -> Result<crate::world_affine::WorldPose, AuthoringError> {
+    if session.execution_object_id(node).is_none() {
+        return effective_world_or_authored(session, store, node).map(Into::into);
+    }
+    let effective = session.effective_semantic_object(store, node)?;
+    let world = effective
+        .object
+        .world_transform()
+        .ok_or(AuthoringError::NonFiniteObjectState)?;
+    let geometry = effective
+        .render_geometry
+        .or(effective.object.content.geometry());
+    let mesh = crate::execution_session::MeshSample::resolve(
+        geometry,
+        effective.morph,
+        session.geometry_resources(),
+    );
+    Ok(crate::world_affine::WorldPose { world, mesh })
 }
 
 pub(crate) fn effective_world_or_authored(

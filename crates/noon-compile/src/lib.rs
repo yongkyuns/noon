@@ -281,6 +281,13 @@ pub struct CompiledSpatialState {
 }
 
 impl CompiledSpatialState {
+    pub fn supports_mesh_morph(&self) -> bool {
+        self.draw_kind == CompiledSpatialDrawKind::Mesh
+            && self.composition_domain == noon_core::SemanticSpatialCompositionDomain::World
+            && self.camera_projection.is_none()
+            && !self.point_light
+    }
+
     pub fn supports_path_reveal(&self) -> bool {
         self.draw_kind == CompiledSpatialDrawKind::Planar
             && self.composition_domain == noon_core::SemanticSpatialCompositionDomain::World
@@ -1671,8 +1678,11 @@ impl CompiledScene {
             )
             .map_err(|_| CompileError::InvalidClickIndicate(object.id))?;
             if let Some(gradient) = &object.fill_paint {
-                if !continuous_fill_content_supported(&object.content)
-                    || object.spatial.is_some()
+                if FillProfile::required(Some(gradient))
+                    > FillProfile::supported(
+                        continuous_fill_content_supported(&object.content),
+                        object.spatial.as_deref(),
+                    )
                     || semantic_lowering::paint::validate_definition(gradient).is_err()
                 {
                     return Err(CompileError::InvalidTrack(
@@ -2234,11 +2244,11 @@ impl CompiledScene {
     pub(crate) fn require_continuous_paint_source(
         &self,
         index: u32,
-        supported: bool,
+        supported: FillProfile,
     ) -> Result<(), CompilePatchError> {
-        if !supported
-            && (self.objects[index as usize].fill_paint.is_some()
-                || self
+        if FillProfile::required(self.objects[index as usize].fill_paint.as_deref()) > supported
+            || (supported < FillProfile::Continuous
+                && self
                     .channel_tracks(CompiledChannelKey::new(index, Property::Fill))
                     .iter()
                     .any(|track| matches!(track.values, TrackValues::Paint { .. })))
@@ -2656,7 +2666,10 @@ impl CompiledScene {
                 )?;
                 self.require_continuous_paint_source(
                     index,
-                    continuous_fill_content_supported(content),
+                    FillProfile::supported(
+                        continuous_fill_content_supported(content),
+                        self.objects[index as usize].spatial.as_deref(),
+                    ),
                 )?;
                 let spatial_reveal = self.objects[index as usize]
                     .spatial
@@ -2725,7 +2738,13 @@ impl CompiledScene {
                     object: *object,
                     field: ObjectStateField::Transform,
                 })?;
-                self.require_continuous_paint_source(index, spatial.is_none())?;
+                self.require_continuous_paint_source(
+                    index,
+                    FillProfile::supported(
+                        continuous_fill_content_supported(&self.objects[index as usize].content),
+                        spatial.as_ref(),
+                    ),
+                )?;
                 let previous = self.objects[index as usize].spatial.as_deref().cloned();
                 self.update_spatial_anchor_group(index, previous.as_ref(), spatial.as_ref());
                 self.objects[index as usize].base_transform = base_transform;
@@ -2747,7 +2766,13 @@ impl CompiledScene {
                         field: ObjectStateField::Transform,
                     });
                 }
-                self.require_continuous_paint_source(index, spatial.is_none())?;
+                self.require_continuous_paint_source(
+                    index,
+                    FillProfile::supported(
+                        continuous_fill_content_supported(&self.objects[index as usize].content),
+                        spatial.as_ref(),
+                    ),
+                )?;
                 let object_is_mesh = self.compiled_object_is_mesh(index as usize);
                 if spatial.as_ref().is_some_and(|spatial| {
                     (spatial.draw_kind == CompiledSpatialDrawKind::Mesh) != object_is_mesh
@@ -2832,9 +2857,11 @@ impl CompiledScene {
                 execution_patch::validate_fill_paint(*object, fill_paint.as_deref())?;
                 validate_execution_paint_resources(&self.resources, None, fill_paint.as_deref())?;
                 let source = &self.objects[index as usize];
-                if fill_paint.is_some()
-                    && (!continuous_fill_content_supported(&source.content)
-                        || source.spatial.is_some())
+                if FillProfile::required(fill_paint.as_deref())
+                    > FillProfile::supported(
+                        continuous_fill_content_supported(&source.content),
+                        source.spatial.as_deref(),
+                    )
                 {
                     return Err(CompilePatchError::InvalidTrack(
                         TimelineError::InvalidPaintValues,
@@ -3223,6 +3250,44 @@ fn reject_geometry_track_on_text(
     Ok(())
 }
 
+/// Static fill compatibility shared by full compilation and incremental patches.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum FillProfile {
+    Solid,
+    Image,
+    Continuous,
+}
+
+impl FillProfile {
+    fn required(paint: Option<&noon_core::SemanticPaint>) -> Self {
+        match paint {
+            None | Some(noon_core::SemanticPaint::Solid(_)) => Self::Solid,
+            Some(noon_core::SemanticPaint::Image(_)) => Self::Image,
+            Some(_) => Self::Continuous,
+        }
+    }
+
+    fn supported(has_area: bool, spatial: Option<&CompiledSpatialState>) -> Self {
+        if !has_area {
+            return Self::Solid;
+        }
+        match spatial {
+            None => Self::Continuous,
+            Some(s)
+                if s.draw_kind == CompiledSpatialDrawKind::Mesh
+                    && matches!(
+                        s.material,
+                        noon_core::SemanticSpatialMaterial::Unlit
+                            | noon_core::SemanticSpatialMaterial::PointLit
+                    ) =>
+            {
+                Self::Image
+            }
+            _ => Self::Solid,
+        }
+    }
+}
+
 pub(crate) fn continuous_fill_content_supported(content: &ObjectContentRef) -> bool {
     match content.geometry() {
         Some(GeometryRef::Circle { radius }) => *radius > 0.0,
@@ -3527,8 +3592,11 @@ fn validate_compiled_object(object: &CompiledObject) -> Result<(), CompilePatchE
         is_click_indicate_target(&object.content),
         object.click_indicate.as_deref(),
     )?;
-    if object.fill_paint.is_some()
-        && (!continuous_fill_content_supported(&object.content) || object.spatial.is_some())
+    if FillProfile::required(object.fill_paint.as_deref())
+        > FillProfile::supported(
+            continuous_fill_content_supported(&object.content),
+            object.spatial.as_deref(),
+        )
     {
         return Err(CompilePatchError::InvalidTrack(
             TimelineError::InvalidPaintValues,
@@ -3712,6 +3780,21 @@ pub(crate) fn valid_compiled_track_for_spatial(
     spatial: Option<&CompiledSpatialState>,
     is_geometry: bool,
 ) -> bool {
+    if let TrackValues::PreparedMorph {
+        geometry: GeometryRef::MeshMorph(pair),
+        render_frame,
+        ..
+    } = values
+    {
+        return property == Property::Morph
+            && is_geometry
+            && render_frame.is_none()
+            && spatial.is_some_and(|s| {
+                s.supports_mesh_morph()
+                    && (s.material == noon_core::SemanticSpatialMaterial::CairoSurface)
+                        == pair.cairo_cells().is_some()
+            });
+    }
     let Some(spatial) = spatial else {
         return !matches!(property, Property::WorldTransform | Property::CameraProfile);
     };
@@ -4039,7 +4122,7 @@ mod tests {
             .expect("safe filled path must compile");
         assert!(matches!(
             compiled.tracks()[0].transform_geometry_plan,
-            Some(TransformGeometryPlan::PathPair { .. })
+            Some(TransformGeometryPlan::Paired { .. })
         ));
     }
 

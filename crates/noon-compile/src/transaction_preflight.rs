@@ -1,3 +1,4 @@
+use crate::FillProfile;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use noon_core::{
@@ -110,7 +111,7 @@ enum ObjectOverlay {
 /// transaction; payload vectors are never cloned for validation.
 struct PreflightOverlay {
     objects: BTreeMap<ObjectId, ObjectOverlay>,
-    paint_definitions: BTreeMap<u32, bool>,
+    paint_definitions: BTreeMap<u32, FillProfile>,
     view_color_profiles: BTreeMap<u32, Option<noon_core::ViewColorProfile>>,
     tracks: BTreeMap<TrackId, Option<TrackShadow>>,
     channels: BTreeMap<CompiledChannelKey, BTreeSet<TrackId>>,
@@ -444,21 +445,23 @@ impl PreflightOverlay {
         &mut self,
         scene: &CompiledScene,
         index: u32,
-        supported: bool,
+        supported: FillProfile,
     ) -> Result<(), CompilePatchError> {
-        let painted = self
+        let paint = self
             .paint_definitions
             .get(&index)
             .copied()
             .unwrap_or_else(|| {
-                scene
-                    .objects
-                    .get(index as usize)
-                    .is_some_and(|object| object.fill_paint.is_some())
+                FillProfile::required(
+                    scene
+                        .objects
+                        .get(index as usize)
+                        .and_then(|o| o.fill_paint.as_deref()),
+                )
             });
-        if !supported
-            && (painted
-                || self
+        if paint > supported
+            || (supported < FillProfile::Continuous
+                && self
                     .channel(scene, CompiledChannelKey::new(index, Property::Fill))
                     .iter()
                     .any(|track| track.continuous_paint))
@@ -523,7 +526,7 @@ pub(super) fn preflight_transaction_with_resources(
                 };
                 overlay
                     .paint_definitions
-                    .insert(index, object.fill_paint.is_some());
+                    .insert(index, FillProfile::required(object.fill_paint.as_deref()));
                 // Ordinary creations need no view-metadata shadow allocation.
                 // An explicit None still masks a former camera at a reused slot.
                 if object.view_color_profile.is_some()
@@ -559,7 +562,7 @@ pub(super) fn preflight_transaction_with_resources(
                     .objects
                     .insert(*id, ObjectOverlay::Removed { index });
                 overlay.remove_object_tracks(scene, index);
-                overlay.paint_definitions.insert(index, false);
+                overlay.paint_definitions.insert(index, FillProfile::Solid);
             }
             ExecutionPatch::ReorderObject { object, before } => {
                 if overlay.object_index(scene, *object).is_none() {
@@ -620,7 +623,10 @@ pub(super) fn preflight_transaction_with_resources(
                 overlay.require_paint_source(
                     scene,
                     index,
-                    crate::continuous_fill_content_supported(content) && spatial.is_none(),
+                    FillProfile::supported(
+                        crate::continuous_fill_content_supported(content),
+                        spatial.as_ref(),
+                    ),
                 )?;
                 overlay.objects.insert(
                     *object,
@@ -664,7 +670,14 @@ pub(super) fn preflight_transaction_with_resources(
                 let index = overlay
                     .object_index(scene, *object)
                     .expect("validated object");
-                overlay.require_paint_source(scene, index, next_spatial.is_none())?;
+                overlay.require_paint_source(
+                    scene,
+                    index,
+                    FillProfile::supported(
+                        overlay.supports_continuous_fill(scene, *object),
+                        next_spatial.as_ref(),
+                    ),
+                )?;
                 overlay.set_spatial(scene, *object, next_spatial);
             }
             ExecutionPatch::SetSpatialState {
@@ -682,7 +695,14 @@ pub(super) fn preflight_transaction_with_resources(
                         field: noon_core::ObjectStateField::Transform,
                     });
                 }
-                overlay.require_paint_source(scene, index, spatial.is_none())?;
+                overlay.require_paint_source(
+                    scene,
+                    index,
+                    FillProfile::supported(
+                        overlay.supports_continuous_fill(scene, *object),
+                        spatial.as_ref(),
+                    ),
+                )?;
                 let object_is_mesh = scene.compiled_object_is_mesh(index as usize);
                 if spatial.as_ref().is_some_and(|spatial| {
                     (spatial.draw_kind == crate::CompiledSpatialDrawKind::Mesh) != object_is_mesh
@@ -851,17 +871,18 @@ pub(super) fn preflight_transaction_with_resources(
                     Some(additions),
                     fill_paint.as_deref(),
                 )?;
-                let supported = overlay.supports_continuous_fill(scene, *object)
-                    && overlay.spatial(scene, *object).is_none();
-                if fill_paint.is_some() && !supported {
+                let required = FillProfile::required(fill_paint.as_deref());
+                let supported = FillProfile::supported(
+                    overlay.supports_continuous_fill(scene, *object),
+                    overlay.spatial(scene, *object).as_ref(),
+                );
+                if required > supported {
                     return Err(CompilePatchError::InvalidObjectState {
                         object: *object,
                         field: noon_core::ObjectStateField::Style,
                     });
                 }
-                overlay
-                    .paint_definitions
-                    .insert(index, fill_paint.is_some());
+                overlay.paint_definitions.insert(index, required);
             }
             ExecutionPatch::SetInset2DView { object, view } => {
                 if overlay.object_index(scene, *object).is_none() {

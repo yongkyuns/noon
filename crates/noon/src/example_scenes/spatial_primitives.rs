@@ -46,6 +46,20 @@ pub fn session() -> Result<crate::SceneExecution, String> {
         .map_err(|error| error.to_string())?;
     scene.add(&line).map_err(|error| error.to_string())?;
 
+    let arrow_geometry = crate::arrow_3d_mesh(
+        SemanticVec3::new(0.6, 1.55, 0.0),
+        SemanticVec3::new(2.0, 1.95, 0.3),
+        0.07,
+        0.45,
+        0.21,
+        24,
+    )
+    .map_err(|error| error.to_string())?;
+    let arrow = scene
+        .mesh(MeshOptions::new(arrow_geometry).with_style(opaque(Color::ORANGE)))
+        .map_err(|error| error.to_string())?;
+    scene.add(&arrow).map_err(|error| error.to_string())?;
+
     let triangle_geometry = crate::triangular_polyhedron_mesh(
         &[
             SemanticVec3::new(0.45, -1.0, 0.0),
@@ -489,7 +503,7 @@ mod tests {
     #[test]
     fn public_line_and_explicit_triangle_share_the_native_timeline() {
         let mut session = session().unwrap();
-        assert_eq!(session.session().frame().objects.len(), 14);
+        assert_eq!(session.session().frame().objects.len(), 15);
         assert_eq!(
             session
                 .session()

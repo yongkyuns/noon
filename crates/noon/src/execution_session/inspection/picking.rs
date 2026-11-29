@@ -1,11 +1,12 @@
 //! Read-only spatial pick data from a coherent renderer publication. Only effective
 //! mesh rows are retained, sharing the immutable resource allocations.
 
+use crate::execution_session::MeshSample;
 use std::sync::Arc;
 
 use noon_core::{
-    GeometryRef, GeometryResource, MeshBounds3D, MeshResource, ObjectId, SemanticCamera3D,
-    SemanticNodeId, SemanticProjection3D, SemanticVec3 as Vec3, SemanticWorldTransform3D, Vec2,
+    MeshBounds3D, ObjectId, SemanticCamera3D, SemanticNodeId, SemanticProjection3D,
+    SemanticVec3 as Vec3, SemanticWorldTransform3D, Vec2,
 };
 use noon_runtime::RendererPublication;
 
@@ -16,7 +17,7 @@ struct PickMesh {
     id: ObjectId,
     group: Option<SemanticNodeId>,
     world: SemanticWorldTransform3D,
-    mesh: Arc<MeshResource>,
+    mesh: MeshSample,
 }
 
 /// Derived spatial bounds updated from the same sparse changes as the renderer.
@@ -107,7 +108,7 @@ impl PartialEq for PickMesh {
         self.id == other.id
             && self.group == other.group
             && self.world == other.world
-            && Arc::ptr_eq(&self.mesh, &other.mesh)
+            && self.mesh == other.mesh
     }
 }
 
@@ -115,7 +116,7 @@ impl PickRow for PickMesh {
     type Bounds = MeshBounds3D;
 
     fn bounds(&self) -> Option<MeshBounds3D> {
-        mesh_world_bounds(&self.mesh, self.world)
+        mesh_world_bounds(self.mesh.conservative_bounds(), self.world)
     }
 
     fn join(a: MeshBounds3D, b: MeshBounds3D) -> MeshBounds3D {
@@ -135,10 +136,9 @@ impl PickRow for PickMesh {
 }
 
 pub(super) fn mesh_world_bounds(
-    mesh: &MeshResource,
+    bounds: MeshBounds3D,
     world: SemanticWorldTransform3D,
 ) -> Option<MeshBounds3D> {
-    let bounds = mesh.bounds();
     let mut world_bounds = None;
     for x in [bounds.min.x, bounds.max.x] {
         for y in [bounds.min.y, bounds.max.y] {
@@ -178,13 +178,12 @@ impl PickNode<PickMesh> {
         let Some(ray) = Ray::in_mesh(ray.origin, ray.direction, row.world) else {
             return;
         };
-        let bounds = row.mesh.bounds();
+        let bounds = row.mesh.conservative_bounds();
         if !ray.intersects_bounds(bounds.min, bounds.max, near, *best) {
             return;
         }
-        let positions = row.mesh.positions();
-        for indices in row.mesh.indices().as_chunks::<3>().0 {
-            let [a, b, c] = indices.map(|i| positions[i as usize]);
+        for indices in row.mesh.triangles() {
+            let [a, b, c] = indices.map(|i| row.mesh.position(i as usize));
             if let Some(depth) = ray
                 .triangle(a, b, c)
                 .filter(|depth| *depth >= near && *depth <= *best)
@@ -227,18 +226,15 @@ impl SpatialPickCache {
             {
                 return None;
             }
-            let GeometryRef::External(id) = row.content.geometry()? else {
-                return None;
-            };
-            let GeometryResource::Mesh(mesh) = resources.get(resources.current_handle(*id)?)?
-            else {
-                return None;
-            };
+            let geometry = frame.render_geometries[index]
+                .as_deref()
+                .or(row.content.geometry());
+            let mesh = MeshSample::resolve(geometry, frame.morph(index), resources)?;
             Some(PickMesh {
                 id: row.id,
                 group: publication.viewer_group(row.id),
                 world: spatial.world,
-                mesh: Arc::clone(mesh),
+                mesh,
             })
         };
         let changes = publication.changes();
@@ -410,7 +406,7 @@ mod tests {
     #[test]
     fn spatial_bounds_update_keeps_the_displayed_subtrees() {
         let mesh = Arc::new(
-            MeshResource::new(
+            noon_core::MeshResource::new(
                 vec![
                     Vec3::ZERO,
                     Vec3::new(1.0, 0.0, 0.0),
@@ -428,7 +424,7 @@ mod tests {
                 translation: Vec3::new(x, 0.0, 0.0),
                 ..SemanticWorldTransform3D::IDENTITY
             },
-            mesh: Arc::clone(&mesh),
+            mesh: MeshSample::Static(mesh.clone()),
         };
         let left = PickNode::update(None, 4, 0, Some(row(1, 0.0))).unwrap();
         let displayed = PickNode::update(Some(&left), 4, 3, Some(row(2, 7.0))).unwrap();

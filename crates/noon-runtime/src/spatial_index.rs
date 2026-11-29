@@ -553,7 +553,7 @@ fn geometry_local_bounds(geometry: &GeometryRef) -> Option<Rect> {
         }
         GeometryRef::Line { start, end } => Rect::from_points([*start, *end]),
         GeometryRef::VectorPath(path) => vector_path_bounds(path),
-        GeometryRef::External(_) => None,
+        GeometryRef::External(_) | GeometryRef::MeshMorph(_) => None,
     }
 }
 

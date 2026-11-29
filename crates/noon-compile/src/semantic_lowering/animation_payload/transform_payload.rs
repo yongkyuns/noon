@@ -135,14 +135,45 @@ pub fn validate_semantic_transform_to_payload(
         })?;
     let options = resolve_transform_animation_options(AnimationDefaults::MANIM, options, options)
         .map_err(SemanticTransformToPayloadError::Options)?;
-    validate_transform_payload_shape(source, target_object, options).map_err(Into::into)
+    validate_transform_payload_shape(store, source, target_object, options).map_err(Into::into)
 }
 
 pub(super) fn validate_transform_payload_shape(
+    store: &SemanticStore,
     source: &noon_core::SemanticObjectState,
     target: &noon_core::SemanticObjectState,
     options: ResolvedAnimationOptions,
 ) -> Result<(), TransformPayloadValidationIssue> {
+    if options.remover || options.introducer {
+        return Err(TransformPayloadValidationIssue::Lifecycle {
+            remover: options.remover,
+            introducer: options.introducer,
+        });
+    }
+    if let Some([left, right]) = mesh_endpoints(store, source, target) {
+        if options.path_arc.abs() >= MANIM_STRAIGHT_PATH_ARC_THRESHOLD {
+            return Err(TransformPayloadValidationIssue::PathArcPayload);
+        }
+        if source.style != target.style
+            || source.spatial_properties() != target.spatial_properties()
+            || source.z_index() != target.z_index()
+            || !matches!(source.style.fill, Some(noon_core::SemanticPaint::Solid(c)) if c.alpha == 1.)
+            || source.style.object_opacity != 1.
+            || (source.style.stroke.is_some()
+                && left.cairo_appearance().is_none()
+                && source.style.stroke_width > 0.)
+            || source.style.fill_opacity != 1.
+        {
+            return Err(TransformPayloadValidationIssue::StyleChange);
+        }
+        if !source.signal_bindings().is_empty() || !target.signal_bindings().is_empty() {
+            return Err(TransformPayloadValidationIssue::BindingChange);
+        }
+        if !noon_core::MeshMorph::compatible(left, right) {
+            return Err(TransformPayloadValidationIssue::ContentChange);
+        }
+        return Ok(());
+    }
     let source_rotation =
         source
             .transform
@@ -157,12 +188,6 @@ pub(super) fn validate_transform_payload_shape(
             .ok_or(TransformPayloadValidationIssue::DepthChange(
                 SemanticAffineAnimationField::RotationZ,
             ))?;
-    if options.remover || options.introducer {
-        return Err(TransformPayloadValidationIssue::Lifecycle {
-            remover: options.remover,
-            introducer: options.introducer,
-        });
-    }
     if source.content != target.content && !is_supported_content_morph(source, target) {
         return Err(TransformPayloadValidationIssue::ContentChange);
     }
@@ -217,4 +242,21 @@ pub(super) fn is_supported_content_morph(
         ) | (Some(StoredGeometry::Resource(_)), Some(_))
             | (Some(_), Some(StoredGeometry::Resource(_)))
     )
+}
+
+pub(super) fn mesh_endpoints<'a>(
+    store: &'a SemanticStore,
+    source: &noon_core::SemanticObjectState,
+    target: &noon_core::SemanticObjectState,
+) -> Option<[&'a noon_core::MeshResource; 2]> {
+    let mesh = |state: &noon_core::SemanticObjectState| {
+        let noon_core::StoredGeometry::Resource(handle) = state.content.geometry()? else {
+            return None;
+        };
+        match store.geometry_resources().get(handle)? {
+            noon_core::GeometryResource::Mesh(mesh) => Some(mesh.as_ref()),
+            _ => None,
+        }
+    };
+    Some([mesh(source)?, mesh(target)?])
 }

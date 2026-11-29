@@ -239,6 +239,47 @@ class _SketchLine3D(Line3D, _compat.Group):
     """The mesh and retained outline share one semantic family."""
 
 
+class Arrow3D(_Mesh3D):
+    """An opaque cylindrical shaft and conical tip, measured in scene units."""
+
+    def __init__(self, start=(-1, 0, 0), end=(1, 0, 0), thickness=0.02, height=0.3,
+                 base_radius=0.08, color=_base.WHITE, resolution=24, *, point_lit=False):
+        from _noon_spatial import _bulk, _vector
+
+        mesh = _Mesh3D._solid(
+            "arrow3D", (_bulk(_vector(start)), _bulk(_vector(end)), float(thickness),
+                        float(height), float(base_radius), _sample_count(resolution, "Arrow3D")),
+            {"color": _color(color), "point_lit": point_lit},
+        )
+        _take_mesh(self, mesh)
+
+
+class SurfaceMesh(_Mesh3D):
+    """A snapshot of U/V lines on the surface, with independent density and stroke."""
+
+    def __init__(self, surface, resolution=(21, 11), stroke_color=_base.GREY_A,
+                 stroke_width=1, normal_nudge=0.01):
+        from _noon_spatial import _bulk
+        if not isinstance(surface, _Mesh3D):
+            raise TypeError("SurfaceMesh requires a sampled surface")
+        u, v = _grid_resolution(resolution, "SurfaceMesh")
+        color = _as_color("stroke_color", stroke_color)
+        args = (u, v, _bulk((color.red, color.green, color.blue, color.alpha)),
+                _manim_stroke_width(stroke_width), float(normal_nudge))
+        family = getattr(surface, "_semantic_family_handle", None)
+        if family is None:
+            handle = surface._semantic_handle
+            context = _path_authoring_context(surface)
+            method = "meshSurfaceGridOptions"
+        else:
+            handle = family
+            context = _group_target_context(surface)
+            method = "familySurfaceGridOptions"
+        candidate = (engine_call(handle.surfaceGridOptions, *args) if context is None
+                     else engine_call(getattr(context, method), handle, *args))
+        self._attach_mesh_candidate(candidate, context)
+
+
 class Surface(_Mesh3D, _compat.Group):
     """Sampled surface; callback values feed Rust-owned UV topology.
 
@@ -350,6 +391,37 @@ class Surface(_Mesh3D, _compat.Group):
             candidate.free()
             raise
         _attach_mesh_family(self, candidate, context)
+
+    def set_fill_by_value(self, axes, colorscale=None, axis=2):
+        """Color each UV face by its perimeter midpoint in the supplied axes."""
+        from _manim_plotting import ThreeDAxes, _owned
+        from _noon_spatial import _bulk
+
+        if colorscale is None:
+            return self
+        if not isinstance(axes, ThreeDAxes):
+            raise TypeError("axes must be a ThreeDAxes")
+        if isinstance(axis, bool) or not 0 <= _index(axis) <= 2:
+            raise ValueError("axis must be 0, 1, or 2")
+        values = tuple(colorscale)
+        pivots = ()
+        if values and isinstance(values[0], (tuple, list)) and len(values[0]) == 2:
+            if not all(isinstance(item, (tuple, list)) and len(item) == 2 for item in values):
+                raise ValueError("each color stop requires a color and pivot")
+            values, pivots = zip(*values)
+        colors = [_as_color("surface color", value) for value in values]
+        rgba = _bulk(v for c in colors for v in (c.red, c.green, c.blue, c.alpha))
+        pivots = _bulk(pivots)
+        family = getattr(self, "_semantic_family_handle", None)
+        target = self._semantic_handle if family is None else family
+        context = _path_authoring_context(self) if family is None else _group_target_context(self)
+        with _owned(axes._coordinate_frame()) as frame:
+            if context is None:
+                engine_call(target.setFillByValue, frame, _index(axis), rgba, pivots)
+            else:
+                method = context.setMeshSurfaceFillByValue if family is None else context.setSurfaceFillByValue
+                engine_call(method, target, frame, _index(axis), rgba, pivots)
+        return self
 
     def set_fill_by_checkerboard(self, *colors, opacity=1):
         from _noon_spatial import _bulk
@@ -721,4 +793,4 @@ def _angular_sweep(name, value):
     return values
 
 
-__all__ = ["Cone", "Cube", "Cylinder", "Dot3D", "Line3D", "Prism", "Sphere", "Surface", "Torus"]
+__all__ = ["Arrow3D", "Cone", "Cube", "Cylinder", "Dot3D", "Line3D", "Prism", "Sphere", "Surface", "SurfaceMesh", "Torus"]

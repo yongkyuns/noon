@@ -524,11 +524,14 @@ impl SurfaceGrid {
             Some(self.normals.clone()),
             self.indices.clone(),
         )
+        .and_then(|mesh| mesh.with_grid_cells(self.plan.resolution().map(|n| n as u32)))
         .map_err(Into::into)
     }
 
     pub fn into_mesh_resource(self) -> Result<MeshResource, SurfaceError> {
-        MeshResource::new(self.positions, Some(self.normals), self.indices).map_err(Into::into)
+        MeshResource::new(self.positions, Some(self.normals), self.indices)?
+            .with_grid_cells(self.plan.resolution().map(|n| n as u32))
+            .map_err(Into::into)
     }
 
     /// Iterate in Cairo-compatible u-outer/v-inner order.
@@ -601,6 +604,59 @@ pub(crate) fn grid_indices(resolution: [usize; 2]) -> Result<Vec<u32>, SurfaceEr
         }
     }
     Ok(indices)
+}
+
+/// Sample the perimeter midpoint of a four-corner surface cell in world coordinates.
+pub fn surface_perimeter_midpoint(
+    corners: &[SemanticVec3; 4],
+    controls: Option<[[SemanticVec3; 2]; 4]>,
+    world: noon_core::SemanticWorldTransform3D,
+) -> Option<SemanticVec3> {
+    let mut curves = [[SemanticVec3::ZERO; 4]; 4];
+    let mut lengths = [0.0; 4];
+    let distance = |a: SemanticVec3, b: SemanticVec3| (a.x - b.x).hypot(a.y - b.y).hypot(a.z - b.z);
+    for i in 0..4 {
+        let from = world.transform_point(corners[i])?;
+        let to = world.transform_point(corners[(i + 1) % 4])?;
+        if let Some(edges) = controls {
+            curves[i] = [
+                from,
+                world.transform_point(edges[i][0])?,
+                world.transform_point(edges[i][1])?,
+                to,
+            ];
+            let mut previous = from;
+            for j in 1..crate::MANIM_LENGTH_SAMPLE_POINTS {
+                let t = j as f64 / (crate::MANIM_LENGTH_SAMPLE_POINTS - 1) as f64;
+                let next = crate::cubic_bezier_point_f64(curves[i], t);
+                lengths[i] += distance(previous, next);
+                previous = next;
+            }
+        } else {
+            curves[i] = [from, from, to, to];
+            lengths[i] = distance(from, to);
+        }
+    }
+    let mut remaining = lengths.iter().sum::<f64>() * 0.5;
+    if !remaining.is_finite() {
+        return None;
+    }
+    for (curve, length) in curves.into_iter().zip(lengths) {
+        if length > 0.0 && remaining <= length {
+            let t = remaining / length;
+            return Some(if controls.is_some() {
+                crate::cubic_bezier_point_f64(curve, t)
+            } else {
+                SemanticVec3::new(
+                    (1.0 - t) * curve[0].x + t * curve[3].x,
+                    (1.0 - t) * curve[0].y + t * curve[3].y,
+                    (1.0 - t) * curve[0].z + t * curve[3].z,
+                )
+            });
+        }
+        remaining -= length;
+    }
+    Some(curves[0][0])
 }
 
 pub(crate) fn normalize(value: SemanticVec3) -> Option<SemanticVec3> {

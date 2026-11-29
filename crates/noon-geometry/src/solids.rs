@@ -122,13 +122,7 @@ pub fn cylinder_parts_range(
     positive(height)?;
     check_segments(segments)?;
     validate_angle_range(angle_range)?;
-    let side = UvSurfacePlan::new(angle_range, [0.0, height], [segments, 1])?
-        .sample(|angle, z| {
-            let (sin, cos) = angle.sin_cos();
-            let normal = SemanticVec3::new(cos, sin, 0.0);
-            SurfaceSample::with_normal(SemanticVec3::new(radius * cos, radius * sin, z), normal)
-        })?
-        .into_mesh_resource()?;
+    let side = axial_strip(angle_range, segments, [0.0, radius], [height, radius])?;
     let mut parts = Vec::with_capacity(if show_ends { 3 } else { 1 });
     parts.push(side);
     if show_ends {
@@ -180,24 +174,84 @@ pub fn cone_parts_range(
     positive(height)?;
     check_segments(segments)?;
     validate_angle_range(angle_range)?;
-    let side = UvSurfacePlan::new(angle_range, [0.0, height], [segments, 1])?
-        .sample(|angle, z| {
-            let fraction = (1.0 - z / height).max(0.0);
-            let (sin, cos) = angle.sin_cos();
-            let normal = normalize(SemanticVec3::new(height * cos, height * sin, radius))
-                .unwrap_or(SemanticVec3::new(0.0, 0.0, 1.0));
-            SurfaceSample::with_normal(
-                SemanticVec3::new(radius * fraction * cos, radius * fraction * sin, z),
-                normal,
-            )
-        })?
-        .into_mesh_resource()?;
+    let side = axial_strip(angle_range, segments, [0.0, radius], [height, 0.0])?;
     let mut parts = Vec::with_capacity(if show_base { 2 } else { 1 });
     parts.push(side);
     if show_base {
         parts.push(cap_mesh(radius, 0.0, segments, -1.0)?);
     }
     Ok(parts)
+}
+
+/// Revolve one straight segment of the (height, radius) profile. Each strip
+/// owns its edge normals, so a hard shoulder stays sharp under lighting.
+fn axial_strip(
+    angles: [f64; 2],
+    segments: usize,
+    [z0, r0]: [f64; 2],
+    [z1, r1]: [f64; 2],
+) -> Result<MeshResource, SurfaceError> {
+    let normal = normalize(SemanticVec3::new(z1 - z0, 0.0, r0 - r1))
+        .ok_or(SurfaceError::DegenerateNormal)?;
+    UvSurfacePlan::new(angles, [0.0, 1.0], [segments, 1])?
+        .sample(|angle, v| {
+            let (z, r) = if v == 0.0 { (z0, r0) } else { (z1, r1) };
+            let (sin, cos) = angle.sin_cos();
+            SurfaceSample::with_normal(
+                SemanticVec3::new(r * cos, r * sin, z),
+                SemanticVec3::new(normal.x * cos, normal.x * sin, normal.z),
+            )
+        })?
+        .into_mesh_resource()
+}
+
+/// One closed indexed mesh with a cylindrical shaft, annular shoulder and
+/// conical head. The tip is exactly at the authored end of the arrow.
+pub fn arrow_3d_mesh(
+    start: SemanticVec3,
+    end: SemanticVec3,
+    thickness: f64,
+    height: f64,
+    base_radius: f64,
+    segments: usize,
+) -> Result<MeshResource, SurfaceError> {
+    let (axis, length) = crate::line_3d_axis(start, end)?;
+    positive(thickness)?;
+    positive(height)?;
+    positive(base_radius)?;
+    check_segments(segments)?;
+    if height > length {
+        return Err(SurfaceError::InvalidRange);
+    }
+    let angles = [0.0, std::f64::consts::TAU];
+    let shoulder = length - height;
+    let mut mesh = MeshBuilder::default();
+    if shoulder > 0.0 {
+        mesh.add_cap(thickness, 0.0, segments, -1.0)?;
+        mesh.append(&axial_strip(
+            angles,
+            segments,
+            [0.0, thickness],
+            [shoulder, thickness],
+        )?)?;
+        if thickness != base_radius {
+            mesh.append(&axial_strip(
+                angles,
+                segments,
+                [shoulder, thickness],
+                [shoulder, base_radius],
+            )?)?;
+        }
+    } else {
+        mesh.add_cap(base_radius, 0.0, segments, -1.0)?;
+    }
+    mesh.append(&axial_strip(
+        angles,
+        segments,
+        [shoulder, base_radius],
+        [length, 0.0],
+    )?)?;
+    crate::mesh_helpers::place_endpoint_mesh(mesh.finish()?, start, axis)
 }
 
 /// Rectangular prism with flat-shaded, independently indexed faces.
@@ -530,6 +584,25 @@ fn scale(value: SemanticVec3, factor: f64) -> SemanticVec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrow_endpoints_and_shoulder_have_the_authored_positions_and_normals() {
+        let start = SemanticVec3::new(1.0, -3.0, 2.0);
+        let end = SemanticVec3::new(1.0, -3.0, -2.0);
+        let mesh = arrow_3d_mesh(start, end, 0.1, 1.0, 0.3, 16).unwrap();
+        let mut radii = Vec::new();
+        for (p, n) in mesh.positions().iter().zip(mesh.normals().unwrap()) {
+            if (p.z + 1.0).abs() < 1e-12 && n.z > 0.99 {
+                radii.push((p.x - start.x).hypot(p.y - start.y));
+            }
+        }
+        assert!(radii.iter().any(|r| (r - 0.1).abs() < 1e-12));
+        assert!(radii.iter().any(|r| (r - 0.3).abs() < 1e-12));
+        assert_eq!(mesh.bounds().min.z, end.z);
+        assert_eq!(mesh.bounds().max.z, start.z);
+        assert!(arrow_3d_mesh(start, end, 0.1, 4.0, 0.3, 16).is_ok());
+        assert!(arrow_3d_mesh(start, end, 0.1, 4.1, 0.3, 16).is_err());
+    }
 
     fn triangle_normal(mesh: &MeshResource, triangle: usize) -> SemanticVec3 {
         let i = &mesh.indices()[triangle * 3..triangle * 3 + 3];

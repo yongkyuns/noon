@@ -111,6 +111,10 @@ pub struct ManimThreeDAxesFrame {
 }
 
 impl ManimThreeDAxesFrame {
+    pub fn range(&self, axis: usize) -> Option<[f64; 3]> {
+        self.ranges.get(axis).copied()
+    }
+
     fn from_axes(
         axes: [&Mobject; 3],
         effective_worlds: Option<[SemanticWorldTransform3D; 3]>,
@@ -409,9 +413,7 @@ impl ManimThreeDAxes {
                     store,
                     axis_target,
                     |store, node, _| {
-                        crate::spatial_authoring::effective_world_or_authored(
-                            execution, store, node,
-                        )
+                        crate::spatial_authoring::effective_pose_or_authored(execution, store, node)
                     },
                 )?
             } else {

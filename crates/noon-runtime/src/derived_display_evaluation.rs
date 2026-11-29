@@ -549,7 +549,7 @@ mod tests {
                 },
                 timing: TrackTiming::new(0.0, 2.0, RateFunction::Linear),
                 time_map: CompositionTimeMap::identity(),
-                transform_geometry_plan: Some(TransformGeometryPlan::PathPair {
+                transform_geometry_plan: Some(TransformGeometryPlan::Paired {
                     geometry: prepared,
                     render_frame: None,
                     prestart_geometry: None,

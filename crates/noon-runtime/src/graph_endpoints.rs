@@ -453,9 +453,10 @@ fn segment_axis(geometry: &GeometryRef) -> Option<(&Vec2, &Vec2)> {
             };
             Some((start, end))
         }
-        GeometryRef::Circle { .. } | GeometryRef::Rectangle { .. } | GeometryRef::External(_) => {
-            None
-        }
+        GeometryRef::Circle { .. }
+        | GeometryRef::Rectangle { .. }
+        | GeometryRef::External(_)
+        | GeometryRef::MeshMorph(_) => None,
     }
 }
 

@@ -233,9 +233,9 @@ fn lower_matched_occurrence(
         target.content = source_member.content;
     }
 
-    validate_affine_payload(&source, &target, activation.options).map_err(|issue| {
-        matching_payload_error(activation, source_member.node, target_node, issue)
-    })?;
+    validate_affine_payload(prepared.store(), &source, &target, activation.options).map_err(
+        |issue| matching_payload_error(activation, source_member.node, target_node, issue),
+    )?;
     let channels = lower_transform_channels(
         prepared.store(),
         &source,

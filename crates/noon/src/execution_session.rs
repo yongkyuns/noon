@@ -32,6 +32,8 @@ mod picking;
 pub use feedback::{FeedbackTarget, FeedbackTargets};
 pub use picking::{PointerFillOutcome, PointerFillQuery, PointerFillUnsupported};
 mod interactions;
+mod mesh_sample;
+pub(crate) use mesh_sample::MeshSample;
 mod maintenance;
 #[cfg(test)]
 mod maintenance_tests;

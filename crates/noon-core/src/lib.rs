@@ -475,6 +475,8 @@ pub enum GeometryRef {
     /// Immutable path data shared by compiled/runtime rows and resource leases.
     VectorPath(std::sync::Arc<VectorPath>),
     External(GeometryId),
+    /// Prepared spatial draw geometry, shared by every sample of a mesh transform.
+    MeshMorph(std::sync::Arc<MeshMorph>),
 }
 
 impl GeometryRef {
@@ -486,7 +488,7 @@ impl GeometryRef {
             Self::Rectangle { size } => point(*size),
             Self::Line { start, end } => point(*start) && point(*end),
             Self::VectorPath(path) => path.is_finite(),
-            Self::External(_) => true,
+            Self::External(_) | Self::MeshMorph(_) => true,
         }
     }
 
@@ -524,7 +526,7 @@ impl GeometryRef {
             }
             Self::Line { start, end } => Rect::from_points([*start, *end]),
             Self::VectorPath(path) => path.conservative_bounds(),
-            Self::External(_) => None,
+            Self::External(_) | Self::MeshMorph(_) => None,
         }
     }
 
@@ -545,7 +547,7 @@ impl GeometryRef {
                 ];
                 Rect::from_points(corners.map(|point| transform.transform_point(point)))
             }
-            Self::External(_) => None,
+            Self::External(_) | Self::MeshMorph(_) => None,
         }
     }
 }

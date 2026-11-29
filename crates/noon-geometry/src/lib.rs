@@ -26,22 +26,26 @@ mod reverse;
 mod smoothing;
 mod solids;
 mod surface;
+mod surface_wire;
 pub use reverse::reverse_path;
 pub use smoothing::{
     change_path_anchor_mode, change_path_anchor_mode_with_boundary, smooth_curve_handles,
     SplineBoundary,
 };
+pub use surface_wire::surface_wire_mesh;
+mod transparency;
+pub use transparency::{TrianglePartition, TrianglePiece};
 mod mesh_helpers;
 pub use mesh_helpers::{line_3d_axis, line_3d_mesh, triangular_polyhedron_mesh};
 
 pub use solids::{
-    cone_mesh, cone_mesh_range, cone_parts, cone_parts_range, cube_mesh, cylinder_mesh,
-    cylinder_mesh_range, cylinder_parts, cylinder_parts_range, prism_faces, prism_faces_cairo,
-    prism_mesh, sphere_mesh, sphere_mesh_range, surface_mesh, torus_mesh,
+    arrow_3d_mesh, cone_mesh, cone_mesh_range, cone_parts, cone_parts_range, cube_mesh,
+    cylinder_mesh, cylinder_mesh_range, cylinder_parts, cylinder_parts_range, prism_faces,
+    prism_faces_cairo, prism_mesh, sphere_mesh, sphere_mesh_range, surface_mesh, torus_mesh,
 };
 pub use surface::{
-    CairoSurfaceAppearance, CairoSurfaceCoordinates, CairoSurfaceGrid, SurfaceCell,
-    SurfaceCoordinates, SurfaceError, SurfaceGrid, SurfaceSample, UvSurfacePlan,
+    surface_perimeter_midpoint, CairoSurfaceAppearance, CairoSurfaceCoordinates, CairoSurfaceGrid,
+    SurfaceCell, SurfaceCoordinates, SurfaceError, SurfaceGrid, SurfaceSample, UvSurfacePlan,
     CAIRO_SURFACE_HANDLE_SCALE, MAX_CAIRO_SURFACE_SAMPLES, MAX_SURFACE_CELLS, MAX_SURFACE_VERTICES,
 };
 mod tessellation;
