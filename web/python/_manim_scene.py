@@ -2225,7 +2225,7 @@ def _canonical_family_reveal_animation(scene: _base.Scene, animation: object):
     if type(animation) not in (_base.Create, _base.Uncreate):
         return None
     family = getattr(animation, "target", None)
-    if not isinstance(family, (_compat.Group, _compat.VGroup)):
+    if not _compat._is_shared_family(family):
         return None
     leaves = _compat._leaf_mobjects(family)
     if not leaves:
@@ -2237,10 +2237,6 @@ def _canonical_family_reveal_animation(scene: _base.Scene, animation: object):
     ):
         raise NotImplementedError(
             "canonical family Create/Uncreate requires typed ordinary leaves"
-        )
-    if getattr(family, "_semantic_family_handle", None) is None:
-        raise NotImplementedError(
-            "canonical family Create/Uncreate requires a shared family handle"
         )
     reverse = type(animation) is _base.Uncreate
     if not reverse and any(member._scene is not None for member in leaves):

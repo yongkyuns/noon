@@ -18,6 +18,7 @@ struct PickMesh {
     group: Option<SemanticNodeId>,
     world: SemanticWorldTransform3D,
     mesh: MeshSample,
+    reveal: f32,
 }
 
 /// Derived spatial bounds updated from the same sparse changes as the renderer.
@@ -108,6 +109,7 @@ impl PartialEq for PickMesh {
         self.id == other.id
             && self.group == other.group
             && self.world == other.world
+            && self.reveal == other.reveal
             && self.mesh == other.mesh
     }
 }
@@ -184,10 +186,22 @@ impl PickNode<PickMesh> {
         }
         for indices in row.mesh.triangles() {
             let [a, b, c] = indices.map(|i| row.mesh.position(i as usize));
-            if let Some(depth) = ray
-                .triangle(a, b, c)
-                .filter(|depth| *depth >= near && *depth <= *best)
-            {
+            if let Some((depth, u, v)) = ray.triangle(a, b, c) {
+                if depth < near || depth > *best {
+                    continue;
+                }
+                if row.reveal < 1.0 {
+                    let MeshSample::Static(mesh) = &row.mesh else {
+                        continue;
+                    };
+                    let Some([cols, rows]) = mesh.grid_cells() else {
+                        continue;
+                    };
+                    let [a, b, c] = indices.map(|i| f64::from(i / (rows + 1)));
+                    if a + u * (b - a) + v * (c - a) > f64::from(row.reveal * cols as f32) {
+                        continue;
+                    }
+                }
                 *best = depth;
                 *target = Some((row.id, row.group));
             }
@@ -219,7 +233,8 @@ impl SpatialPickCache {
             let row = frame.objects.get(index)?;
             let spatial = row.spatial.as_deref()?;
             if !frame.is_drawable(index)
-                || spatial.draw_kind != noon_compile::CompiledSpatialDrawKind::Mesh
+                || !spatial.draw_kind.is_mesh()
+                || frame.reveal(index) <= 0.0
                 || row.appearance <= 0.0
                 || row.style.opacity <= 0.0
                 || !row.style.fill.is_some_and(|fill| fill.alpha > 0.0)
@@ -235,6 +250,7 @@ impl SpatialPickCache {
                 group: publication.viewer_group(row.id),
                 world: spatial.world,
                 mesh,
+                reveal: frame.reveal(index),
             })
         };
         let changes = publication.changes();
@@ -366,7 +382,7 @@ impl Ray {
         true
     }
 
-    fn triangle(&self, a: Vec3, b: Vec3, c: Vec3) -> Option<f64> {
+    fn triangle(&self, a: Vec3, b: Vec3, c: Vec3) -> Option<(f64, f64, f64)> {
         let ab = sub(b, a);
         let ac = sub(c, a);
         let p = cross(self.direction, ac);
@@ -378,7 +394,8 @@ impl Ray {
         let u = dot(offset, p) / determinant;
         let q = cross(offset, ab);
         let v = dot(self.direction, q) / determinant;
-        ((0.0..=1.0).contains(&u) && v >= 0.0 && u + v <= 1.0).then(|| dot(ac, q) / determinant)
+        ((0.0..=1.0).contains(&u) && v >= 0.0 && u + v <= 1.0)
+            .then(|| (dot(ac, q) / determinant, u, v))
     }
 }
 
@@ -425,6 +442,7 @@ mod tests {
                 ..SemanticWorldTransform3D::IDENTITY
             },
             mesh: MeshSample::Static(mesh.clone()),
+            reveal: 1.0,
         };
         let left = PickNode::update(None, 4, 0, Some(row(1, 0.0))).unwrap();
         let displayed = PickNode::update(Some(&left), 4, 3, Some(row(2, 7.0))).unwrap();

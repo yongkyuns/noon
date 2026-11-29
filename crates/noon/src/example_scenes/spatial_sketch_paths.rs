@@ -1,57 +1,11 @@
 //! Native Rust counterpart of the 3D sketch path demo.
 use crate::{
-    AnimationCompositionRequest as Animation, AnimationOptions, Color, ContinuationEffects,
-    ContinuationScene, ContinuationStep, LiveContinuation, LiveProgram, Mobject, RateFunction,
-    Scene, ScriptError, SemanticAnimationCompositionKind, SemanticStyle, SemanticVec3,
-    SemanticWorldTransform3D, StyleUpdate, Vec2, VectorPath,
+    Color, LiveProgram, Scene, ScriptError, SemanticStyle, SemanticVec3, SemanticWorldTransform3D,
+    StyleUpdate, Vec2, VectorPath,
 };
 use noon_core::{ManimCamera3DProfile, SemanticRotation3D};
 
-pub struct SketchPathOrbit {
-    camera: Mobject,
-    endpoint: ManimCamera3DProfile,
-    paths: [Mobject; 2],
-    step: u8,
-}
-
-impl LiveContinuation for SketchPathOrbit {
-    const EFFECTS: ContinuationEffects = ContinuationEffects::SceneOnly;
-    type Error = ScriptError;
-
-    fn resume(&mut self, scene: &mut ContinuationScene) -> Result<ContinuationStep, ScriptError> {
-        let segment = match self.step {
-            0 => {
-                let options = AnimationOptions::new();
-                scene.live().declare_and_activate_composition(
-                    &Animation::Composition {
-                        kind: SemanticAnimationCompositionKind::Parallel,
-                        children: vec![
-                            Animation::CameraProfile {
-                                target: &self.camera,
-                                profile: self.endpoint,
-                                options,
-                            },
-                            Animation::Create {
-                                target: &self.paths[0],
-                                options,
-                            },
-                            Animation::Create {
-                                target: &self.paths[1],
-                                options,
-                            },
-                        ],
-                        options,
-                    },
-                    options.run_time(2.6).rate_func(RateFunction::Linear),
-                )?
-            }
-            1 => scene.live().wait_segment(0.4)?,
-            _ => return Ok(ContinuationStep::Finished),
-        };
-        self.step += 1;
-        Ok(ContinuationStep::Await(segment))
-    }
-}
+pub use super::surface_create::CreateOrbit as SketchPathOrbit;
 
 pub fn program() -> Result<LiveProgram<SketchPathOrbit>, ScriptError> {
     let mut scene = Scene::new();
@@ -121,16 +75,16 @@ pub fn program() -> Result<LiveProgram<SketchPathOrbit>, ScriptError> {
         },
     )?;
     scene.add(&occluder)?;
-    Ok(scene.into_live_program(SketchPathOrbit {
+    SketchPathOrbit::program(
+        scene,
         camera,
-        endpoint: ManimCamera3DProfile {
+        ManimCamera3DProfile {
             phi: 0.85,
             theta: -0.6,
             ..start
         },
-        paths: [panel, curve],
-        step: 0,
-    })?)
+        vec![panel, curve],
+    )
 }
 
 #[cfg(all(test, feature = "prepared-prefix"))]

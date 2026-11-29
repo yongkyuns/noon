@@ -942,14 +942,19 @@ pub(super) struct LoweredObjectState {
 }
 
 pub(super) fn object_has_mesh_content(state: &SemanticObjectState, store: &SemanticStore) -> bool {
-    match state.content {
-        noon_core::SemanticObjectContent::Geometry(noon_core::StoredGeometry::Resource(handle)) => {
-            matches!(
-                store.geometry_resources().get(handle),
-                Some(noon_core::GeometryResource::Mesh(_))
-            )
-        }
-        _ => false,
+    mesh_content(state, store).is_some()
+}
+
+pub(super) fn mesh_content<'a>(
+    state: &SemanticObjectState,
+    store: &'a SemanticStore,
+) -> Option<&'a noon_core::MeshResource> {
+    let noon_core::StoredGeometry::Resource(handle) = state.content.geometry()? else {
+        return None;
+    };
+    match store.geometry_resources().get(handle)? {
+        noon_core::GeometryResource::Mesh(mesh) => Some(mesh),
+        _ => None,
     }
 }
 
@@ -1087,7 +1092,8 @@ pub(super) fn lower_object_state(
     state: &SemanticObjectState,
     store: &SemanticStore,
 ) -> Result<LoweredObjectState, SemanticLoweringError> {
-    let mesh_content = object_has_mesh_content(state, store);
+    let mesh = mesh_content(state, store);
+    let mesh_content = mesh.is_some();
     if !state.world_path_style_is_supported(store.geometry_resources()) {
         return Err(SemanticLoweringError::UnsupportedWorldPathStyle { node: semantic_id });
     }
@@ -1141,11 +1147,10 @@ pub(super) fn lower_object_state(
             material: state.spatial_material(),
             point_light: is_point_light,
             composition_domain: domain,
-            draw_kind: if mesh_content {
-                crate::CompiledSpatialDrawKind::Mesh
-            } else {
-                crate::CompiledSpatialDrawKind::Planar
-            },
+            draw_kind: mesh.map_or(
+                crate::CompiledSpatialDrawKind::Planar,
+                crate::CompiledSpatialDrawKind::for_mesh,
+            ),
             spatial_anchor_family: state.spatial_anchor_family(),
             fixed_orientation_center: None,
             cairo_path_appearance: state.cairo_path_appearance().map(|appearance| {

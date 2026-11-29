@@ -76,6 +76,7 @@ pub enum SpatialPrepareError {
     MissingCairoAppearance(usize),
     SpatialPath(SpatialPathError),
     InvalidMeshMorph(usize),
+    InvalidSurfaceReveal(usize),
     BufferLimit,
     StalePublication,
 }
@@ -130,6 +131,7 @@ struct Draw {
     transparent: bool,
     morph: Option<(Arc<noon_core::MeshMorph>, MorphBuffers)>,
     textured: bool,
+    reveal_indices: Option<u32>,
     center: SemanticVec3,
     stroke: Option<Instance>,
 }
@@ -151,6 +153,7 @@ struct StagedDraw {
     transparent: bool,
     morph: Option<Arc<noon_core::MeshMorph>>,
     textured: bool,
+    reveal_indices: Option<u32>,
     center: SemanticVec3,
     stroke: Option<Instance>,
 }
@@ -405,7 +408,7 @@ impl SpatialGpuState {
                             SpatialPathError::UnsupportedGeometry,
                         ));
                     }
-                    if spatial.draw_kind == noon_compile::CompiledSpatialDrawKind::Mesh
+                    if spatial.draw_kind.is_mesh()
                         && spatial.composition_domain
                             != noon_core::SemanticSpatialCompositionDomain::World
                     {
@@ -444,9 +447,7 @@ impl SpatialGpuState {
                         )
                         .ok_or(SpatialPrepareError::InvalidCamera)?;
                         cameras.insert(index, camera);
-                    } else if object.draw_enabled
-                        && spatial.draw_kind == noon_compile::CompiledSpatialDrawKind::Mesh
-                    {
+                    } else if object.draw_enabled && spatial.draw_kind.is_mesh() {
                         let Some(GeometryRef::External(id)) = object.content.geometry() else {
                             return Err(SpatialPrepareError::MissingMesh(index));
                         };
@@ -562,6 +563,26 @@ impl SpatialGpuState {
                                 pen.normals[2][3] = frame.morph(index);
                             }
                         }
+                        let reveal = frame.reveal(index);
+                        let reveal_indices = if reveal == 1.0 {
+                            None
+                        } else {
+                            let [u, v] = mesh
+                                .grid_cells()
+                                .filter(|_| {
+                                    (0.0..1.0).contains(&reveal)
+                                        && spatial.supports_reveal()
+                                        && alpha == 1.0
+                                        && stroke.is_none()
+                                        && morph.is_none()
+                                        && object.fill_paint.is_none()
+                                })
+                                .ok_or(SpatialPrepareError::InvalidSurfaceReveal(index))?;
+                            let frontier = reveal * u as f32;
+                            instance.normals[1][3] = (v + 1) as f32;
+                            instance.normals[2][3] = frontier;
+                            Some(frontier.ceil() as u32 * v * 6)
+                        };
                         let paint = object
                             .fill_paint
                             .as_deref()
@@ -589,6 +610,7 @@ impl SpatialGpuState {
                             material: spatial.material,
                             transparent: alpha < 1.0 || translucent_pixels,
                             textured: paint.is_some(),
+                            reveal_indices,
                             center,
                             stroke,
                         });
@@ -951,14 +973,17 @@ impl SpatialGpuState {
                         old.handle == new.handle
                             && old.morph.is_none()
                             && !old.textured
+                            && old.reveal_indices.is_none()
                             && new.morph.is_none()
                             && !new.textured
+                            && new.reveal_indices.is_none()
                             && !uses_depth_order(old.material, old.transparent)
                             && !uses_depth_order(new.material, new.transparent)
                     });
             if let Some(old) = previous.as_ref().filter(|old| {
                 old.morph.is_none()
                     && !old.textured
+                    && old.reveal_indices.is_none()
                     && !uses_depth_order(old.material, old.transparent)
                     && !same_opaque_membership
             }) {
@@ -1031,6 +1056,7 @@ impl SpatialGpuState {
                 }
                 if morph.is_none()
                     && !staged.textured
+                    && staged.reveal_indices.is_none()
                     && !uses_depth_order(staged.material, staged.transparent)
                     && !same_opaque_membership
                 {
@@ -1041,7 +1067,7 @@ impl SpatialGpuState {
                 }
                 if uses_depth_order(staged.material, staged.transparent) {
                     self.depth_ordered_draws.insert(index);
-                } else if staged.textured || morph.is_some() {
+                } else if staged.textured || morph.is_some() || staged.reveal_indices.is_some() {
                     self.material_draws.insert(index);
                 }
                 if let Some(stroke) = staged.stroke {
@@ -1062,6 +1088,7 @@ impl SpatialGpuState {
                         instance: slot,
                         material: staged.material,
                         textured: staged.textured,
+                        reveal_indices: staged.reveal_indices,
                         morph,
                         transparent: staged.transparent,
                         center: staged.center,
@@ -1422,11 +1449,32 @@ impl SpatialGpuState {
         }
         for &index in &self.material_draws {
             let draw = &self.draws[&index];
-            if let Some((_, MorphBuffers::Triangles(triangles))) = &draw.morph {
+            if let Some(count) = draw.reveal_indices {
+                if count == 0 {
+                    continue;
+                }
+                let triangles = self.meshes[&draw.handle]
+                    .triangles
+                    .as_ref()
+                    .expect("surface grid");
+                pass.set_pipeline(
+                    gpu.pipelines
+                        .select(sample_count, PipelineKind::SurfaceReveal),
+                );
+                pass.set_bind_group(0, &gpu.camera_group, &[]);
+                pass.set_vertex_buffer(1, gpu.instances.slice(..));
+                encode_triangles(&mut pass, triangles, count, draw.instance as u32);
+                draw_calls += 1;
+            } else if let Some((_, MorphBuffers::Triangles(triangles))) = &draw.morph {
                 pass.set_pipeline(gpu.pipelines.select(sample_count, PipelineKind::Morph));
                 pass.set_bind_group(0, &gpu.camera_group, &[]);
                 pass.set_vertex_buffer(1, gpu.instances.slice(..));
-                encode_triangles(&mut pass, triangles, draw.instance as u32);
+                encode_triangles(
+                    &mut pass,
+                    triangles,
+                    triangles.index_count,
+                    draw.instance as u32,
+                );
                 draw_calls += 1;
             } else if gpu.bind_texture(
                 &mut pass,
@@ -1568,17 +1616,18 @@ impl SpatialGpuState {
 
 fn encode_face<'a>(pass: &mut wgpu::RenderPass<'a>, mesh: &'a ResidentMesh, instance: u32) {
     let triangles = mesh.triangles.as_ref().expect("fill draw has triangles");
-    encode_triangles(pass, triangles, instance);
+    encode_triangles(pass, triangles, triangles.index_count, instance);
 }
 
 fn encode_triangles<'a>(
     pass: &mut wgpu::RenderPass<'a>,
     triangles: &'a TriangleBuffers,
+    index_count: u32,
     instance: u32,
 ) {
     pass.set_vertex_buffer(0, triangles.vertices.slice(..));
     pass.set_index_buffer(triangles.indices.slice(..), wgpu::IndexFormat::Uint32);
-    pass.draw_indexed(0..triangles.index_count, 0, instance..instance + 1);
+    pass.draw_indexed(0..index_count, 0, instance..instance + 1);
 }
 
 /// Compact ordered half-open instance ranges. Membership changes touch only the
@@ -1883,6 +1932,7 @@ fn depth(device: &wgpu::Device, viewport: [u32; 2], count: u32) -> wgpu::Texture
 #[derive(Clone, Copy, Debug)]
 enum PipelineKind {
     Mesh,
+    SurfaceReveal,
     Morph,
     BlendedMesh,
     Texture,
@@ -1967,6 +2017,7 @@ fn pipeline(
     use PipelineKind::*;
     let (vertex, fragment) = match kind {
         Morph => ("vs_morph", "fs_main"),
+        SurfaceReveal => ("vs_surface_reveal", "fs_surface_reveal"),
         Mesh | BlendedMesh => ("vs_main", "fs_main"),
         Texture | BlendedTexture => ("vs_texture", "fs_texture"),
         ExplicitTexture | BlendedExplicitTexture => ("vs_texture_uv", "fs_texture"),
@@ -1993,6 +2044,7 @@ fn pipeline(
     let transparent = !matches!(
         kind,
         Mesh | Morph
+            | SurfaceReveal
             | Texture
             | ExplicitTexture
             | CairoInterior
@@ -2328,9 +2380,7 @@ mod tests {
                 scene.frame().objects[row as usize]
                     .spatial
                     .as_ref()
-                    .is_some_and(|spatial| {
-                        spatial.draw_kind == noon_compile::CompiledSpatialDrawKind::Mesh
-                    })
+                    .is_some_and(|spatial| spatial.draw_kind.is_mesh())
             })
             .map(|&row| DepthDraw::Mesh(row as usize))
             .collect();

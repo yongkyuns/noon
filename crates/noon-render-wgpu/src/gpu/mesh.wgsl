@@ -22,6 +22,7 @@ struct VertexOutput {
     @location(1) world_position: vec3<f32>,
     @location(2) world_normal: vec3<f32>,
     @location(3) point_lit: f32,
+    @location(4) reveal_distance: f32,
 };
 fn mesh_vertex(input: VertexInput) -> VertexOutput {
     let world = mat4x4<f32>(input.world0, input.world1, input.world2, input.world3);
@@ -38,6 +39,13 @@ fn mesh_vertex(input: VertexInput) -> VertexOutput {
 }
 @vertex fn vs_main(input: VertexInput) -> VertexOutput {
     return mesh_vertex(input);
+}
+// Interpolation is perspective-correct on the original triangles, even when
+// the camera orbits across the advancing U column.
+@vertex fn vs_surface_reveal(input: VertexInput, @builtin(vertex_index) index: u32) -> VertexOutput {
+    var output = mesh_vertex(input);
+    output.reveal_distance = input.normal2.w - f32(index / u32(input.normal1.w));
+    return output;
 }
 @vertex fn vs_morph(input: VertexInput, @location(10) target_position: vec3<f32>, @location(11) target_normal: vec3<f32>) -> VertexOutput {
     var sample = input;
@@ -78,6 +86,10 @@ fn mesh_shading(input: VertexOutput, base: vec4<f32>) -> vec4<f32> {
 }
 
 @fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    return mesh_shading(input, input.color);
+}
+@fragment fn fs_surface_reveal(input: VertexOutput) -> @location(0) vec4<f32> {
+    if input.reveal_distance < 0.0 { discard; }
     return mesh_shading(input, input.color);
 }
 @fragment fn capture_main(input: VertexOutput) -> LayerSample {

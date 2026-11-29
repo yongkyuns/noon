@@ -270,7 +270,7 @@ impl RasterImageFramePreparer {
                 let mesh_grid = if object
                     .spatial
                     .as_deref()
-                    .is_some_and(|s| s.draw_kind == noon_compile::CompiledSpatialDrawKind::Mesh)
+                    .is_some_and(|s| s.draw_kind.is_mesh())
                 {
                     let invalid = || RasterImagePrepareError::InvalidPaint(object.id);
                     let noon_core::GeometryRef::External(id) = geometry else {

@@ -1810,7 +1810,11 @@ unshaded mesh. Checkerboard color and opacity changes use one checked
 owner-routed transaction; family transforms reuse the shared world-affine
 operation. Scalar fills map each cell's midpoint through its authored axes and
 interpolate the palette there. Compact grids keep one nearest-sampled color
-texel per cell in the shared mesh material. `SurfaceMesh` samples an independent line grid
+texel per cell in the shared mesh material. For solid opaque grids without a border,
+`Create(surface)` samples the existing reveal track along U. It draws a prefix
+of the resident triangles and clips the last column at the fractional U coordinate
+before writing depth. Camera motion, seeking and export use the same draw.
+`SurfaceMesh` samples an independent line grid
 on the surface triangles once. Each direction has its own line count and the
 grid has its own stroke and world pose. Surface borders derive immutable
 exterior triangle edges once and omit triangulation diagonals. Sampled Cairo cells retain four mapped perimeter
