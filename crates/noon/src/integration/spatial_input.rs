@@ -386,6 +386,31 @@ impl SpatialMeshInput {
             .map_err(|e| invalid("spatial.invalid_mesh", e))
     }
 
+    /// Polyhedron vertices split at flat-shaded faces; expand the corresponding UVs once, at construction.
+    pub fn textured_polyhedron(
+        vertices: &[f64],
+        indices: &[u32],
+        coords: &[f32],
+    ) -> Result<Self, AuthoringFailure> {
+        let (vertices, faces) = polyhedron_input(vertices, indices)?;
+        let (uvs, tail) = coords.as_chunks::<2>();
+        if !tail.is_empty() || !MeshResource::valid_uvs(uvs, vertices.len()) {
+            return Err(invalid(
+                "spatial.invalid_mesh_uvs",
+                "provide one normalized UV pair per vertex",
+            ));
+        }
+        let mesh = crate::triangular_polyhedron_mesh(&vertices, faces)
+            .map_err(|e| invalid("spatial.invalid_mesh", e))?;
+        let expanded = indices.iter().map(|&i| uvs[i as usize]).collect();
+        let mesh = mesh
+            .with_uvs(expanded)
+            .map_err(|e| invalid("spatial.invalid_mesh_uvs", e))?;
+        Ok(Self {
+            options: mesh_options(mesh),
+        })
+    }
+
     pub fn sketch_polyhedron(
         vertices: &[f64],
         faces: &[u32],

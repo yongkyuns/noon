@@ -304,7 +304,7 @@ pub fn lower_fill(
             state.spatial_material(),
             noon_core::SemanticSpatialMaterial::Unlit
                 | noon_core::SemanticSpatialMaterial::PointLit
-        ) || mesh.grid_cells().is_none()
+        ) || !mesh.has_texture_coordinates()
             || !resource.is_opaque()
             || image.mapping().address() == noon_core::ImageAddressMode::Transparent
         {

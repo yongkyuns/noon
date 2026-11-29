@@ -141,6 +141,17 @@ impl MeshInput {
             .map_err(engine_error)
     }
     #[staticmethod]
+    #[pyo3(name = "texturedPolyhedron")]
+    fn textured_polyhedron(
+        vertices: Vec<f64>,
+        faces: Vec<u32>,
+        uvs: Vec<f32>,
+    ) -> Result<Self, PyErr> {
+        input::SpatialMeshInput::textured_polyhedron(&vertices, &faces, &uvs)
+            .map(Into::into)
+            .map_err(engine_error)
+    }
+    #[staticmethod]
     #[pyo3(name = "sketchPolyhedron")]
     fn sketch_polyhedron(
         vertices: Vec<f64>,

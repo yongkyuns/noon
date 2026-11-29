@@ -229,9 +229,9 @@ class Mesh3D(_WorldMobject):
                                     float(thickness), _count(segments)), options)
 
     @classmethod
-    def polyhedron(cls, vertices, triangular_faces, *, stroke=None, stroke_width=None,
+    def polyhedron(cls, vertices, triangular_faces, *, uvs=None, stroke=None, stroke_width=None,
                    silhouette=False, **options):
-        """Sketch the creases of a closed mesh, or its contour with silhouette=True."""
+        """Build triangular faces with optional per-vertex UV pairs or sketched edges."""
         from _manim_compat import MANIM_DEFAULT_STROKE_WIDTH, _as_color, _manim_stroke_width
         from _manim_semantic_handles import _as_sketch_stroke, _attach_shared_family, _initialize_shared_wrapper
         from _noon_host import array_value as to_js
@@ -250,6 +250,14 @@ class Mesh3D(_WorldMobject):
                 raise ValueError("polyhedron faces require three indices")
             faces.extend(_count(index) for index in face)
         values = (_bulk(points), to_js(memoryview(faces)))
+        if uvs is not None:
+            if sketch is not None:
+                raise ValueError("UV textures require the triangle mesh material")
+            coordinates = array("f")
+            for uv in uvs:
+                u, v = uv
+                coordinates.extend((float(u), float(v)))
+            return cls._solid("texturedPolyhedron", (*values, to_js(memoryview(coordinates))), options)
         if sketch is None:
             return cls._solid("polyhedron", values, options)
         if options.get("point_lit", False):

@@ -104,6 +104,7 @@ impl MeshTopology {
 pub struct MeshResource {
     topology: MeshTopology,
     grid_cells: Option<[u32; 2]>,
+    uvs: Option<Box<[[f32; 2]]>>,
     positions: Vec<SemanticVec3>,
     normals: Option<Vec<SemanticVec3>>,
     has_usable_normals: bool,
@@ -174,6 +175,7 @@ impl MeshResource {
         Ok(Self {
             topology,
             grid_cells: None,
+            uvs: None,
             positions,
             normals,
             has_usable_normals,
@@ -247,6 +249,27 @@ impl MeshResource {
                 })
     }
 
+    /// Normalized, lower-left UV coordinates. Duplicate vertices at texture seams.
+    pub fn with_uvs(mut self, uvs: Vec<[f32; 2]>) -> Result<Self, MeshResourceError> {
+        if self.topology != MeshTopology::Triangles || !Self::valid_uvs(&uvs, self.positions.len())
+        {
+            return Err(MeshResourceError::InvalidUvs);
+        }
+        self.uvs = Some(uvs.into_boxed_slice());
+        Ok(self)
+    }
+
+    pub fn valid_uvs(uvs: &[[f32; 2]], vertices: usize) -> bool {
+        uvs.len() == vertices && uvs.iter().flatten().all(|v| (0.0..=1.0).contains(v))
+    }
+
+    pub fn uvs(&self) -> Option<&[[f32; 2]]> {
+        self.uvs.as_deref()
+    }
+    pub fn has_texture_coordinates(&self) -> bool {
+        self.uvs.is_some() || self.grid_cells.is_some()
+    }
+
     pub fn grid_cells(&self) -> Option<[u32; 2]> {
         self.grid_cells
     }
@@ -307,6 +330,7 @@ impl MeshResource {
                 values.len() * std::mem::size_of::<SemanticVec3>()
             })
             + self.indices.len() * std::mem::size_of::<u32>()
+            + self.uvs().map_or(0, std::mem::size_of_val)
             + self
                 .cairo_appearance
                 .as_ref()
@@ -323,6 +347,7 @@ pub enum MeshResourceError {
     InvalidTriangleIndexCount(usize),
     InvalidLineIndexCount(usize),
     InvalidParameterGrid,
+    InvalidUvs,
     IndexOutOfBounds { index: u32, positions: usize },
     NonFiniteCairoAppearance,
     InvalidCairoBoundaryTopology,
@@ -331,6 +356,9 @@ pub enum MeshResourceError {
 impl std::fmt::Display for MeshResourceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidUvs => {
+                f.write_str("mesh UVs require one normalized coordinate pair per triangle vertex")
+            }
             Self::InvalidParameterGrid => {
                 f.write_str("surface grid dimensions must match the indexed vertex array")
             }
@@ -377,6 +405,24 @@ mod tests {
             vec![0, 1, 2],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn explicit_uvs_check_cardinality_range_and_retained_bytes() {
+        let mesh = MeshResource::new(vec![SemanticVec3::ZERO; 3], None, vec![0, 1, 2]).unwrap();
+        for uvs in [
+            vec![[0., 0.]; 2],
+            vec![[f32::NAN, 0.]; 3],
+            vec![[1.01, 0.]; 3],
+        ] {
+            assert_eq!(
+                mesh.clone().with_uvs(uvs),
+                Err(MeshResourceError::InvalidUvs)
+            );
+        }
+        let bytes = mesh.retained_bytes();
+        let textured = mesh.with_uvs(vec![[0., 0.], [1., 0.], [0., 1.]]).unwrap();
+        assert_eq!(textured.retained_bytes(), bytes + 24);
     }
 
     #[test]

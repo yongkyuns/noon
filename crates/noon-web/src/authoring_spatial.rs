@@ -144,6 +144,16 @@ impl WasmMeshOptions {
             .map_err(js_error)
     }
 
+    #[wasm_bindgen(js_name = texturedPolyhedron)]
+    pub fn textured_polyhedron(
+        vertices: &[f64],
+        faces: &[u32],
+        uvs: &[f32],
+    ) -> Result<Self, JsValue> {
+        input::SpatialMeshInput::textured_polyhedron(vertices, faces, uvs)
+            .map(Into::into)
+            .map_err(js_error)
+    }
     #[wasm_bindgen(js_name = sketchPolyhedron)]
     pub fn sketch_polyhedron(
         vertices: &[f64],

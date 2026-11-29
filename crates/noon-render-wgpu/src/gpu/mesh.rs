@@ -86,6 +86,7 @@ struct TriangleBuffers {
 #[derive(Debug)]
 struct ResidentMesh {
     triangles: Option<TriangleBuffers>,
+    uvs: Option<wgpu::Buffer>,
     users: usize,
     boundary: Option<(wgpu::Buffer, u32)>,
     cairo: Option<wgpu::BindGroup>,
@@ -617,6 +618,21 @@ impl SpatialGpuState {
                 }
             }
         }
+        let mut new_uvs = HashMap::new();
+        for (_, draw) in &staged {
+            if let Some(draw) = draw.as_ref().filter(|d| d.textured) {
+                if let Some(uvs) = draw.mesh.uvs().filter(|_| {
+                    self.meshes
+                        .get(&draw.handle)
+                        .is_none_or(|m| m.uvs.is_none())
+                }) {
+                    if size_of_val(uvs) as u64 > device.limits().max_buffer_size {
+                        return Err(SpatialPrepareError::BufferLimit);
+                    }
+                    new_uvs.insert(draw.handle, draw.mesh.clone());
+                }
+            }
+        }
         let mut new_boundaries = HashMap::new();
         for (_, draw) in &staged {
             if let Some(draw) = draw.as_ref().filter(|draw| draw.stroke.is_some()) {
@@ -723,11 +739,24 @@ impl SpatialGpuState {
                 handle,
                 ResidentMesh {
                     triangles,
+                    uvs: None,
                     users: 0,
                     boundary: None,
                     cairo: None,
                 },
             );
+        }
+        for (handle, mesh) in new_uvs {
+            let bytes = bytemuck::cast_slice(mesh.uvs().expect("staged mesh UVs"));
+            self.meshes.get_mut(&handle).expect("resident geometry").uvs =
+                Some(create_buffer_with_data(
+                    device,
+                    queue,
+                    Some("Noon immutable mesh UVs"),
+                    bytes,
+                    wgpu::BufferUsages::VERTEX,
+                ));
+            stats.geometry_bytes += bytes.len();
         }
         if !new_cairo.is_empty() {
             let gpu = self.gpu.as_mut().expect("Cairo draws require GPU state");
@@ -1172,7 +1201,14 @@ impl SpatialGpuState {
         }
         for &index in &self.textured_draws {
             let draw = &self.draws[&index];
-            if gpu.bind_texture(&mut pass, images, index, sample_count, false) {
+            if gpu.bind_texture(
+                &mut pass,
+                images,
+                index,
+                sample_count,
+                false,
+                self.meshes[&draw.handle].uvs.as_ref(),
+            ) {
                 encode_face(&mut pass, &self.meshes[&draw.handle], draw.instance as u32);
                 draw_calls += 1;
             }
@@ -1249,7 +1285,14 @@ impl SpatialGpuState {
             let mesh = &self.meshes[&draw.handle];
             if self.instances[draw.instance].color[3] > 0.0 {
                 if draw.textured {
-                    if !gpu.bind_texture(&mut pass, images, index, sample_count, true) {
+                    if !gpu.bind_texture(
+                        &mut pass,
+                        images,
+                        index,
+                        sample_count,
+                        true,
+                        mesh.uvs.as_ref(),
+                    ) {
                         continue;
                     }
                 } else if is_cairo(draw.material) {
@@ -1615,6 +1658,8 @@ enum PipelineKind {
     BlendedMesh,
     Texture,
     BlendedTexture,
+    ExplicitTexture,
+    BlendedExplicitTexture,
     Boundary,
     BoundaryInterior,
     BoundaryFringe,
@@ -1674,6 +1719,7 @@ fn pipeline(
     let (vertex, fragment) = match kind {
         Mesh | BlendedMesh => ("vs_main", "fs_main"),
         Texture | BlendedTexture => ("vs_texture", "fs_texture"),
+        ExplicitTexture | BlendedExplicitTexture => ("vs_texture_uv", "fs_texture"),
         Boundary => ("vs_boundary", "fs_boundary"),
         BoundaryInterior => ("vs_boundary", "fs_boundary_interior"),
         BoundaryFringe => ("vs_boundary", "fs_boundary_fringe"),
@@ -1686,7 +1732,10 @@ fn pipeline(
         kind,
         Boundary | BoundaryInterior | BoundaryFringe | CairoBoundary
     );
-    let transparent = !matches!(kind, Mesh | Texture | CairoInterior | BoundaryInterior);
+    let transparent = !matches!(
+        kind,
+        Mesh | Texture | ExplicitTexture | CairoInterior | BoundaryInterior
+    );
     const VERTEX: [wgpu::VertexAttribute; 2] =
         wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
     const EDGE: [wgpu::VertexAttribute; 4] =
@@ -1715,7 +1764,16 @@ fn pipeline(
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &INSTANCE,
                 }),
-            ],
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<[f32; 2]>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![10 => Float32x2],
+                }),
+            ][..if matches!(kind, ExplicitTexture | BlendedExplicitTexture) {
+                3
+            } else {
+                2
+            }],
         },
         fragment: Some(wgpu::FragmentState {
             module: shader,

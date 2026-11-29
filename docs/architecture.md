@@ -1788,6 +1788,12 @@ scene-row order. Moving a light updates its 32-byte uniform entry. Cairo
 materials use the position of the first scene light for their two-stop shading. `Arrow3D` shares the axial solid builder and keeps
 the shaft, shoulder and tip in one indexed resource.
 
+Unlit and point-lit triangle meshes accept an opaque bitmap through the existing
+`set_fill(ImagePaint(...))` API. Sampled surfaces use normalized U and V.
+`Mesh3D.polyhedron(..., uvs=...)` accepts one normalized pair per input vertex.
+The renderer shares bitmap residency and sampling with planar fills. Camera and
+object motion reuse the bitmap and UVs. Clamp and repeat addressing are supported.
+
 Sampled `Surface` cell families retain UV roles on ordinary semantic mesh
 objects. The default `shade_in_3d=True` path records Cairo-compatible endpoint
 appearance from the sampled parametric control points; `point_lit=True` selects

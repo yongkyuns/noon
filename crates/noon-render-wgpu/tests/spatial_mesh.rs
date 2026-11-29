@@ -3168,98 +3168,112 @@ fn opaque_texture_follows_surface_parameters_and_keeps_pixels_resident_across_po
         };
         let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
         let target = Target::new(&device);
-        let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
-        renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
-        let mut text = renderer.create_retained_text_state(&device, &queue);
-        let mut preparer = RetainedFramePreparer::new();
-        let (mut store, original, _) = cairo_boundary_test_store(false, false, false, true, None);
-        store.detach_semantic_object(original).unwrap();
-        // Unit U points to the right and unit V upwards. Image rows start at the top.
-        let mesh = MeshResource::new(
-            vec![
-                SemanticVec3::new(-1., -1., 0.),
-                SemanticVec3::new(-1., 1., 0.),
-                SemanticVec3::new(1., -1., 0.),
-                SemanticVec3::new(1., 1., 0.),
-            ],
-            None,
-            vec![0, 2, 1, 2, 3, 1],
-        )
-        .unwrap()
-        .with_grid_cells([1, 1])
-        .unwrap();
-        let geometry = store.insert_geometry_mesh(mesh);
-        let colors = [
-            [241, 10, 82, 255],
-            [21, 248, 9, 255],
-            [78, 16, 249, 255],
-            [250, 236, 20, 255],
-        ];
-        let node = store
-            .with_raster_image_rgba8(2, 2, colors.concat(), |store, handle| {
-                let mut panel = SemanticObjectState::new(StoredGeometry::Resource(geometry));
-                panel.style = opaque_style(Color::WHITE);
-                panel.style.fill = Some(SemanticPaint::Image(std::sync::Arc::new(
-                    noon_core::ImagePaint::new(
-                        handle,
-                        noon_core::ImageMapping::default(),
-                        noon_core::RasterImageSampling::Nearest,
-                    ),
-                )));
-                Ok::<_, noon_core::RasterImageResourceError>(attach(store, panel))
-            })
-            .unwrap();
-        let mut index = SemanticExecutionIndex::new();
-        let (compiled, _) = lower_semantic_execution(&store, &mut index)
+        for explicit in [false, true] {
+            let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
+            renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+            let mut text = renderer.create_retained_text_state(&device, &queue);
+            let mut preparer = RetainedFramePreparer::new();
+            let (mut store, original, _) =
+                cairo_boundary_test_store(false, false, false, true, None);
+            store.detach_semantic_object(original).unwrap();
+            // Unit U points to the right and unit V upwards. Image rows start at the top.
+            let mesh = MeshResource::new(
+                vec![
+                    SemanticVec3::new(-1., -1., 0.),
+                    SemanticVec3::new(-1., 1., 0.),
+                    SemanticVec3::new(1., -1., 0.),
+                    SemanticVec3::new(1., 1., 0.),
+                ],
+                None,
+                vec![0, 2, 1, 2, 3, 1],
+            )
             .unwrap()
-            .into_parts();
-        let mut scene = SceneInstance::new(compiled);
-        for (step, shift) in [0., 0.25, 0.].into_iter().enumerate() {
-            let mut pose = SemanticWorldTransform3D::IDENTITY;
-            pose.translation.x = shift;
-            scene
-                .apply_execution_patch(&ExecutionPatch::SetSemanticTransform {
-                    object: index.execution_object_id(node).unwrap(),
-                    transform: pose.into(),
+            .with_grid_cells([1, 1])
+            .unwrap();
+            let mesh = if explicit {
+                mesh.with_uvs(vec![[1., 0.], [1., 1.], [0., 0.], [0., 1.]])
+                    .unwrap()
+            } else {
+                mesh
+            };
+            let geometry = store.insert_geometry_mesh(mesh);
+            let colors = [
+                [241, 10, 82, 255],
+                [21, 248, 9, 255],
+                [78, 16, 249, 255],
+                [250, 236, 20, 255],
+            ];
+            let node = store
+                .with_raster_image_rgba8(2, 2, colors.concat(), |store, handle| {
+                    let mut panel = SemanticObjectState::new(StoredGeometry::Resource(geometry));
+                    panel.style = opaque_style(Color::WHITE);
+                    panel.style.fill = Some(SemanticPaint::Image(std::sync::Arc::new(
+                        noon_core::ImagePaint::new(
+                            handle,
+                            noon_core::ImageMapping::default(),
+                            noon_core::RasterImageSampling::Nearest,
+                        ),
+                    )));
+                    Ok::<_, noon_core::RasterImageResourceError>(attach(store, panel))
                 })
                 .unwrap();
-            let publication = scene.take_renderer_publication();
-            let spatial = renderer
-                .prepare_spatial(&device, &queue, &publication)
-                .unwrap();
-            let frame = preparer
-                .prepare_publication(
-                    &device,
-                    &publication,
-                    TextDeviceMetrics::uniform(1.).unwrap(),
-                )
-                .unwrap();
-            let upload = renderer.upload_retained(&device, &queue, &frame, &mut text);
-            assert_eq!(
-                upload.images.pixel_bytes_uploaded,
-                if step == 0 { 16 } else { 0 }
-            );
-            if step > 0 {
-                assert_eq!(spatial.geometry_bytes, 0);
-            }
-            let mut encoder = device.create_command_encoder(&Default::default());
-            renderer
-                .encode_retained(
-                    &mut encoder,
-                    &target.view,
-                    &frame,
-                    &text,
-                    wgpu::Color::BLACK,
-                    None,
-                )
-                .unwrap();
-            let image = target.read(&device, &queue, encoder);
-            let dx = (shift * 32.) as u32;
-            for ((x, y), color) in [(48, 48), (80, 48), (48, 80), (80, 80)]
-                .into_iter()
-                .zip(colors)
-            {
-                assert_eq!(pixel(&image, x + dx, y), color);
+            let mut index = SemanticExecutionIndex::new();
+            let (compiled, _) = lower_semantic_execution(&store, &mut index)
+                .unwrap()
+                .into_parts();
+            let mut scene = SceneInstance::new(compiled);
+            for (step, shift) in [0., 0.25, 0.].into_iter().enumerate() {
+                let mut pose = SemanticWorldTransform3D::IDENTITY;
+                pose.translation.x = shift;
+                scene
+                    .apply_execution_patch(&ExecutionPatch::SetSemanticTransform {
+                        object: index.execution_object_id(node).unwrap(),
+                        transform: pose.into(),
+                    })
+                    .unwrap();
+                let publication = scene.take_renderer_publication();
+                let spatial = renderer
+                    .prepare_spatial(&device, &queue, &publication)
+                    .unwrap();
+                let frame = preparer
+                    .prepare_publication(
+                        &device,
+                        &publication,
+                        TextDeviceMetrics::uniform(1.).unwrap(),
+                    )
+                    .unwrap();
+                let upload = renderer.upload_retained(&device, &queue, &frame, &mut text);
+                assert_eq!(
+                    upload.images.pixel_bytes_uploaded,
+                    if step == 0 { 16 } else { 0 }
+                );
+                if step > 0 {
+                    assert_eq!(spatial.geometry_bytes, 0);
+                }
+                let mut encoder = device.create_command_encoder(&Default::default());
+                renderer
+                    .encode_retained(
+                        &mut encoder,
+                        &target.view,
+                        &frame,
+                        &text,
+                        wgpu::Color::BLACK,
+                        None,
+                    )
+                    .unwrap();
+                let image = target.read(&device, &queue, encoder);
+                let dx = (shift * 32.) as u32;
+                let expected = if explicit {
+                    [colors[1], colors[0], colors[3], colors[2]]
+                } else {
+                    colors
+                };
+                for ((x, y), color) in [(48, 48), (80, 48), (48, 80), (80, 80)]
+                    .into_iter()
+                    .zip(expected)
+                {
+                    assert_eq!(pixel(&image, x + dx, y), color);
+                }
             }
         }
     });

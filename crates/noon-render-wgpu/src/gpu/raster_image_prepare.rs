@@ -287,7 +287,10 @@ impl RasterImageFramePreparer {
                     {
                         return Err(invalid());
                     }
-                    Some(mesh.grid_cells().ok_or_else(invalid)?)
+                    if !mesh.has_texture_coordinates() {
+                        return Err(invalid());
+                    }
+                    Some(mesh.grid_cells().unwrap_or_default())
                 } else {
                     None
                 };

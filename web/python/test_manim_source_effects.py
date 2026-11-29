@@ -10,17 +10,9 @@ from _manim_source_execution import source_execution_proof, source_is_scene_only
 
 class SourceEffectsTests(unittest.TestCase):
     def test_literal_mesh_texture_only_prepares_inert_pixel_data_and_sampling(self):
-        source = """from noon import *
-class Texture(ThreeDScene):
-    def construct(self):
-        face = Mesh3D.parametric(lambda u, v: (u, v, u*v), u_range=(0,1), v_range=(0,1), resolution=(2,2), color=WHITE, point_lit=False)
-        pixels = [[[255, 128, 0, 255]]]
-        face.set_fill(ImagePaint(pixels, sampling="nearest"), opacity=1)
-        self.add_world_mobjects(face)
-        self.wait(1)
-"""
+        source = Path(__file__).with_name("examples").joinpath("textured_surface.py").read_text()
         self.assertTrue(source_execution_proof(source)["admitted"])
-        for mutation in (source.replace("128", "external()"), source.replace('"nearest"', "choose()"),
+        for mutation in (source.replace("[255, 64", "[external(), 64"), source.replace('"nearest"', "choose()"),
                          source.replace("        face.set_fill", "        pixels.clear()\n        face.set_fill")):
             self.assertFalse(source_execution_proof(mutation)["admitted"])
 

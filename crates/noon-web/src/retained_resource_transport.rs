@@ -36,7 +36,7 @@ pub(crate) mod incremental_render;
 /// vector-decoration geometry, typed spatial meshes, and exact OpenType buffers
 /// across the Python-worker boundary when a retained scene is installed.
 pub const RETAINED_RESOURCE_TRANSPORT_CHANNEL: &str = "noon.execution.retained.resources";
-pub const RETAINED_RESOURCE_TRANSPORT_VERSION: u32 = 17;
+pub const RETAINED_RESOURCE_TRANSPORT_VERSION: u32 = 18;
 const MAX_SHARED_RENDER_GEOMETRIES: usize = 16;
 const MAX_TRANSPORT_MESH_VERTICES: usize = 500_000;
 const MAX_TRANSPORT_MESH_INDICES: usize = 3_000_000;
@@ -625,6 +625,7 @@ impl RetainedResourceBundle {
                         handle.into(),
                         mesh.positions().len(),
                         mesh.normals().map_or(0, |values| values.len()),
+                        mesh.uvs().map_or(0, <[_]>::len),
                         mesh.indices().len(),
                         mesh.cairo_appearance().is_some(),
                         &mut mesh_payload_bytes,
@@ -632,6 +633,7 @@ impl RetainedResourceBundle {
                     TransportGeometryPayload::Mesh {
                         topology: mesh.topology(),
                         grid_cells: mesh.grid_cells(),
+                        uvs: mesh.uvs().map(<[_]>::to_vec),
                         positions: mesh.positions().to_vec(),
                         normals: mesh.normals().map(|values| values.to_vec()),
                         indices: mesh.indices().to_vec(),
@@ -926,6 +928,7 @@ impl RetainedResourceBundle {
                 TransportGeometryPayload::Mesh {
                     topology,
                     grid_cells,
+                    uvs,
                     positions,
                     normals,
                     indices,
@@ -937,6 +940,10 @@ impl RetainedResourceBundle {
                     || grid_cells.is_some_and(|cells| {
                         *topology != noon_core::MeshTopology::Triangles
                             || !MeshResource::valid_grid_cells(cells, positions.len(), indices)
+                    })
+                    || uvs.as_ref().is_some_and(|uvs| {
+                        *topology != noon_core::MeshTopology::Triangles
+                            || !MeshResource::valid_uvs(uvs, positions.len())
                     })
                     || positions.iter().any(|position| !position.is_finite())
                     || normals.as_ref().is_some_and(|values| {
@@ -958,6 +965,7 @@ impl RetainedResourceBundle {
                 TransportGeometryPayload::Mesh {
                     positions,
                     normals,
+                    uvs,
                     indices,
                     cairo_appearance,
                     ..
@@ -966,6 +974,7 @@ impl RetainedResourceBundle {
                         entry.handle,
                         positions.len(),
                         normals.as_ref().map_or(0, Vec::len),
+                        uvs.as_ref().map_or(0, Vec::len),
                         indices.len(),
                         cairo_appearance.is_some(),
                         &mut mesh_payload_bytes,
@@ -2122,6 +2131,8 @@ enum TransportGeometryPayload {
         topology: noon_core::MeshTopology,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         grid_cells: Option<[u32; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uvs: Option<Vec<[f32; 2]>>,
         positions: Vec<noon_core::SemanticVec3>,
         normals: Option<Vec<noon_core::SemanticVec3>>,
         indices: Vec<u32>,
@@ -2134,6 +2145,7 @@ fn add_mesh_payload_budget(
     handle: TransportGeometryResourceHandle,
     positions: usize,
     normals: usize,
+    uvs: usize,
     indices: usize,
     has_cairo_appearance: bool,
     total: &mut usize,
@@ -2144,6 +2156,7 @@ fn add_mesh_payload_budget(
     let bytes = positions
         .checked_add(normals)
         .and_then(|count| count.checked_mul(std::mem::size_of::<noon_core::SemanticVec3>()))
+        .and_then(|bytes| bytes.checked_add(uvs.checked_mul(std::mem::size_of::<[f32; 2]>())?))
         .and_then(|bytes| {
             indices
                 .checked_mul(std::mem::size_of::<u32>())
@@ -2179,6 +2192,7 @@ fn install_geometry(
         TransportGeometryPayload::Mesh {
             topology,
             grid_cells,
+            uvs,
             positions,
             normals,
             indices,
@@ -2193,6 +2207,12 @@ fn install_geometry(
             }
             let mesh = MeshResource::indexed(topology, positions, normals, indices)
                 .map_err(|_| RetainedResourceTransportError::InvalidGeometry(entry.handle))?;
+            let mesh = if let Some(uvs) = uvs {
+                mesh.with_uvs(uvs)
+                    .map_err(|_| RetainedResourceTransportError::InvalidGeometry(entry.handle))?
+            } else {
+                mesh
+            };
             let mesh = if let Some(cells) = grid_cells {
                 mesh.with_grid_cells(cells)
                     .map_err(|_| RetainedResourceTransportError::InvalidGeometry(entry.handle))?
@@ -3107,6 +3127,7 @@ mod tests {
             handle.into(),
             500_000,
             500_000,
+            0,
             3_000_000,
             false,
             &mut total,
@@ -3120,6 +3141,7 @@ mod tests {
             handle.into(),
             500_000,
             500_000,
+            0,
             3_000_000,
             true,
             &mut metadata_total,
@@ -3132,6 +3154,7 @@ mod tests {
                 handle.into(),
                 500_000,
                 500_000,
+                0,
                 3_000_000,
                 true,
                 &mut near_limit,
@@ -3143,6 +3166,7 @@ mod tests {
                 handle.into(),
                 500_000,
                 500_000,
+                0,
                 3_000_000,
                 false,
                 &mut total,

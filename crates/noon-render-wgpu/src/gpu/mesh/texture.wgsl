@@ -15,12 +15,18 @@ struct TexturedVertex {
     @location(3) point_lit: f32,
     @location(4) uv: vec2<f32>,
 };
-@vertex fn vs_texture(input: VertexInput, @builtin(vertex_index) index: u32) -> TexturedVertex {
+fn textured_vertex(input: VertexInput, uv: vec2<f32>) -> TexturedVertex {
     let mesh = mesh_vertex(input);
-    let stride = mapping.grid.y + 1u;
-    let point = vec3(vec2<f32>(vec2(index / stride, index % stride)) / vec2<f32>(mapping.grid), 1.0);
+    let point = vec3(uv, 1.0);
     return TexturedVertex(mesh.position, mesh.color, mesh.world_position, mesh.world_normal, mesh.point_lit,
         vec2(dot(mapping.u.xyz, point), dot(mapping.v.xyz, point)));
+}
+@vertex fn vs_texture(input: VertexInput, @builtin(vertex_index) index: u32) -> TexturedVertex {
+    let stride = mapping.grid.y + 1u;
+    return textured_vertex(input, vec2<f32>(vec2(index / stride, index % stride)) / vec2<f32>(mapping.grid));
+}
+@vertex fn vs_texture_uv(input: VertexInput, @location(10) uv: vec2<f32>) -> TexturedVertex {
+    return textured_vertex(input, uv);
 }
 @fragment fn fs_texture(input: TexturedVertex) -> @location(0) vec4<f32> {
     if mapping.u.w == 1.0 && (any(input.uv < vec2(0.0)) || any(input.uv > vec2(1.0))) { discard; }

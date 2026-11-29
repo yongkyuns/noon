@@ -9,6 +9,7 @@ impl GpuState {
         row: usize,
         samples: u32,
         blended: bool,
+        uvs: Option<&'a wgpu::Buffer>,
     ) -> bool {
         let Some((images, (params, texture))) =
             images.and_then(|i| Some((i, i.mesh_texture(row)?)))
@@ -51,14 +52,16 @@ impl GpuState {
                 });
             PipelineCache::new(&self.device, layout, shader, self.format)
         });
-        pass.set_pipeline(pipelines.select(
-            samples,
-            if blended {
-                PipelineKind::BlendedTexture
-            } else {
-                PipelineKind::Texture
-            },
-        ));
+        let kind = match (uvs, blended) {
+            (None, false) => PipelineKind::Texture,
+            (None, true) => PipelineKind::BlendedTexture,
+            (Some(_), false) => PipelineKind::ExplicitTexture,
+            (Some(_), true) => PipelineKind::BlendedExplicitTexture,
+        };
+        pass.set_pipeline(pipelines.select(samples, kind));
+        if let Some(uvs) = uvs {
+            pass.set_vertex_buffer(2, uvs.slice(..));
+        }
         pass.set_bind_group(0, &self.camera_group, &[]);
         pass.set_bind_group(1, params, &[]);
         pass.set_bind_group(2, texture, &[]);

@@ -3639,7 +3639,9 @@ class _SceneOnlySource(ast.NodeVisitor):
                 or len(values) != len(node.keywords)):
             return False
         if "stroke" not in values:
-            return set(values) <= {"color", "point_lit"}
+            return (set(values) <= {"color", "point_lit", "uvs"}
+                    and ("uvs" not in values or isinstance(values["uvs"], (ast.Tuple, ast.List))
+                         and all(self._finite_tuple(uv, 2) for uv in values["uvs"].elts)))
         return (set(values) <= {"color", "point_lit", "stroke", "stroke_width", "silhouette"}
                 and self._trusted_sketch_call(values["stroke"])
                 and ("silhouette" not in values or isinstance(values["silhouette"], ast.Constant)
