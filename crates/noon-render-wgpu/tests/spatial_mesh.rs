@@ -3111,6 +3111,79 @@ fn cairo_concave_planar_proxy_preserves_sloped_depth() {
 }
 
 #[test]
+fn crossing_wire_uses_pixel_depth_at_opaque_cairo_faces_and_their_shared_seam() {
+    pollster::block_on(async {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = instance.request_adapter(&Default::default()).await else {
+            return;
+        };
+        let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+        let target = Target::new(&device);
+        let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
+        renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+        renderer.set_camera(
+            &queue,
+            Camera2D::new(noon_core::Vec2::ZERO, noon_core::Vec2::new(4., 4.)).unwrap(),
+        );
+        let (mut store, original, _) = cairo_boundary_test_store(false, false, false, true, None);
+        let mut cell = store
+            .semantic_object_state_checked(original)
+            .unwrap()
+            .clone();
+        cell.style = opaque_style(Color::WHITE);
+        store.detach_semantic_object(original).unwrap();
+        for x in [-0.5, 0.5] {
+            cell.transform.translation.x = x + 0.5 / 32.;
+            attach(&mut store, cell.clone());
+        }
+        // The first segment crosses the plane. The second is in front of the
+        // shared subpixel seam. They share one mesh and hence one sorting center.
+        let mesh = MeshResource::indexed(
+            noon_core::MeshTopology::Lines,
+            vec![
+                SemanticVec3::new(-1., 0., -0.5),
+                SemanticVec3::new(1., 0., 0.5),
+                SemanticVec3::new(-1., 0.25, 0.1),
+                SemanticVec3::new(1., 0.25, 0.1),
+            ],
+            None,
+            vec![0, 1, 2, 3],
+        )
+        .unwrap();
+        let handle = store.insert_geometry_mesh(mesh);
+        let mut wire = SemanticObjectState::new(StoredGeometry::Resource(handle));
+        wire.style = SemanticStyle {
+            fill: None,
+            stroke: Some(SemanticPaint::Solid(Color::RED)),
+            stroke_width: 0.15,
+            ..Default::default()
+        };
+        attach(&mut store, wire);
+        let (compiled, _) = lower_semantic_execution(&store, &mut SemanticExecutionIndex::new())
+            .unwrap()
+            .into_parts();
+        let (_, pixels) = render(
+            &device,
+            &queue,
+            &mut renderer,
+            &mut FramePreparer::new(),
+            &mut SceneInstance::new(compiled),
+            &target,
+        )
+        .unwrap();
+        let red =
+            [Color::RED.red, Color::RED.green, Color::RED.blue].map(|c| (c * 255.).round() as u8);
+        assert_eq!(pixel(&pixels, 48, 64), [255; 4], "far part is hidden");
+        assert_eq!(pixel(&pixels, 80, 64)[..3], red, "near part stays visible");
+        assert_eq!(
+            pixel(&pixels, 64, 56)[..3],
+            red,
+            "near wire covers the seam"
+        );
+    });
+}
+
+#[test]
 fn adjacent_cairo_cells_blend_independent_pixel_coverage_without_reupload() {
     pollster::block_on(async {
         let instance = wgpu::Instance::default();

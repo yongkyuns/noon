@@ -183,6 +183,9 @@ impl PickNode<PickMesh> {
             return;
         }
         let positions = row.mesh.positions();
+        if row.mesh.topology() != noon_core::MeshTopology::Triangles {
+            return;
+        }
         for indices in row.mesh.indices().as_chunks::<3>().0 {
             let [a, b, c] = indices.map(|i| positions[i as usize]);
             if let Some(depth) = ray

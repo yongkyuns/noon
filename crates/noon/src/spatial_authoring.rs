@@ -12,6 +12,7 @@ use std::{rc::Rc, sync::Arc};
 
 mod mesh_creases;
 mod surface_color;
+mod surface_mesh;
 pub(crate) use mesh_creases::polyhedron_sketch_options;
 pub use surface_color::SurfaceColorScale;
 
@@ -608,7 +609,8 @@ fn validate_surface_leaf<'a>(
     };
     // A Surface cell is a retained four-corner quad split along the canonical
     // v-low/u-high diagonal. UV metadata on an arbitrary mesh is insufficient.
-    if mesh.positions().len() != 4
+    if mesh.topology() != noon_core::MeshTopology::Triangles
+        || mesh.positions().len() != 4
         || mesh.normals().is_none_or(|normals| normals.len() != 4)
         || (state.spatial_material() == SemanticSpatialMaterial::PointLit
             && !mesh.has_usable_normals())

@@ -2,7 +2,7 @@
 //! instances keep their existing layouts; one immutable uniform is shared by
 //! every Cairo instance of the resource.
 
-use super::{create_buffer_with_data, pipeline, PipelineKind, SpatialPrepareError};
+use super::{create_buffer_with_data, PipelineCache, PipelineKind, SpatialPrepareError};
 use bytemuck::{Pod, Zeroable};
 use noon_core::{CairoSurfaceAppearance, SemanticVec3};
 
@@ -84,9 +84,7 @@ impl Uniform {
 #[derive(Debug)]
 pub(super) struct Pipelines {
     appearance_layout: wgpu::BindGroupLayout,
-    opaque: [wgpu::RenderPipeline; 2],
-    transparent: [wgpu::RenderPipeline; 2],
-    boundary: [wgpu::RenderPipeline; 2],
+    variants: PipelineCache,
 }
 
 impl Pipelines {
@@ -130,16 +128,9 @@ impl Pipelines {
                 .into(),
             ),
         });
-        let make = |transparent, kind| {
-            [1, 4].map(|samples| {
-                pipeline(device, &layout, &shader, format, samples, transparent, kind)
-            })
-        };
         Self {
             appearance_layout,
-            opaque: make(false, PipelineKind::CairoMesh),
-            transparent: make(true, PipelineKind::CairoMesh),
-            boundary: make(true, PipelineKind::CairoBoundary),
+            variants: PipelineCache::new(device, layout, shader, format),
         }
     }
 
@@ -166,20 +157,8 @@ impl Pipelines {
         })
     }
 
-    pub(super) fn select(
-        &self,
-        sample_count: u32,
-        transparent: bool,
-        boundary: bool,
-    ) -> &wgpu::RenderPipeline {
-        let index = usize::from(sample_count != 1);
-        if boundary {
-            &self.boundary[index]
-        } else if transparent {
-            &self.transparent[index]
-        } else {
-            &self.opaque[index]
-        }
+    pub(super) fn select(&self, sample_count: u32, kind: PipelineKind) -> &wgpu::RenderPipeline {
+        self.variants.select(sample_count, kind)
     }
 }
 

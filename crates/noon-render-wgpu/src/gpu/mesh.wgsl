@@ -179,7 +179,21 @@ fn boundary_coverage(position: vec2<f32>, line: vec4<f32>) -> f32 {
     result.color = input.color;
     return result;
 }
-@fragment fn fs_boundary(input: EdgeOutput) -> @location(0) vec4<f32> {
+fn boundary_sample(input: EdgeOutput) -> vec4<f32> {
     return vec4<f32>(input.color.rgb,
         input.color.a * boundary_coverage(input.position.xy, input.line));
+}
+
+@fragment fn fs_boundary(input: EdgeOutput) -> @location(0) vec4<f32> {
+    return boundary_sample(input);
+}
+@fragment fn fs_boundary_interior(input: EdgeOutput) -> @location(0) vec4<f32> {
+    let color = boundary_sample(input);
+    if color.a < 1.0 { discard; }
+    return color;
+}
+@fragment fn fs_boundary_fringe(input: EdgeOutput) -> @location(0) vec4<f32> {
+    let color = boundary_sample(input);
+    if color.a >= 1.0 { discard; }
+    return color;
 }

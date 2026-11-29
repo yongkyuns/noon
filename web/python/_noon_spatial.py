@@ -172,6 +172,9 @@ class Mesh3D(_WorldMobject):
         except BaseException:
             candidate.free()
             raise
+        self._attach_mesh_candidate(candidate, context)
+
+    def _attach_mesh_candidate(self, candidate, context):
         handle = (engine_call(_create_mesh, candidate) if context is None
                   else engine_call(context.createMesh, candidate))
         _attach_shared_handle(self, handle)

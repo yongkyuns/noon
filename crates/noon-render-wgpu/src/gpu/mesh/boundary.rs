@@ -17,6 +17,17 @@ pub(super) struct EdgeVertex {
 
 pub(super) fn vertices(mesh: &MeshResource) -> Result<Vec<EdgeVertex>, SpatialPrepareError> {
     let positions = super::lower_vertices(mesh)?;
+    if mesh.topology() == noon_core::MeshTopology::Lines {
+        let mut edges = Vec::with_capacity(mesh.indices().len() / 2 * 6);
+        for &[a, b] in mesh.indices().as_chunks::<2>().0 {
+            let start = positions[a as usize].position;
+            let end = positions[b as usize].position;
+            if start != end {
+                push_edge(&mut edges, start, end, start);
+            }
+        }
+        return Ok(edges);
+    }
     let face_center = mesh
         .cairo_appearance()
         .and_then(|appearance| appearance.boundary_controls)
@@ -66,25 +77,34 @@ pub(super) fn vertices(mesh: &MeshResource) -> Result<Vec<EdgeVertex>, SpatialPr
                     f64::from(segment + 1) / f64::from(segments),
                 ))?
             };
-            for corner in [
-                [0., -1.],
-                [1., -1.],
-                [1., 1.],
-                [0., -1.],
-                [1., 1.],
-                [0., 1.],
-            ] {
-                result.push(EdgeVertex {
-                    start,
-                    end,
-                    corner,
-                    face_point: face_center.unwrap_or(positions[opposite as usize].position),
-                });
-            }
+            push_edge(
+                &mut result,
+                start,
+                end,
+                face_center.unwrap_or(positions[opposite as usize].position),
+            );
             start = end;
         }
     }
     Ok(result)
+}
+
+fn push_edge(edges: &mut Vec<EdgeVertex>, start: [f32; 3], end: [f32; 3], face_point: [f32; 3]) {
+    for corner in [
+        [0., -1.],
+        [1., -1.],
+        [1., 1.],
+        [0., -1.],
+        [1., 1.],
+        [0., 1.],
+    ] {
+        edges.push(EdgeVertex {
+            start,
+            end,
+            corner,
+            face_point,
+        });
+    }
 }
 
 pub(super) struct FillGeometry {

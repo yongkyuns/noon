@@ -542,6 +542,28 @@ fn rotate(radians: f64, axis: &[f64], about_values: &[f64]) -> Result<WorldAffin
 
 #[wasm_bindgen]
 impl WasmAuthoringMobjectHandle {
+    #[wasm_bindgen(js_name = surfaceGridOptions)]
+    pub fn surface_grid_options(
+        &self,
+        u: usize,
+        v: usize,
+        color: &[f64],
+        width: f64,
+        nudge: f64,
+    ) -> Result<WasmMeshOptions, JsValue> {
+        input::SpatialMeshInput::surface_grid(
+            self.semantic_mobject().into(),
+            None,
+            u,
+            v,
+            color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(js_error)
+    }
+
     #[wasm_bindgen(js_name = worldTransform)]
     pub fn world_transform(&self) -> Result<Vec<f64>, JsValue> {
         transform_array(self.semantic_mobject())
@@ -592,6 +614,28 @@ impl WasmAuthoringMobjectHandle {
 
 #[wasm_bindgen]
 impl WasmAuthoringFamilyHandle {
+    #[wasm_bindgen(js_name = surfaceGridOptions)]
+    pub fn surface_grid_options(
+        &self,
+        u: usize,
+        v: usize,
+        color: &[f64],
+        width: f64,
+        nudge: f64,
+    ) -> Result<WasmMeshOptions, JsValue> {
+        input::SpatialMeshInput::surface_grid(
+            (&self.semantic_family()?).into(),
+            None,
+            u,
+            v,
+            color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(js_error)
+    }
+
     #[wasm_bindgen(js_name = setFillByValue)]
     pub fn set_fill_by_value(
         &self,

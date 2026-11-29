@@ -100,7 +100,7 @@ _canonical_authoring_context
 _register_top_level _edit_membership _bind_camera_frame
 """.split())
 _SOURCE_LINEAR_MEMBERS = frozenset("background_plane add_coordinates add_vector apply_matrix".split())
-_SOURCE_SPATIAL_CONSTRUCTORS = frozenset("Cube Prism Sphere Cylinder Cone Torus Line3D Arrow3D Surface Dot3D Mesh3D ThreeDAxes Typst WorldTransformTo".split())
+_SOURCE_SPATIAL_CONSTRUCTORS = frozenset("Cube Prism Sphere Cylinder Cone Torus Line3D Arrow3D Surface SurfaceMesh Dot3D Mesh3D ThreeDAxes Typst WorldTransformTo".split())
 _SOURCE_COLOR_CONSTANTS = frozenset("""
 BLACK WHITE BLUE BLUE_A BLUE_B BLUE_C BLUE_D BLUE_E GREEN GREEN_A GREEN_B GREEN_C
 GREEN_D GREEN_E RED RED_A RED_B RED_C RED_D RED_E YELLOW ORANGE PINK LIGHT_PINK
@@ -3483,6 +3483,13 @@ class _SceneOnlySource(ast.NodeVisitor):
                              and values["fill_opacity"].value in (0, 1))
                         and ("shade_in_3d" not in values or isinstance(values["shade_in_3d"], ast.Constant)
                              and values["shade_in_3d"].value is False))
+            if node.func.id == "SurfaceMesh":
+                return (self._trusted_noon_binding("SurfaceMesh") and len(node.args) == 1
+                        and isinstance(node.args[0], ast.Name)
+                        and set(values) <= {"resolution", "stroke_color", "stroke_width", "normal_nudge"}
+                        and ("resolution" not in values or self._finite_tuple(values["resolution"], 2, integers=True))
+                        and ("stroke_color" not in values or self._spatial_color(values["stroke_color"]))
+                        and all(self._finite_number(values[k]) for k in ("stroke_width", "normal_nudge") if k in values))
             if node.func.id == "Surface":
                 return (self._trusted_noon_binding("Surface") and len(node.args) == 1
                         and self._closed_surface_function(node.args[0])

@@ -72,6 +72,62 @@ impl CanonicalAuthoringSceneContext {
             .map_err(js_error)
     }
 
+    #[wasm_bindgen(js_name = meshSurfaceGridOptions)]
+    pub fn mesh_surface_grid_options(
+        &self,
+        source: &WasmAuthoringMobjectHandle,
+        u: usize,
+        v: usize,
+        color: &[f64],
+        width: f64,
+        nudge: f64,
+    ) -> Result<WasmMeshOptions, JsValue> {
+        let scene = self
+            .inner
+            .effective_observation_scene()
+            .map_err(js_error)?
+            .unwrap_or(&self.inner.scene);
+        noon::integration::spatial_input::SpatialMeshInput::surface_grid(
+            source.semantic_mobject().into(),
+            Some(scene),
+            u,
+            v,
+            color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(js_error)
+    }
+
+    #[wasm_bindgen(js_name = familySurfaceGridOptions)]
+    pub fn family_surface_grid_options(
+        &self,
+        source: &WasmAuthoringFamilyHandle,
+        u: usize,
+        v: usize,
+        color: &[f64],
+        width: f64,
+        nudge: f64,
+    ) -> Result<WasmMeshOptions, JsValue> {
+        let scene = self
+            .inner
+            .effective_observation_scene()
+            .map_err(js_error)?
+            .unwrap_or(&self.inner.scene);
+        noon::integration::spatial_input::SpatialMeshInput::surface_grid(
+            (&source.semantic_family()?).into(),
+            Some(scene),
+            u,
+            v,
+            color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(js_error)
+    }
+
     /// Create a detached indexed mesh in the owning Scene.
     #[wasm_bindgen(js_name = createMesh)]
     pub fn create_mesh(

@@ -254,6 +254,32 @@ class Arrow3D(_Mesh3D):
         _take_mesh(self, mesh)
 
 
+class SurfaceMesh(_Mesh3D):
+    """A snapshot of U/V lines on the surface, with independent density and stroke."""
+
+    def __init__(self, surface, resolution=(21, 11), stroke_color=_base.GREY_A,
+                 stroke_width=1, normal_nudge=0.01):
+        from _noon_spatial import _bulk
+        if not isinstance(surface, _Mesh3D):
+            raise TypeError("SurfaceMesh requires a sampled surface")
+        u, v = _grid_resolution(resolution, "SurfaceMesh")
+        color = _as_color("stroke_color", stroke_color)
+        args = (u, v, _bulk((color.red, color.green, color.blue, color.alpha)),
+                _manim_stroke_width(stroke_width), float(normal_nudge))
+        family = getattr(surface, "_semantic_family_handle", None)
+        if family is None:
+            handle = surface._semantic_handle
+            context = _path_authoring_context(surface)
+            method = "meshSurfaceGridOptions"
+        else:
+            handle = family
+            context = _group_target_context(surface)
+            method = "familySurfaceGridOptions"
+        candidate = (engine_call(handle.surfaceGridOptions, *args) if context is None
+                     else engine_call(getattr(context, method), handle, *args))
+        self._attach_mesh_candidate(candidate, context)
+
+
 class Surface(_Mesh3D, _compat.Group):
     """Sampled surface; callback values feed Rust-owned UV topology.
 
@@ -767,4 +793,4 @@ def _angular_sweep(name, value):
     return values
 
 
-__all__ = ["Arrow3D", "Cone", "Cube", "Cylinder", "Dot3D", "Line3D", "Prism", "Sphere", "Surface", "Torus"]
+__all__ = ["Arrow3D", "Cone", "Cube", "Cylinder", "Dot3D", "Line3D", "Prism", "Sphere", "Surface", "SurfaceMesh", "Torus"]

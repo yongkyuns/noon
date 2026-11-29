@@ -1986,6 +1986,7 @@ _PUBLIC_EXPORTS = {
     "ComplexPlane": "_manim_complex_plane",
     "Axes": "_manim_plotting",
     "ThreeDAxes": "_manim_plotting",
+    "SurfaceMesh": "_manim_spatial_geometry",
     "Surface": "_manim_spatial_geometry",
     "Sphere": "_manim_spatial_geometry",
     "Dot3D": "_manim_spatial_geometry",

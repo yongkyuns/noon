@@ -524,11 +524,14 @@ impl SurfaceGrid {
             Some(self.normals.clone()),
             self.indices.clone(),
         )
+        .and_then(|mesh| mesh.with_grid_cells(self.plan.resolution().map(|n| n as u32)))
         .map_err(Into::into)
     }
 
     pub fn into_mesh_resource(self) -> Result<MeshResource, SurfaceError> {
-        MeshResource::new(self.positions, Some(self.normals), self.indices).map_err(Into::into)
+        MeshResource::new(self.positions, Some(self.normals), self.indices)?
+            .with_grid_cells(self.plan.resolution().map(|n| n as u32))
+            .map_err(Into::into)
     }
 
     /// Iterate in Cairo-compatible u-outer/v-inner order.

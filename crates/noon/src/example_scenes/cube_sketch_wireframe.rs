@@ -50,13 +50,17 @@ pub(super) fn orbit_between(
     end: [f64; 2],
     build: impl FnOnce(&mut Scene) -> Result<MobjectFamily, AuthoringError>,
 ) -> Result<LiveProgram<CubeOrbit>, ScriptError> {
-    orbit_scene(start, end, |scene| Ok(build(scene)?))
+    orbit_scene(start, end, |scene| {
+        let object = build(scene)?;
+        scene.add_many(&[MobjectTarget::Family(&object)])?;
+        Ok(())
+    })
 }
 
 pub(super) fn orbit_scene(
     [phi, theta]: [f64; 2],
     [end_phi, end_theta]: [f64; 2],
-    build: impl FnOnce(&mut Scene) -> Result<MobjectFamily, ScriptError>,
+    build: impl FnOnce(&mut Scene) -> Result<(), ScriptError>,
 ) -> Result<LiveProgram<CubeOrbit>, ScriptError> {
     let mut scene = Scene::new();
     let start = ManimCamera3DProfile {
@@ -69,8 +73,7 @@ pub(super) fn orbit_scene(
         frame_center: SemanticVec3::ZERO,
     };
     let camera = scene.camera_3d_profile(start, 0.1, 100.0)?;
-    let object = build(&mut scene)?;
-    scene.add_many(&[MobjectTarget::Family(&object)])?;
+    build(&mut scene)?;
     let movement = scene.declare_camera_profile_move(
         &camera,
         ManimCamera3DProfile {

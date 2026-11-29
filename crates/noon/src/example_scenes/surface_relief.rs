@@ -26,6 +26,9 @@ pub fn program() -> Result<LiveProgram<CubeOrbit>, ScriptError> {
             Some(&[-1.0, 0.0, 1.0]),
         )?;
         scene.set_surface_fill_by_value(&surface, &scale)?;
-        Ok(surface.into_family())
+        let wire =
+            scene.surface_mesh(surface.family().into(), [7, 5], Color::GREY_A, 0.015, 0.015)?;
+        scene.add_many(&[surface.family().into(), (&wire).into()])?;
+        Ok(())
     })
 }

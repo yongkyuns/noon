@@ -51,6 +51,7 @@ pub enum UnsupportedAuthoringOperation {
     CaptureReactiveBinding,
     /// Surface checkerboard semantics require retained mesh leaves with UV roles.
     SurfaceCellRole,
+    SurfaceParameterGrid,
     /// CairoSurface material requires a Cairo-sampled cell appearance payload.
     CairoSurfaceAppearanceRequired,
     /// Spatial path caps currently support opaque or fully transparent paint only.
@@ -99,6 +100,7 @@ impl std::fmt::Display for UnsupportedAuthoringOperation {
             Self::CaptureNonUnitAppearance => "object state capture cannot represent a non-unit effective appearance",
             Self::CaptureRenderOverride => "object state capture requires effective authored content without reveal or morph overrides",
             Self::CaptureReactiveBinding => "cannot capture a reactive binding into object state",
+            Self::SurfaceParameterGrid => "surface mesh requires a complete, connected rectangular grid of samples",
             Self::SurfaceCellRole => "surface checkerboard requires retained mesh cells with UV roles",
             Self::CairoSurfaceAppearanceRequired => "Cairo Surface shading requires retained per-cell Cairo appearance samples",
             Self::SpatialPathOpacity => "spatial path caps require opaque or fully transparent paint",
@@ -252,6 +254,7 @@ pub enum AuthoringError {
     /// A color gradient requires at least one reference color.
     EmptyColorGradient,
     InvalidSurfaceColorScale,
+    SurfaceGeometry(noon_geometry::SurfaceError),
     /// A member-indexed family operation supplied a value vector of the wrong length.
     FamilyMemberValueCount {
         expected: usize,
@@ -446,6 +449,7 @@ impl std::fmt::Display for AuthoringError {
                 f.write_str("stroke_cap must be auto, round, butt, or square")
             }
             Self::NonFiniteDirection => f.write_str("direction must be finite"),
+            Self::SurfaceGeometry(error) => error.fmt(f),
             Self::InvalidSurfaceColorScale => f.write_str("surface colors require axis 0, 1 or 2 and one strictly increasing finite pivot per color"),
             Self::EmptyColorGradient => f.write_str("a color gradient requires at least one color"),
             Self::FamilyMemberValueCount { expected, actual } => write!(

@@ -200,7 +200,7 @@ fn cairo_fragment_color(input: CairoOutput) -> vec4<f32> {
     return mix(input.first_color, input.last_color, t);
 }
 
-@fragment fn fs_cairo(input: CairoOutput) -> @location(0) vec4<f32> {
+fn cairo_sample(input: CairoOutput) -> vec4<f32> {
     let color = cairo_fragment_color(input);
     let count = u32(input.coverage_data.x);
     var coverage = 1.0;
@@ -227,6 +227,19 @@ fn cairo_fragment_color(input: CairoOutput) -> vec4<f32> {
     }
     if coverage == 0.0 { discard; }
     return vec4<f32>(color.rgb, color.a * coverage);
+}
+@fragment fn fs_cairo(input: CairoOutput) -> @location(0) vec4<f32> {
+    return cairo_sample(input);
+}
+@fragment fn fs_cairo_interior(input: CairoOutput) -> @location(0) vec4<f32> {
+    let color = cairo_sample(input);
+    if color.a < 1.0 { discard; }
+    return color;
+}
+@fragment fn fs_cairo_fringe(input: CairoOutput) -> @location(0) vec4<f32> {
+    let color = cairo_sample(input);
+    if color.a >= 1.0 { discard; }
+    return color;
 }
 @fragment fn fs_cairo_boundary(input: CairoOutput) -> @location(0) vec4<f32> {
     let color = cairo_fragment_color(input);

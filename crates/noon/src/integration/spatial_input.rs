@@ -197,6 +197,19 @@ fn polyhedron_input<'a>(
 
 #[allow(clippy::too_many_arguments)]
 impl SpatialMeshInput {
+    pub fn surface_grid(
+        source: crate::MobjectTarget<'_>,
+        scene: Option<&crate::Scene>,
+        u: usize,
+        v: usize,
+        color: &[f64],
+        width: f64,
+        nudge: f64,
+    ) -> Result<Self, AuthoringFailure> {
+        let options = source.surface_mesh_options(scene, [u, v], rgba(color)?, width, nudge)?;
+        Ok(Self { options })
+    }
+
     pub fn into_options(self) -> MeshOptions {
         self.options
     }

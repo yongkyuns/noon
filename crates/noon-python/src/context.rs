@@ -946,6 +946,52 @@ impl Context {
         .map_err(engine_error)?;
         self.edit_scene(|scene| scene.set_family_style(&source.family, update).map(|_| ()))
     }
+    #[pyo3(name = "meshSurfaceGridOptions")]
+    fn mesh_surface_grid_options(
+        &self,
+        source: &MobjectHandle,
+        u: usize,
+        v: usize,
+        color: Vec<f64>,
+        width: f64,
+        nudge: f64,
+    ) -> PyResult<crate::spatial::MeshInput> {
+        self.available()?;
+        noon::integration::spatial_input::SpatialMeshInput::surface_grid(
+            (&source.handle).into(),
+            Some(&self.scene),
+            u,
+            v,
+            &color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(engine_error)
+    }
+    #[pyo3(name = "familySurfaceGridOptions")]
+    fn family_surface_grid_options(
+        &self,
+        source: &crate::family::FamilyHandle,
+        u: usize,
+        v: usize,
+        color: Vec<f64>,
+        width: f64,
+        nudge: f64,
+    ) -> PyResult<crate::spatial::MeshInput> {
+        self.available()?;
+        noon::integration::spatial_input::SpatialMeshInput::surface_grid(
+            (&source.family).into(),
+            Some(&self.scene),
+            u,
+            v,
+            &color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(engine_error)
+    }
     #[pyo3(name = "createMesh")]
     fn create_mesh(
         &mut self,

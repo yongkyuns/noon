@@ -683,6 +683,34 @@ fn surface_family_retains_uv_roles_and_applies_defaults_and_atomic_checkerboard(
 }
 
 #[test]
+fn parameter_grid_matches_both_surface_representations_in_world_coordinates() {
+    let mut scene = Scene::new();
+    let mut family = scene
+        .surface_family(flat_grid(), SurfaceOptions::default())
+        .unwrap();
+    let mut transform = SemanticWorldTransform3D::IDENTITY;
+    transform.translation.z = 2.0;
+    family
+        .world_affine(WorldAffineEdit::Shift(transform.translation))
+        .unwrap();
+    let compact = scene
+        .mesh(MeshOptions::new(flat_grid().into_mesh_resource().unwrap()).with_transform(transform))
+        .unwrap();
+    let wire = |target: crate::MobjectTarget<'_>| {
+        target
+            .surface_mesh_options(Some(&scene), [4, 3], Color::GREEN, 2.0, 0.125)
+            .unwrap()
+    };
+    let a = wire(crate::MobjectTarget::Family(family.family()));
+    let b = wire(crate::MobjectTarget::Object(&compact));
+    assert_eq!(a.geometry, b.geometry);
+    assert_eq!(a.geometry.topology(), noon_core::MeshTopology::Lines);
+    assert!(a.geometry.positions().iter().all(|p| p.z == 2.125));
+    assert_eq!(a.style.fill, None);
+    assert_eq!(a.style.stroke, Some(SemanticPaint::Solid(Color::GREEN)));
+}
+
+#[test]
 fn value_fill_uses_world_coordinates_and_preserves_cell_resources_and_opacity() {
     let mut scene = Scene::new();
     let axes = scene

@@ -60,6 +60,27 @@ impl MobjectHandle {
 #[pymethods]
 #[allow(clippy::too_many_arguments)]
 impl MobjectHandle {
+    #[pyo3(name = "surfaceGridOptions")]
+    fn surface_grid_options(
+        &self,
+        u: usize,
+        v: usize,
+        color: Vec<f64>,
+        width: f64,
+        nudge: f64,
+    ) -> PyResult<crate::spatial::MeshInput> {
+        noon::integration::spatial_input::SpatialMeshInput::surface_grid(
+            (&self.handle).into(),
+            None,
+            u,
+            v,
+            &color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(engine_error)
+    }
     #[pyo3(name = "recordSourceSite")]
     fn record_source_site(&self, line: u32, caller_line: u32) -> PyResult<()> {
         self.handle

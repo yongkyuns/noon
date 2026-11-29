@@ -26,11 +26,13 @@ mod reverse;
 mod smoothing;
 mod solids;
 mod surface;
+mod surface_wire;
 pub use reverse::reverse_path;
 pub use smoothing::{
     change_path_anchor_mode, change_path_anchor_mode_with_boundary, smooth_curve_handles,
     SplineBoundary,
 };
+pub use surface_wire::surface_wire_mesh;
 mod mesh_helpers;
 pub use mesh_helpers::{line_3d_axis, line_3d_mesh, triangular_polyhedron_mesh};
 

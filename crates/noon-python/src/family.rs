@@ -556,6 +556,27 @@ impl FamilyHandle {
             })
             .map_err(engine_error)
     }
+    #[pyo3(name = "surfaceGridOptions")]
+    fn surface_grid_options(
+        &self,
+        u: usize,
+        v: usize,
+        color: Vec<f64>,
+        width: f64,
+        nudge: f64,
+    ) -> PyResult<crate::spatial::MeshInput> {
+        noon::integration::spatial_input::SpatialMeshInput::surface_grid(
+            (&self.family).into(),
+            None,
+            u,
+            v,
+            &color,
+            width,
+            nudge,
+        )
+        .map(Into::into)
+        .map_err(engine_error)
+    }
     #[pyo3(name = "setFillByValue")]
     fn set_fill_by_value(
         &self,

@@ -36,7 +36,7 @@ pub(crate) mod incremental_render;
 /// vector-decoration geometry, typed spatial meshes, and exact OpenType buffers
 /// across the Python-worker boundary when a retained scene is installed.
 pub const RETAINED_RESOURCE_TRANSPORT_CHANNEL: &str = "noon.execution.retained.resources";
-pub const RETAINED_RESOURCE_TRANSPORT_VERSION: u32 = 16;
+pub const RETAINED_RESOURCE_TRANSPORT_VERSION: u32 = 17;
 const MAX_SHARED_RENDER_GEOMETRIES: usize = 16;
 const MAX_TRANSPORT_MESH_VERTICES: usize = 500_000;
 const MAX_TRANSPORT_MESH_INDICES: usize = 3_000_000;
@@ -630,6 +630,8 @@ impl RetainedResourceBundle {
                         &mut mesh_payload_bytes,
                     )?;
                     TransportGeometryPayload::Mesh {
+                        topology: mesh.topology(),
+                        grid_cells: mesh.grid_cells(),
                         positions: mesh.positions().to_vec(),
                         normals: mesh.normals().map(|values| values.to_vec()),
                         indices: mesh.indices().to_vec(),
@@ -922,6 +924,8 @@ impl RetainedResourceBundle {
                     ));
                 }
                 TransportGeometryPayload::Mesh {
+                    topology,
+                    grid_cells,
                     positions,
                     normals,
                     indices,
@@ -929,15 +933,19 @@ impl RetainedResourceBundle {
                 } if positions.len() > MAX_TRANSPORT_MESH_VERTICES
                     || indices.len() > MAX_TRANSPORT_MESH_INDICES
                     || positions.is_empty()
-                    || indices.is_empty()
-                    || !indices.len().is_multiple_of(3)
+                    || !topology.valid_index_count(indices.len())
+                    || grid_cells.is_some_and(|cells| {
+                        *topology != noon_core::MeshTopology::Triangles
+                            || !MeshResource::valid_grid_cells(cells, positions.len())
+                    })
                     || positions.iter().any(|position| !position.is_finite())
                     || normals.as_ref().is_some_and(|values| {
                         values.len() != positions.len()
                             || values.iter().any(|normal| !normal.is_finite())
                     })
                     || cairo_appearance.as_ref().is_some_and(|appearance| {
-                        !appearance.is_valid_for_mesh(positions, indices)
+                        *topology != noon_core::MeshTopology::Triangles
+                            || !appearance.is_valid_for_mesh(positions, indices)
                     })
                     || indices
                         .iter()
@@ -952,6 +960,7 @@ impl RetainedResourceBundle {
                     normals,
                     indices,
                     cairo_appearance,
+                    ..
                 } => {
                     add_mesh_payload_budget(
                         entry.handle,
@@ -2109,6 +2118,10 @@ struct TransportGeometryEntry {
 enum TransportGeometryPayload {
     VectorPath(VectorPath),
     Mesh {
+        #[serde(default)]
+        topology: noon_core::MeshTopology,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grid_cells: Option<[u32; 2]>,
         positions: Vec<noon_core::SemanticVec3>,
         normals: Option<Vec<noon_core::SemanticVec3>>,
         indices: Vec<u32>,
@@ -2164,6 +2177,8 @@ fn install_geometry(
             Ok(arena.insert_path(path))
         }
         TransportGeometryPayload::Mesh {
+            topology,
+            grid_cells,
             positions,
             normals,
             indices,
@@ -2176,8 +2191,14 @@ fn install_geometry(
                     entry.handle,
                 ));
             }
-            let mesh = MeshResource::new(positions, normals, indices)
+            let mesh = MeshResource::indexed(topology, positions, normals, indices)
                 .map_err(|_| RetainedResourceTransportError::InvalidGeometry(entry.handle))?;
+            let mesh = if let Some(cells) = grid_cells {
+                mesh.with_grid_cells(cells)
+                    .map_err(|_| RetainedResourceTransportError::InvalidGeometry(entry.handle))?
+            } else {
+                mesh
+            };
             let mesh = if let Some(appearance) = cairo_appearance {
                 mesh.with_cairo_appearance(*appearance)
                     .map_err(|_| RetainedResourceTransportError::InvalidGeometry(entry.handle))?
