@@ -41,8 +41,8 @@ fn mesh_vertex(input: VertexInput) -> VertexOutput {
 }
 @vertex fn vs_morph(input: VertexInput, @location(10) target_position: vec3<f32>, @location(11) target_normal: vec3<f32>) -> VertexOutput {
     var sample = input;
-    sample.position = mix(input.position, target_position, input.normal1.w);
-    sample.normal = mix(input.normal, target_normal, input.normal1.w);
+    sample.position = mix(input.position, target_position, input.normal2.w);
+    sample.normal = mix(input.normal, target_normal, input.normal2.w);
     return mesh_vertex(sample);
 }
 fn mesh_shading(input: VertexOutput, base: vec4<f32>) -> vec4<f32> {

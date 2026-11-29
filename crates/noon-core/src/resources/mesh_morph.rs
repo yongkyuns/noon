@@ -1,5 +1,5 @@
 //! Immutable vertex correspondence for a seekable, same-topology mesh transform.
-use super::{MeshResource, MeshTopology};
+use super::{CairoSurfaceAppearance, MeshResource, MeshTopology};
 use crate::SemanticVec3;
 use serde::{Deserialize, Serialize};
 
@@ -9,14 +9,27 @@ pub type MeshMorphVertex = [[[f32; 3]; 2]; 2];
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "MorphData")]
 pub struct MeshMorph {
+    #[serde(skip)]
+    bounds: [super::MeshBounds3D; 2],
     vertices: Box<[MeshMorphVertex]>,
     indices: Box<[u32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cairo: Option<Box<[CairoCellEndpoint; 2]>>,
 }
 
 #[derive(Deserialize)]
 struct MorphData {
     vertices: Box<[MeshMorphVertex]>,
     indices: Box<[u32]>,
+    #[serde(default)]
+    cairo: Option<Box<[CairoCellEndpoint; 2]>>,
+}
+
+/// The four mapped anchors and cubic shading samples of a Cairo surface cell.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CairoCellEndpoint {
+    pub positions: [SemanticVec3; 4],
+    pub appearance: CairoSurfaceAppearance,
 }
 
 impl TryFrom<MorphData> for MeshMorph {
@@ -38,7 +51,40 @@ impl TryFrom<MorphData> for MeshMorph {
         {
             return Err("invalid mesh morph endpoints or triangle indices");
         }
+        if let Some(cells) = &data.cairo {
+            if data.vertices.len() != 4
+                || cells.iter().any(|cell| {
+                    cell.positions.iter().any(|p| !p.is_finite())
+                        || cell.appearance.boundary_controls.is_none()
+                        || !cell
+                            .appearance
+                            .is_valid_for_mesh(&cell.positions, &data.indices)
+                })
+            {
+                return Err("invalid Cairo surface cell correspondence");
+            }
+        }
+        let bounds = std::array::from_fn(|i| {
+            super::mesh::mesh_bounds(
+                data.vertices
+                    .iter()
+                    .map(|v| {
+                        let [x, y, z] = v[i][0].map(f64::from);
+                        SemanticVec3::new(x, y, z)
+                    })
+                    .chain(data.cairo.iter().flat_map(|pair| {
+                        pair[i]
+                            .appearance
+                            .boundary_controls
+                            .into_iter()
+                            .flatten()
+                            .flatten()
+                    })),
+            )
+        });
         Ok(Self {
+            bounds,
+            cairo: data.cairo,
             vertices: data.vertices,
             indices: data.indices,
         })
@@ -52,8 +98,13 @@ impl MeshMorph {
             && source.positions().len() == target.positions().len()
             && source.grid_cells() == target.grid_cells()
             && source.normals().is_some() == target.normals().is_some()
-            && source.cairo_appearance().is_none()
-            && target.cairo_appearance().is_none()
+            && match (source.cairo_appearance(), target.cairo_appearance()) {
+                (None, None) => true,
+                (Some(a), Some(b)) => {
+                    a.boundary_controls.is_some() && b.boundary_controls.is_some()
+                }
+                _ => false,
+            }
             && source.indices() == target.indices()
             && source.uvs() == target.uvs()
     }
@@ -71,12 +122,41 @@ impl MeshMorph {
         let vertices = (0..source.positions().len())
             .map(|i| [endpoint(source, i), endpoint(target, i)])
             .collect();
+        let endpoint = |mesh: &MeshResource| -> Option<CairoCellEndpoint> {
+            Some(CairoCellEndpoint {
+                positions: mesh.positions().try_into().ok()?,
+                appearance: *mesh.cairo_appearance()?,
+            })
+        };
+        let cairo = endpoint(source)
+            .zip(endpoint(target))
+            .map(|(a, b)| Box::new([a, b]));
         MorphData {
+            cairo,
             vertices,
             indices: source.indices().into(),
         }
         .try_into()
         .ok()
+    }
+
+    /// Interpolated endpoint boxes conservatively enclose every interpolated vertex.
+    pub fn bounds_at(&self, t: f32) -> super::MeshBounds3D {
+        let t = f64::from(t);
+        let mix = |a: SemanticVec3, b: SemanticVec3| {
+            SemanticVec3::new(
+                a.x * (1. - t) + b.x * t,
+                a.y * (1. - t) + b.y * t,
+                a.z * (1. - t) + b.z * t,
+            )
+        };
+        super::MeshBounds3D {
+            min: mix(self.bounds[0].min, self.bounds[1].min),
+            max: mix(self.bounds[0].max, self.bounds[1].max),
+        }
+    }
+    pub fn cairo_cells(&self) -> Option<&[CairoCellEndpoint; 2]> {
+        self.cairo.as_deref()
     }
 
     pub fn vertices(&self) -> &[MeshMorphVertex] {
@@ -89,6 +169,7 @@ impl MeshMorph {
         size_of::<Self>()
             .saturating_add(size_of_val(self.vertices()))
             .saturating_add(size_of_val(self.indices()))
+            .saturating_add(self.cairo_cells().map_or(0, size_of_val))
     }
 }
 

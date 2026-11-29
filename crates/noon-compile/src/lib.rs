@@ -284,7 +284,6 @@ impl CompiledSpatialState {
     pub fn supports_mesh_morph(&self) -> bool {
         self.draw_kind == CompiledSpatialDrawKind::Mesh
             && self.composition_domain == noon_core::SemanticSpatialCompositionDomain::World
-            && self.material != noon_core::SemanticSpatialMaterial::CairoSurface
             && self.camera_projection.is_none()
             && !self.point_light
     }
@@ -3782,7 +3781,7 @@ pub(crate) fn valid_compiled_track_for_spatial(
     is_geometry: bool,
 ) -> bool {
     if let TrackValues::PreparedMorph {
-        geometry: GeometryRef::MeshMorph(_),
+        geometry: GeometryRef::MeshMorph(pair),
         render_frame,
         ..
     } = values
@@ -3790,7 +3789,11 @@ pub(crate) fn valid_compiled_track_for_spatial(
         return property == Property::Morph
             && is_geometry
             && render_frame.is_none()
-            && spatial.is_some_and(CompiledSpatialState::supports_mesh_morph);
+            && spatial.is_some_and(|s| {
+                s.supports_mesh_morph()
+                    && (s.material == noon_core::SemanticSpatialMaterial::CairoSurface)
+                        == pair.cairo_cells().is_some()
+            });
     }
     let Some(spatial) = spatial else {
         return !matches!(property, Property::WorldTransform | Property::CameraProfile);

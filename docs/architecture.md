@@ -1797,7 +1797,9 @@ object motion reuse the bitmap and UVs. Clamp and repeat addressing are supporte
 For matching indexed, solid triangle meshes, `Transform(source, target)` prepares
 one pair of local position and normal buffers. The existing morph timeline samples
 their interpolation factor. Seeking and export use the same shader and resource
-lifetime. Completion installs the target geometry on the original scene object.
+lifetime. Cairo cell families retain both mapped perimeters and shading endpoints.
+Their shaded fills and strokes share the interpolated perimeter. Completion installs
+the target geometry on the original scene object.
 
 Sampled `Surface` cell families retain UV roles on ordinary semantic mesh
 objects. The default `shade_in_3d=True` path records Cairo-compatible endpoint

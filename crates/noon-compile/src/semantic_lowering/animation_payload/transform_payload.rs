@@ -157,13 +157,10 @@ pub(super) fn validate_transform_payload_shape(
         if source.style != target.style
             || source.spatial_properties() != target.spatial_properties()
             || source.z_index() != target.z_index()
-            || !matches!(
-                source.spatial_material(),
-                noon_core::SemanticSpatialMaterial::Unlit
-                    | noon_core::SemanticSpatialMaterial::PointLit
-            )
             || !matches!(source.style.fill, Some(noon_core::SemanticPaint::Solid(_)))
-            || source.style.stroke.is_some()
+            || (source.style.stroke.is_some()
+                && left.cairo_appearance().is_none()
+                && source.style.stroke_width > 0.)
             || source.style.fill_opacity != 1.
         {
             return Err(TransformPayloadValidationIssue::StyleChange);

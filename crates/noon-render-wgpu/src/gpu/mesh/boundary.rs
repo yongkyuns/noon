@@ -132,6 +132,17 @@ pub(super) fn fill_geometry(mesh: &MeshResource) -> Result<FillGeometry, Spatial
         });
     };
     let points = mesh.positions();
+    let segments =
+        std::array::from_fn(|i| segment_count(points[i], Some(controls[i]), points[(i + 1) % 4]));
+    sampled_fill(points, controls, &corners, segments)
+}
+
+pub(super) fn sampled_fill(
+    points: &[SemanticVec3],
+    controls: [[SemanticVec3; 2]; 4],
+    corners: &[Vertex],
+    segments: [u32; 4],
+) -> Result<FillGeometry, SpatialPrepareError> {
     let mut vertices = Vec::with_capacity(17);
     vertices.push(Vertex {
         position: lower_point(face_center(points))?,
@@ -145,7 +156,7 @@ pub(super) fn fill_geometry(mesh: &MeshResource) -> Result<FillGeometry, Spatial
     for from in 0..4 {
         let to = (from + 1) % 4;
         let controls = controls[from];
-        let segments = segment_count(points[from], Some(controls), points[to]);
+        let segments = segments[from];
         for segment in 0..segments {
             let t = f64::from(segment) / f64::from(segments);
             let point = cubic(points[from], controls, points[to], t);
@@ -280,7 +291,11 @@ fn topology(mesh: &MeshResource) -> BTreeMap<(u32, u32), (u32, u32)> {
     edges
 }
 
-fn segment_count(from: SemanticVec3, controls: Option<[SemanticVec3; 2]>, to: SemanticVec3) -> u32 {
+pub(super) fn segment_count(
+    from: SemanticVec3,
+    controls: Option<[SemanticVec3; 2]>,
+    to: SemanticVec3,
+) -> u32 {
     controls.map_or(1, |controls| {
         let linear = [
             interpolate(from, to, 1. / 3.),

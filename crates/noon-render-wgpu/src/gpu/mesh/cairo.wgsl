@@ -11,7 +11,8 @@ struct CairoGeometry {
     proxy_plane: vec4<u32>,
     perimeter: array<vec4<f32>, 16>,
 };
-@group(1) @binding(0) var<uniform> cairo_geometry: CairoGeometry;
+@group(1) @binding(0) var<uniform> cairo_source: CairoGeometry;
+@group(2) @binding(0) var<uniform> cairo_target: CairoGeometry;
 struct CairoOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) start: vec2<f32>,
@@ -29,7 +30,7 @@ struct CairoOutput {
     @location(12) @interpolate(flat) points6: vec4<f32>,
     @location(13) @interpolate(flat) points7: vec4<f32>,
 };
-fn cairo_output(position: vec4<f32>, world: mat4x4<f32>, color: vec4<f32>) -> CairoOutput {
+fn cairo_output(position: vec4<f32>, world: mat4x4<f32>, color: vec4<f32>, cairo_geometry: CairoGeometry) -> CairoOutput {
     let start_world = (world * cairo_geometry.p0).xyz + world[3].xyz;
     let end_world = (world * cairo_geometry.p6).xyz + world[3].xyz;
     let n0 = cairo_normal((world * cairo_geometry.span_p3_p0).xyz,
@@ -87,9 +88,12 @@ fn cairo_inward_normal(center: vec2<f32>, point: vec2<f32>, neighbor: vec2<f32>)
 }
 @vertex fn vs_cairo(input: VertexInput, @builtin(vertex_index) vertex: u32) -> CairoOutput {
     let world = mat4x4<f32>(input.world0, input.world1, input.world2, input.world3);
+    return cairo_face(world, input.color, input.position, vertex, cairo_source);
+}
+fn cairo_face(world: mat4x4<f32>, color: vec4<f32>, local: vec3<f32>, vertex: u32, cairo_geometry: CairoGeometry) -> CairoOutput {
     let transform = camera.view_projection * world;
-    var position = transform * vec4<f32>(input.position, 1.0);
-    var result = cairo_output(position, world, input.color);
+    var position = transform * vec4<f32>(local, 1.0);
+    var result = cairo_output(position, world, color, cairo_geometry);
     let count = u32(cairo_geometry.center.w);
     let scale = boundary_metrics.xy * 0.5;
     var lower = vec2<f32>(MAX_FINITE_F32);
@@ -186,7 +190,7 @@ fn cairo_inward_normal(center: vec2<f32>, point: vec2<f32>, neighbor: vec2<f32>)
 @vertex fn vs_cairo_boundary(input: EdgeInput) -> CairoOutput {
     let world = mat4x4<f32>(input.world0, input.world1, input.world2, input.world3);
     let geometry = boundary_geometry(input);
-    var result = cairo_output(geometry.position, world, input.color);
+    var result = cairo_output(geometry.position, world, input.color, cairo_source);
     result.boundary_line = geometry.line;
     return result;
 }
@@ -245,4 +249,55 @@ fn cairo_sample(input: CairoOutput) -> vec4<f32> {
     let color = cairo_fragment_color(input);
     return vec4<f32>(color.rgb,
         color.a * boundary_coverage(input.position.xy, input.boundary_line));
+}
+
+struct CairoInstance {
+    @location(2) world0: vec4<f32>, @location(3) world1: vec4<f32>,
+    @location(4) world2: vec4<f32>, @location(5) world3: vec4<f32>,
+    @location(6) normal0: vec4<f32>, @location(7) normal1: vec4<f32>,
+    @location(8) normal2: vec4<f32>, @location(9) color: vec4<f32>,
+};
+fn sampled_cell(t: f32) -> CairoGeometry {
+    if t == 0.0 { return cairo_source; }
+    if t == 1.0 { return cairo_target; }
+    var cell: CairoGeometry;
+    cell.p0 = mix(cairo_source.p0, cairo_target.p0, t);
+    cell.p6 = mix(cairo_source.p6, cairo_target.p6, t);
+    cell.span_p3_p0 = mix(cairo_source.span_p3_p0, cairo_target.span_p3_p0, t);
+    cell.span_p12_p0 = mix(cairo_source.span_p12_p0, cairo_target.span_p12_p0, t);
+    cell.span_p9_p6 = mix(cairo_source.span_p9_p6, cairo_target.span_p9_p6, t);
+    cell.span_p3_p6 = mix(cairo_source.span_p3_p6, cairo_target.span_p3_p6, t);
+    cell.center = mix(cairo_source.center, cairo_target.center, t);
+    for (var i=0u; i<u32(cairo_source.center.w); i++) {
+        cell.perimeter[i] = mix(cairo_source.perimeter[i],cairo_target.perimeter[i],t);
+    }
+    return cell;
+}
+@vertex fn vs_cairo_morph(input: CairoInstance, @builtin(vertex_index) index: u32) -> CairoOutput {
+    let cell = sampled_cell(input.normal2.w);
+    let count = u32(cell.center.w);
+    let triangle = index / 3u;
+    let corner = index % 3u;
+    var vertex = 0u;
+    var point = cell.center.xyz;
+    if corner != 0u {
+        let edge = (triangle + corner - 1u) % count;
+        vertex = edge + 1u;
+        point = cell.perimeter[edge].xyz;
+    }
+    let world = mat4x4<f32>(input.world0,input.world1,input.world2,input.world3);
+    return cairo_face(world, input.color, point, vertex, cell);
+}
+@vertex fn vs_cairo_morph_boundary(input: CairoInstance, @builtin(vertex_index) index: u32) -> CairoOutput {
+    let cell = sampled_cell(input.normal2.w);
+    let edge = index / 6u;
+    let i = index % 6u;
+    let corner = vec2<f32>(select(0.0,1.0,i==1u || i==2u || i==4u),select(-1.0,1.0,i==2u || i>=4u));
+    let vertices = EdgeInput(cell.perimeter[edge].xyz,cell.perimeter[(edge+1u)%u32(cell.center.w)].xyz,corner,
+        cell.center.xyz,input.world0,input.world1,input.world2,input.world3,input.normal0,input.normal1,input.normal2,input.color);
+    let world = mat4x4<f32>(input.world0,input.world1,input.world2,input.world3);
+    let geometry = boundary_geometry(vertices);
+    var result = cairo_output(geometry.position, world,input.color,cell);
+    result.boundary_line = geometry.line;
+    return result;
 }

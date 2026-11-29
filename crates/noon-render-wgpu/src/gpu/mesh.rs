@@ -85,6 +85,11 @@ struct TriangleBuffers {
     index_count: u32,
 }
 #[derive(Debug)]
+enum MorphBuffers {
+    Triangles(TriangleBuffers),
+    Cairo(cairo::ResidentCell),
+}
+#[derive(Debug)]
 struct ResidentMesh {
     triangles: Option<TriangleBuffers>,
     uvs: Option<wgpu::Buffer>,
@@ -98,11 +103,20 @@ struct Draw {
     instance: usize,
     material: SemanticSpatialMaterial,
     transparent: bool,
-    morph: Option<(Arc<noon_core::MeshMorph>, TriangleBuffers)>,
+    morph: Option<(Arc<noon_core::MeshMorph>, MorphBuffers)>,
     textured: bool,
     center: SemanticVec3,
     stroke: Option<Instance>,
 }
+impl Draw {
+    fn cairo_morph(&self) -> Option<&cairo::ResidentCell> {
+        match &self.morph {
+            Some((_, MorphBuffers::Cairo(cell))) => Some(cell),
+            _ => None,
+        }
+    }
+}
+
 struct StagedDraw {
     handle: GeometryResourceHandle,
     mesh: Arc<MeshResource>,
@@ -437,7 +451,7 @@ impl SpatialGpuState {
                         if alpha > 0.0 && alpha < 1.0 && !mesh.is_single_face() {
                             return Err(SpatialPrepareError::TransparentMesh(index));
                         }
-                        let stroke = object
+                        let mut stroke = object
                             .style
                             .stroke
                             .filter(|_| object.style.stroke_width > 0.0)
@@ -481,9 +495,9 @@ impl SpatialGpuState {
                         let morph = match frame.render_geometries[index].as_deref() {
                             None => None,
                             Some(GeometryRef::MeshMorph(pair))
-                                if stroke.is_none()
+                                if (pair.cairo_cells().is_some() == is_cairo(spatial.material))
+                                    && (stroke.is_none() || is_cairo(spatial.material))
                                     && alpha == 1.0
-                                    && !is_cairo(spatial.material)
                                     && object.fill_paint.is_none()
                                     && (0.0..=1.0).contains(&frame.morph(index)) =>
                             {
@@ -499,7 +513,10 @@ impl SpatialGpuState {
                             }
                             Some(_) => return Err(SpatialPrepareError::InvalidMeshMorph(index)),
                         };
-                        let bounds = mesh.bounds();
+                        let bounds = morph.as_ref().map_or_else(
+                            || mesh.bounds(),
+                            |pair| pair.bounds_at(frame.morph(index)),
+                        );
                         let local_center = SemanticVec3::new(
                             bounds.min.x * 0.5 + bounds.max.x * 0.5,
                             bounds.min.y * 0.5 + bounds.max.y * 0.5,
@@ -516,7 +533,10 @@ impl SpatialGpuState {
                         )
                         .ok_or(SpatialPrepareError::InvalidWorld(index))?;
                         if morph.is_some() {
-                            instance.normals[1][3] = frame.morph(index);
+                            instance.normals[2][3] = frame.morph(index);
+                            if let Some(pen) = &mut stroke {
+                                pen.normals[2][3] = frame.morph(index);
+                            }
                         }
                         draw = Some(StagedDraw {
                             morph,
@@ -589,6 +609,21 @@ impl SpatialGpuState {
             None => None,
         };
         // Validate every new resource and allocation before changing residency or issuing writes.
+        let mut new_cells = HashMap::new();
+        for (index, draw) in &staged {
+            if let Some(pair) = draw.as_ref().and_then(|d| d.morph.as_ref()) {
+                if let Some(cells) = pair.cairo_cells() {
+                    if !self
+                        .draws
+                        .get(index)
+                        .and_then(|d| d.morph.as_ref())
+                        .is_some_and(|(old, _)| Arc::ptr_eq(old, pair))
+                    {
+                        new_cells.insert(*index, cairo::PreparedCell::new(cells)?);
+                    }
+                }
+            }
+        }
         let mut new_meshes = HashMap::new();
         for (_, draw) in &staged {
             if let Some(draw) = draw {
@@ -898,6 +933,16 @@ impl SpatialGpuState {
                             return (pair, buffers);
                         }
                     }
+                    if let Some(cell) = new_cells.remove(&index) {
+                        stats.geometry_bytes += cairo::PreparedCell::BYTES;
+                        let gpu = self.gpu.as_ref().expect("active spatial renderer");
+                        let buffers = cell.retain(
+                            gpu.cairo.as_ref().expect("Cairo pipelines"),
+                            device,
+                            queue,
+                        );
+                        return (pair, MorphBuffers::Cairo(buffers));
+                    }
                     let vertices = bytemuck::cast_slice(pair.vertices());
                     let indices = bytemuck::cast_slice(pair.indices());
                     stats.geometry_bytes += vertices.len() + indices.len();
@@ -918,7 +963,7 @@ impl SpatialGpuState {
                         ),
                         index_count: pair.indices().len() as u32,
                     };
-                    (pair, buffers)
+                    (pair, MorphBuffers::Triangles(buffers))
                 });
                 let slot = previous.map(|old| old.instance).unwrap_or_else(|| {
                     self.free_instances.pop().unwrap_or_else(|| {
@@ -1145,12 +1190,22 @@ impl SpatialGpuState {
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         gpu: &'a GpuState,
-        draw: &Draw,
+        draw: &'a Draw,
         sample_count: u32,
         kind: PipelineKind,
     ) -> usize {
         if draw.stroke.is_none() {
             return 0;
+        }
+        if let Some(cell) = draw.cairo_morph() {
+            cell.draw(
+                pass,
+                gpu,
+                sample_count,
+                PipelineKind::CairoMorphBoundary,
+                draw.instance as u32,
+            );
+            return 1;
         }
         let Some((vertices, count)) = &self.meshes[&draw.handle].boundary else {
             return 0;
@@ -1262,7 +1317,7 @@ impl SpatialGpuState {
         }
         for &index in &self.material_draws {
             let draw = &self.draws[&index];
-            if let Some((_, triangles)) = &draw.morph {
+            if let Some((_, MorphBuffers::Triangles(triangles))) = &draw.morph {
                 pass.set_pipeline(gpu.pipelines.select(sample_count, PipelineKind::Morph));
                 pass.set_bind_group(0, &gpu.camera_group, &[]);
                 pass.set_vertex_buffer(1, gpu.instances.slice(..));
@@ -1316,6 +1371,18 @@ impl SpatialGpuState {
                 };
                 let draw = &self.draws[&index];
                 if is_cairo(draw.material) && !draw.transparent {
+                    if let Some(cell) = draw.cairo_morph() {
+                        cell.draw(
+                            &mut pass,
+                            gpu,
+                            sample_count,
+                            PipelineKind::CairoMorphInterior,
+                            draw.instance as u32,
+                        );
+                        draw_calls += 1;
+                        continue;
+                    }
+                    pass.set_pipeline(pipelines.select(sample_count, PipelineKind::CairoInterior));
                     let mesh = &self.meshes[&draw.handle];
                     pass.set_bind_group(1, mesh.cairo.as_ref().expect("Cairo appearance"), &[]);
                     encode_face(&mut pass, mesh, draw.instance as u32);
@@ -1350,7 +1417,20 @@ impl SpatialGpuState {
             path_pass = None;
             let draw = &self.draws[&index];
             let mesh = &self.meshes[&draw.handle];
-            if self.instances[draw.instance].color[3] > 0.0 {
+            if let Some(cell) = draw.cairo_morph() {
+                cell.draw(
+                    &mut pass,
+                    gpu,
+                    sample_count,
+                    if split_coverage && !draw.transparent {
+                        PipelineKind::CairoMorphFringe
+                    } else {
+                        PipelineKind::CairoMorph
+                    },
+                    draw.instance as u32,
+                );
+                draw_calls += 1;
+            } else if self.instances[draw.instance].color[3] > 0.0 {
                 if draw.textured {
                     if !gpu.bind_texture(
                         &mut pass,
@@ -1733,6 +1813,10 @@ enum PipelineKind {
     CairoMesh,
     CairoInterior,
     CairoFringe,
+    CairoMorph,
+    CairoMorphInterior,
+    CairoMorphFringe,
+    CairoMorphBoundary,
     CairoBoundary,
 }
 
@@ -1791,6 +1875,10 @@ fn pipeline(
         Boundary => ("vs_boundary", "fs_boundary"),
         BoundaryInterior => ("vs_boundary", "fs_boundary_interior"),
         BoundaryFringe => ("vs_boundary", "fs_boundary_fringe"),
+        CairoMorph => ("vs_cairo_morph", "fs_cairo"),
+        CairoMorphInterior => ("vs_cairo_morph", "fs_cairo_interior"),
+        CairoMorphFringe => ("vs_cairo_morph", "fs_cairo_fringe"),
+        CairoMorphBoundary => ("vs_cairo_morph_boundary", "fs_cairo_boundary"),
         CairoMesh => ("vs_cairo", "fs_cairo"),
         CairoInterior => ("vs_cairo", "fs_cairo_interior"),
         CairoFringe => ("vs_cairo", "fs_cairo_fringe"),
@@ -1798,11 +1886,20 @@ fn pipeline(
     };
     let boundary = matches!(
         kind,
-        Boundary | BoundaryInterior | BoundaryFringe | CairoBoundary
+        Boundary | BoundaryInterior | BoundaryFringe | CairoBoundary | CairoMorphBoundary
+    );
+    let procedural = matches!(
+        kind,
+        CairoMorph | CairoMorphInterior | CairoMorphFringe | CairoMorphBoundary
     );
     let transparent = !matches!(
         kind,
-        Mesh | Morph | Texture | ExplicitTexture | CairoInterior | BoundaryInterior
+        Mesh | Morph
+            | Texture
+            | ExplicitTexture
+            | CairoInterior
+            | CairoMorphInterior
+            | BoundaryInterior
     );
     const VERTEX: [wgpu::VertexAttribute; 2] =
         wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
@@ -1820,7 +1917,7 @@ fn pipeline(
             entry_point: Some(vertex),
             compilation_options: Default::default(),
             buffers: &[
-                Some(wgpu::VertexBufferLayout {
+                (!procedural).then_some(wgpu::VertexBufferLayout {
                     array_stride: if boundary {
                         size_of::<boundary::EdgeVertex>()
                     } else if matches!(kind, Morph) {

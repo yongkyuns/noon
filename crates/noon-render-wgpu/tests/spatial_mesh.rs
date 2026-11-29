@@ -3353,6 +3353,80 @@ fn crossing_wire_uses_pixel_depth_at_opaque_cairo_faces_and_their_shared_seam() 
 }
 
 #[test]
+fn deforming_cairo_cell_matches_independently_sampled_curvature_and_stroke() {
+    pollster::block_on(async {
+        let gpu = wgpu::Instance::default();
+        let Ok(adapter) = gpu.request_adapter(&Default::default()).await else {
+            return;
+        };
+        let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+        let target = Target::new(&device);
+        let cell = |bottom| {
+            let (store, node, _) =
+                cairo_boundary_test_store(true, false, true, false, Some([bottom, 0.5]));
+            let StoredGeometry::Resource(handle) = store
+                .semantic_object_state_checked(node)
+                .unwrap()
+                .content
+                .geometry()
+                .unwrap()
+            else {
+                panic!("cell resource")
+            };
+            let Some(noon_core::GeometryResource::Mesh(mesh)) =
+                store.geometry_resources().get(handle)
+            else {
+                panic!("cell mesh")
+            };
+            let mut index = SemanticExecutionIndex::new();
+            let (scene, _) = lower_semantic_execution(&store, &mut index)
+                .unwrap()
+                .into_parts();
+            (
+                SceneInstance::new(scene),
+                index.execution_object_id(node).unwrap(),
+                mesh.clone(),
+            )
+        };
+        let (mut scene, id, start) = cell(-0.5);
+        let (_, _, end) = cell(-1.5);
+        let (mut reference, _, _) = cell(-1.);
+        let pair = noon_core::MeshMorph::between(&start, &end).unwrap();
+        scene
+            .apply_execution_patch(&ExecutionPatch::AddTrack(TrackDefinition {
+                id: TrackId::new(1),
+                object: id,
+                property: Property::Morph,
+                values: TrackValues::PreparedMorph {
+                    from: 0.,
+                    to: 1.,
+                    geometry: noon_core::GeometryRef::MeshMorph(std::sync::Arc::new(pair)),
+                    render_frame: None,
+                    source_transform: noon_core::Transform2D::IDENTITY,
+                },
+                timing: TrackTiming::new(0., 1., RateFunction::Linear),
+                time_map: CompositionTimeMap::identity(),
+            }))
+            .unwrap();
+        let renderer = || {
+            let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
+            renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+            (renderer, FramePreparer::new())
+        };
+        let (mut r, mut p) = renderer();
+        let (_, expected) =
+            render(&device, &queue, &mut r, &mut p, &mut reference, &target).unwrap();
+        let (mut r, mut p) = renderer();
+        let (_, initial) = render(&device, &queue, &mut r, &mut p, &mut scene, &target).unwrap();
+        scene.seek(0.5).unwrap();
+        let (stats, actual) = render(&device, &queue, &mut r, &mut p, &mut scene, &target).unwrap();
+        assert_eq!(stats.geometry_bytes, 0);
+        assert_ne!(initial, actual);
+        assert!(actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1));
+    });
+}
+
+#[test]
 fn adjacent_cairo_cells_blend_independent_pixel_coverage_without_reupload() {
     pollster::block_on(async {
         let instance = wgpu::Instance::default();

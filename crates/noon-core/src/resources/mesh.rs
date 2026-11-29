@@ -65,7 +65,7 @@ pub struct MeshBounds3D {
     pub max: SemanticVec3,
 }
 
-fn mesh_bounds(points: impl IntoIterator<Item = SemanticVec3>) -> MeshBounds3D {
+pub(super) fn mesh_bounds(points: impl IntoIterator<Item = SemanticVec3>) -> MeshBounds3D {
     let mut points = points.into_iter();
     let mut min = points.next().expect("validated nonempty mesh positions");
     let mut max = min;
