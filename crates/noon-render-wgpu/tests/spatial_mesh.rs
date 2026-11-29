@@ -4022,3 +4022,78 @@ fn translucent_faces_sort_after_opaque_geometry_and_reorder_on_pose_changes() {
         );
     });
 }
+
+#[test]
+fn crossing_translucent_meshes_blend_by_pixel_depth_and_respect_an_opaque_occluder() {
+    pollster::block_on(async {
+        let Ok(adapter) = wgpu::Instance::default()
+            .request_adapter(&Default::default())
+            .await
+        else {
+            return;
+        };
+        let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+        let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
+        renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+        let target = Target::new(&device);
+        let mut preparer = FramePreparer::new();
+        let mut store = SemanticStore::new();
+        let mut camera = SemanticObjectState::new(StoredGeometry::Circle { radius: 0.0 });
+        camera.set_role(SemanticObjectRole::Camera3D);
+        camera
+            .set_camera_projection(Some(projection(true)))
+            .unwrap();
+        camera.transform.translation.z = 5.;
+        attach(&mut store, camera);
+        for (slope, offset, color, extent, alpha) in [
+            (-0.5, 0., Color::rgb(1., 0., 0.), 2., 0.5),
+            (0.5, 0., Color::rgb(0., 0., 1.), 2., 0.5),
+            (0., 1., Color::rgb(0., 1., 0.), 0.25, 1.0),
+        ] {
+            // The center vertex makes these general indexed meshes. Both translucent
+            // surfaces have the same centroid but exchange depth across the image.
+            let points = [
+                (-extent, -extent),
+                (extent, -extent),
+                (extent, extent),
+                (-extent, extent),
+                (0., 0.),
+            ];
+            let mesh = MeshResource::new(
+                points
+                    .map(|(x, y)| SemanticVec3::new(x, y, x * slope + offset))
+                    .to_vec(),
+                None,
+                vec![0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4],
+            )
+            .unwrap();
+            let handle = store.insert_geometry_mesh(mesh);
+            let mut state = SemanticObjectState::new(StoredGeometry::Resource(handle));
+            state.style = opaque_style(color);
+            state.style.fill_opacity = alpha;
+            attach(&mut store, state);
+        }
+        let (compiled, _) = lower_semantic_execution(&store, &mut SemanticExecutionIndex::new())
+            .unwrap()
+            .into_parts();
+        let mut scene = SceneInstance::new(compiled);
+        scene.seek(0.).unwrap();
+        let (_, image) = render(
+            &device,
+            &queue,
+            &mut renderer,
+            &mut preparer,
+            &mut scene,
+            &target,
+        )
+        .unwrap();
+        for (x, front, back) in [(40, 0, 2), (88, 2, 0)] {
+            let color = pixel(&image, x, 64);
+            assert!(
+                color[front].abs_diff(128) <= 1 && color[back].abs_diff(64) <= 1,
+                "x={x}: {color:?}"
+            );
+        }
+        assert_eq!(pixel(&image, 64, 64), [0, 255, 0, 255]);
+    });
+}

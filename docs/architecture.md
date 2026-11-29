@@ -1827,16 +1827,14 @@ non-planar faces and non-simple rings use the sampled fan path. [#2744](https://
 Border quads retain analytic pixel coverage
 and screen-space extrusion during camera movement. Ordinary mesh vertex and
 instance layouts remain unchanged. Cairo-only scenes need no multisample target.
-Translucency uses individual triangle or canonical quad cells. Opaque world
-geometry populates depth first. Translucent and Cairo cells paint each fill and
-border together in camera-depth order, with authored painter order breaking
-ties. Color-only cell changes preserve that cached order. Uniform translucent
-Surface fills use the shared cell family, including unshaded fills with zero
-stroke width. Cube and Prism use six retained faces. The qualified overlap
-profile covers uniform-fill convex boxes and non-intersecting surface layers
-when overlapping objects occupy separate view-depth ranges. Camera motion can
-reverse their draw order while reusing mesh resources. Intersecting or cyclic
-overlaps require per-pixel ordering evidence and a separate contract.
+Opaque geometry populates depth first. Translucent unlit and point-lit triangle
+meshes and the Cairo faces of Cube and Prism use a world-space binary space
+partition when they comprise the ordered layer. A split retains barycentric
+positions and normals. Uncut triangles reuse resident indices, and moving the
+camera changes traversal order without rebuilding geometry. Coplanar faces
+retain painter order. Sampled Cairo coverage, borders and world paths share the
+existing camera-depth list when present; its qualification covers separated
+layers. Color-only changes preserve both caches.
 [#2745](https://github.com/yongkyuns/noon/issues/2745)
 
 Cairo World-path miter joins use Cairo's 10× limit; the ordinary World-path

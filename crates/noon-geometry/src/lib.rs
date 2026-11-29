@@ -33,6 +33,8 @@ pub use smoothing::{
     SplineBoundary,
 };
 pub use surface_wire::surface_wire_mesh;
+mod transparency;
+pub use transparency::{TrianglePartition, TrianglePiece};
 mod mesh_helpers;
 pub use mesh_helpers::{line_3d_axis, line_3d_mesh, triangular_polyhedron_mesh};
 

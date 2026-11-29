@@ -3502,14 +3502,16 @@ class _SceneOnlySource(ast.NodeVisitor):
                         and set(values) <= {size_key, "fill_color", "fill_opacity",
                                             "stroke", "stroke_width", "shade_in_3d"}
                         and valid_size
-                        and self._trusted_sketch_call(values.get("stroke"))
+                        and ("stroke" not in values or self._trusted_sketch_call(values["stroke"]))
                         and ("stroke_width" not in values or self._finite_number(values["stroke_width"]))
                         and ("fill_color" not in values or self._spatial_color(values["fill_color"]))
                         and ("fill_opacity" not in values or isinstance(values["fill_opacity"], ast.Constant)
                              and type(values["fill_opacity"].value) in (int, float)
-                             and values["fill_opacity"].value in (0, 1))
+                             and 0 <= values["fill_opacity"].value <= 1
+                             and ("stroke" not in values or values["fill_opacity"].value in (0, 1)))
                         and ("shade_in_3d" not in values or isinstance(values["shade_in_3d"], ast.Constant)
-                             and values["shade_in_3d"].value is False))
+                             and type(values["shade_in_3d"].value) is bool
+                             and ("stroke" not in values or values["shade_in_3d"].value is False)))
             if node.func.id == "SurfaceMesh":
                 return (self._trusted_noon_binding("SurfaceMesh") and len(node.args) == 1
                         and isinstance(node.args[0], ast.Name)

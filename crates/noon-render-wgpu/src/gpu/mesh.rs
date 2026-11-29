@@ -6,6 +6,7 @@ mod boundary;
 mod cairo;
 mod lighting;
 mod texture;
+mod transparency;
 use super::raster_image_gpu::RasterImageGpuRenderer;
 use lighting::{LightBuffer, LightUniform, MAX_POINT_LIGHTS};
 
@@ -188,6 +189,7 @@ pub(super) struct SpatialGpuState {
     material_draws: BTreeSet<usize>,
     opaque_lines: BTreeSet<usize>,
     depth_order: Vec<DepthOrderEntry>,
+    transparency: transparency::Transparency,
     stroked_draws: BTreeSet<usize>,
     instances: Vec<Instance>,
     free_instances: Vec<usize>,
@@ -443,12 +445,6 @@ impl SpatialGpuState {
                         };
                         let alpha = color.alpha * object.style.opacity * object.appearance;
                         if !alpha.is_finite() || !(0.0..=1.0).contains(&alpha) {
-                            return Err(SpatialPrepareError::TransparentMesh(index));
-                        }
-                        // Object-depth ordering is well-defined for a retained
-                        // face family. Arbitrary multi-face translucent meshes
-                        // require a different ordering contract and remain rejected.
-                        if alpha > 0.0 && alpha < 1.0 && !mesh.is_single_face() {
                             return Err(SpatialPrepareError::TransparentMesh(index));
                         }
                         let mut stroke = object
@@ -744,6 +740,13 @@ impl SpatialGpuState {
             return Err(SpatialPrepareError::BufferLimit);
         }
 
+        let partition = self.transparency.prepare(
+            &staged,
+            frame,
+            painter_order,
+            full || changes.has_painter_order_change(),
+            device.limits().max_buffer_size,
+        )?;
         let mut stats = SpatialUploadStats {
             rows_visited: indices.len(),
             ..Default::default()
@@ -1078,6 +1081,9 @@ impl SpatialGpuState {
                 });
             }
         }
+        stats.geometry_bytes +=
+            self.transparency
+                .update(partition, cameras.values().next().copied(), device, queue);
         self.cameras = cameras;
         if let Some(gpu) = &mut self.gpu {
             if self.viewport != viewport {
@@ -1403,8 +1409,16 @@ impl SpatialGpuState {
                 );
             }
         }
+        let ordered = if self.transparency.covers(&self.depth_order) {
+            draw_calls +=
+                self.transparency
+                    .encode(&mut pass, gpu, &self.meshes, &self.draws, sample_count);
+            &[][..]
+        } else {
+            &self.depth_order[..]
+        };
         let mut path_pass = None;
-        for entry in &self.depth_order {
+        for entry in ordered {
             let index = match entry.draw {
                 DepthDraw::Mesh(index) => index,
                 DepthDraw::Path(id) => {

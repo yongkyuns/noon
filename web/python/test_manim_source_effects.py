@@ -9,6 +9,11 @@ from _manim_source_execution import source_execution_proof, source_is_scene_only
 
 
 class SourceEffectsTests(unittest.TestCase):
+    def test_translucent_cube_enters_prepared_playback(self):
+        source = "from noon import *\nclass S(ThreeDScene):\n def construct(self):\n  self.add_world_mobjects(Cube(fill_opacity=0.55))"
+        self.assertTrue(source_execution_proof(source)["admitted"])
+        self.assertFalse(source_execution_proof(source.replace("0.55", "external()"))["admitted"])
+
     def test_literal_mesh_texture_only_prepares_inert_pixel_data_and_sampling(self):
         source = Path(__file__).with_name("examples").joinpath("textured_surface.py").read_text()
         self.assertTrue(source_execution_proof(source)["admitted"])
