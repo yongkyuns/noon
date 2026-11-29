@@ -66,6 +66,8 @@ const rows = [
   ['showcase-drawn-sleeve-fold','showcase_drawn_sleeve_fold.py','5282e636f2d8cfe58b472c8222146f346a95bcf2100e98e3f5f211bdd7c72cbf','incremental','ordinary',[], 'finite-complete', true],
   ['showcase-target-pointing','showcase_target_pointing.py','93556071296257da41f09399d05cd0726bb80e0957b6dd5d63a3171389dd015e','incremental','ordinary',[], 'finite-complete', true],
   ['showcase-retarget-blink','showcase_retarget_blink.py','8eee8e589bc7a0126df0f98b94af976d33c51e43dd6b5a818cb498045dd62660','observed','observed-replay',[], 'observed-complete'],
+  ['showcase-pocket-light','showcase_pocket_light.py','10822062314c0274b59598a4cfef5c3626f2ce7cbda53f61e2db94fdaf1497d9','incremental','ordinary',['sections'], 'finite-complete', true],
+  ['showcase-night-tide','showcase_night_tide.py','1a40a65cd2fb8e13fad5717c884dd2fcd10c2185e5b429266136fe95105e4722','incremental','ordinary',[], 'looped', true],
 ];
 
 export const SHOWCASE_PROFILE_EXPECTATIONS = Object.freeze(rows.map(
