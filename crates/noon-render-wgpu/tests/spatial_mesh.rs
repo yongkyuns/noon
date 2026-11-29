@@ -3176,7 +3176,7 @@ fn unit_grid() -> MeshResource {
 }
 
 #[test]
-fn surface_reveal_clips_inside_a_cell_before_depth_and_rewinds_without_uploads() {
+fn surface_reveal_interpolates_grid_rows_before_depth_and_rewinds_without_uploads() {
     pollster::block_on(async {
         let Ok(adapter) = wgpu::Instance::default()
             .request_adapter(&Default::default())
@@ -3199,9 +3199,20 @@ fn surface_reveal_clips_inside_a_cell_before_depth_and_rewinds_without_uploads()
         attach(&mut store, camera);
 
         let grid = store.insert_geometry_mesh(unit_grid());
-        let mut plane = SemanticObjectState::new(StoredGeometry::Resource(grid));
-        plane.style = opaque_style(Color::RED);
-        attach(&mut store, plane.clone());
+        let mut background = SemanticObjectState::new(StoredGeometry::Resource(grid));
+        background.style = opaque_style(Color::RED);
+        attach(&mut store, background);
+        // The widening top edge distinguishes interpolation of the U rows
+        // from clipping the original triangles along their diagonal.
+        let quad = unit_grid();
+        let mut vertices = quad.positions().to_vec();
+        vertices[3].x = 3.;
+        let skewed = MeshResource::new(vertices, None, quad.indices().to_vec())
+            .unwrap()
+            .with_grid_cells([1, 1])
+            .unwrap();
+        let mut plane =
+            SemanticObjectState::new(StoredGeometry::Resource(store.insert_geometry_mesh(skewed)));
         plane.style = opaque_style(Color::BLUE);
         plane.transform.orientation = noon_core::SemanticOrientation::Spatial(
             SemanticRotation3D::from_axis_angle(
@@ -3247,8 +3258,9 @@ fn surface_reveal_clips_inside_a_cell_before_depth_and_rewinds_without_uploads()
         let quarter = sample(0.25);
         let blue = pixel(&quarter, 46, 56);
         assert_ne!(blue, red);
-        assert_eq!(pixel(&quarter, 55, 56), red);
-        assert_eq!(pixel(&sample(0.4), 55, 56), blue);
+        assert_eq!(pixel(&quarter, 58, 56), blue);
+        assert_eq!(pixel(&quarter, 65, 56), red);
+        assert_eq!(pixel(&sample(0.4), 65, 56), blue);
         let end = sample(1.);
         assert_eq!(pixel(&end, 80, 56), blue);
         assert_eq!(

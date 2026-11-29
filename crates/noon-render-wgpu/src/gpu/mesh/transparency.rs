@@ -309,7 +309,7 @@ impl Transparency {
                 pass.draw(p.range.clone(), id..id + 1);
             } else {
                 let mesh = mesh.triangles.as_ref().unwrap();
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_vertex_buffer(0, mesh.vertex_slice());
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(p.range.clone(), 0, id..id + 1);
             }

@@ -1812,8 +1812,9 @@ operation. Scalar fills map each cell's midpoint through its authored axes and
 interpolate the palette there. Compact grids keep one nearest-sampled color
 texel per cell in the shared mesh material. For solid opaque grids without a border,
 `Create(surface)` samples the existing reveal track along U. It draws a prefix
-of the resident triangles and clips the last column at the fractional U coordinate
-before writing depth. Camera motion, seeking and export use the same draw.
+of the resident triangles. The advancing row interpolates corresponding vertices
+of adjacent U rows, matching the geometry of ManimGL’s U-axis reveal. Camera motion,
+seeking and export use the same depth-tested draw.
 `SurfaceMesh` samples an independent line grid
 on the surface triangles once. Each direction has its own line count and the
 grid has its own stroke and world pose. Surface borders derive immutable

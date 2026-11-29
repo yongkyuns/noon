@@ -2375,6 +2375,17 @@ pub(super) fn create_buffer_with_data(
     contents: &[u8],
     usage: wgpu::BufferUsages,
 ) -> wgpu::Buffer {
+    create_buffer_with_data_at(device, queue, label, 0, contents, usage)
+}
+
+fn create_buffer_with_data_at(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: wgpu::Label<'_>,
+    offset: wgpu::BufferAddress,
+    contents: &[u8],
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
     assert!(
         !contents.is_empty()
             && contents
@@ -2384,11 +2395,11 @@ pub(super) fn create_buffer_with_data(
     );
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label,
-        size: contents.len() as wgpu::BufferAddress,
+        size: offset + contents.len() as wgpu::BufferAddress,
         usage: usage | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    queue.write_buffer(&buffer, 0, contents);
+    queue.write_buffer(&buffer, offset, contents);
     buffer
 }
 

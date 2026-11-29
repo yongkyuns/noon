@@ -163,7 +163,7 @@ impl SpatialGpuState {
             pass.draw(range, id..id + 1);
         } else {
             let triangles = mesh.triangles.as_ref().unwrap();
-            pass.set_vertex_buffer(0, triangles.vertices.slice(..));
+            pass.set_vertex_buffer(0, triangles.vertex_slice());
             pass.set_vertex_buffer(1, gpu.instances.slice(..));
             pass.set_index_buffer(triangles.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(range, 0, id..id + 1);
