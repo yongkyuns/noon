@@ -22,6 +22,18 @@ class SourceEffectsTests(unittest.TestCase):
                 self.assertEqual(source_execution_proof(source, auto_prepare_latex=True),
                                  {"admitted": True, "reason": None})
 
+    def test_arrow3d_prepares_with_finite_endpoints(self):
+        source = dedent("""
+            from noon import *
+            class SpatialVector(ThreeDScene):
+                def construct(self):
+                    arrow = Arrow3D((0, 0, 0), (2, 1, 0), height=0.4, color=ORANGE)
+                    self.add_world_mobjects(arrow)
+                    self.wait(1)
+        """)
+        self.assertTrue(source_execution_proof(source)["admitted"])
+        self.assertFalse(source_execution_proof(source.replace("(2, 1, 0)", "endpoint()"))["admitted"])
+
     def test_sketch_line3d_prepares_explicit_unshaded_options(self):
         source = Path(__file__).with_name("examples").joinpath("line3d_sketch_silhouette.py").read_text()
         source = source.replace("stroke=SketchStroke", "checkerboard_colors=False, shade_in_3d=False, stroke=SketchStroke")

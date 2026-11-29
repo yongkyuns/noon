@@ -302,6 +302,27 @@ impl SpatialMeshInput {
         .map_err(|e| invalid("spatial.invalid_mesh", e))
     }
 
+    pub fn arrow_3d(
+        start: &[f64],
+        end: &[f64],
+        thickness: f64,
+        height: f64,
+        base_radius: f64,
+        segments: usize,
+    ) -> Result<Self, AuthoringFailure> {
+        crate::arrow_3d_mesh(
+            vec3(start, "start")?,
+            vec3(end, "end")?,
+            thickness,
+            height,
+            base_radius,
+            segments,
+        )
+        .map(mesh_options)
+        .map(|options| Self { options })
+        .map_err(|e| invalid("spatial.invalid_mesh", e))
+    }
+
     pub fn sketch_line_3d(
         start: &[f64],
         end: &[f64],

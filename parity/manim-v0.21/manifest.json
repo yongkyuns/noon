@@ -1490,7 +1490,7 @@
       "source": "parity/manim-v0.21/spatial_primitives.py",
       "direct_factory": "createDirectSpatialPrimitivesSmokeRenderer",
       "expected_duration": 1.0,
-      "expected_object_count": 14,
+      "expected_object_count": 15,
       "sample_times": [
         0.0,
         0.5,
@@ -1501,7 +1501,7 @@
         "max_differing_ratio": 0.02,
         "max_mean_absolute_channel_error": 1.5
       },
-      "notes": "Native and direct-WASM ordinary Scene publication of the bounded Line3D tube, explicit triangle, separate six-face unshaded Prism family at 0.75 fill opacity, oriented open/closed Cylinder/Cone meshes, and a bounded partial Sphere patch, matched to the pinned Manim source using the existing spatial mesh raster tolerance."
+      "notes": "Native and direct-WASM ordinary Scene publication of the bounded Line3D tube, Arrow3D, explicit triangle, separate six-face unshaded Prism family at 0.75 fill opacity, oriented open/closed Cylinder/Cone meshes, and a bounded partial Sphere patch, matched to the pinned Manim source using the existing spatial mesh raster tolerance."
     },
     {
       "id": "spatial-primitives-worker",
@@ -1509,7 +1509,7 @@
       "source": "parity/manim-v0.21/spatial_primitives.py",
       "noon_source": "web/python/examples/noon_spatial_primitives.py",
       "expected_duration": 1.0,
-      "expected_object_count": 14,
+      "expected_object_count": 15,
       "sample_times": [
         0.0,
         0.5,
@@ -1520,7 +1520,7 @@
         "max_differing_ratio": 0.02,
         "max_mean_absolute_channel_error": 1.5
       },
-      "notes": "The same Line3D, explicit triangle, separate six-face unshaded 0.75-opacity Prism family, and oriented open/closed Cylinder/Cone scene through the actual async Python worker, retained geometry bridge, and existing renderer; all line mesh defaults that affect geometry/material are set explicitly."
+      "notes": "The same Line3D, Arrow3D, explicit triangle, separate six-face unshaded 0.75-opacity Prism family, and oriented open/closed Cylinder/Cone scene through the actual async Python worker, retained geometry bridge, and existing renderer; all line mesh defaults that affect geometry/material are set explicitly."
     },
     {
       "id": "spatial-cairo-cube-prism-direct",

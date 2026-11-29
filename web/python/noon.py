@@ -1992,6 +1992,7 @@ _PUBLIC_EXPORTS = {
     "Cube": "_manim_spatial_geometry",
     "Cylinder": "_manim_spatial_geometry",
     "Prism": "_manim_spatial_geometry",
+    "Arrow3D": "_manim_spatial_geometry",
     "Line3D": "_manim_spatial_geometry",
     "Torus": "_manim_spatial_geometry",
     "Cone": "_manim_spatial_geometry",

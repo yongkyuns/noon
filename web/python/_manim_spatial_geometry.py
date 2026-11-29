@@ -239,6 +239,21 @@ class _SketchLine3D(Line3D, _compat.Group):
     """The mesh and retained outline share one semantic family."""
 
 
+class Arrow3D(_Mesh3D):
+    """An opaque cylindrical shaft and conical tip, measured in scene units."""
+
+    def __init__(self, start=(-1, 0, 0), end=(1, 0, 0), thickness=0.02, height=0.3,
+                 base_radius=0.08, color=_base.WHITE, resolution=24, *, point_lit=False):
+        from _noon_spatial import _bulk, _vector
+
+        mesh = _Mesh3D._solid(
+            "arrow3D", (_bulk(_vector(start)), _bulk(_vector(end)), float(thickness),
+                        float(height), float(base_radius), _sample_count(resolution, "Arrow3D")),
+            {"color": _color(color), "point_lit": point_lit},
+        )
+        _take_mesh(self, mesh)
+
+
 class Surface(_Mesh3D, _compat.Group):
     """Sampled surface; callback values feed Rust-owned UV topology.
 
@@ -721,4 +736,4 @@ def _angular_sweep(name, value):
     return values
 
 
-__all__ = ["Cone", "Cube", "Cylinder", "Dot3D", "Line3D", "Prism", "Sphere", "Surface", "Torus"]
+__all__ = ["Arrow3D", "Cone", "Cube", "Cylinder", "Dot3D", "Line3D", "Prism", "Sphere", "Surface", "Torus"]

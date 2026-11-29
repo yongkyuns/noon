@@ -17,6 +17,11 @@ class SpatialPrimitives(ThreeDScene):
             thickness=0.18, color=RED, resolution=16,
             checkerboard_colors=False, stroke_width=0, shade_in_3d=False,
         )
+        arrow = Arrow3D(
+            start=(0.6, 1.55, 0.0), end=(2.0, 1.95, 0.3),
+            checkerboard_colors=False, stroke_width=0, shade_in_3d=False,
+            thickness=0.07, height=0.45, base_radius=0.21, resolution=24, color=ORANGE,
+        )
         triangle = Polygon(
             np.array([0.45, -1.0, 0.0]),
             np.array([2.25, -1.0, 0.0]),
@@ -51,7 +56,7 @@ class SpatialPrimitives(ThreeDScene):
             fill_color=PINK, checkerboard_colors=False, stroke_width=0,
             shade_in_3d=False,
         )
-        self.add(line, triangle, prism, cylinder, open_cylinder, cone, open_cone, sphere_patch)
+        self.add(line, arrow, triangle, prism, cylinder, open_cylinder, cone, open_cone, sphere_patch)
         self.play(
             line.animate.shift(0.25 * OUT),
             triangle.animate.rotate(0.4, axis=UP, about_point=ORIGIN),

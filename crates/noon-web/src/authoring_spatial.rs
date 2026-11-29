@@ -105,6 +105,19 @@ impl WasmMeshOptions {
             .map(Into::into)
             .map_err(js_error)
     }
+    #[wasm_bindgen(js_name = arrow3D)]
+    pub fn arrow_3d(
+        start: &[f64],
+        end: &[f64],
+        thickness: f64,
+        height: f64,
+        base_radius: f64,
+        segments: usize,
+    ) -> Result<Self, JsValue> {
+        input::SpatialMeshInput::arrow_3d(start, end, thickness, height, base_radius, segments)
+            .map(Into::into)
+            .map_err(js_error)
+    }
 
     #[wasm_bindgen(js_name = sketchLine3D)]
     pub fn sketch_line_3d(

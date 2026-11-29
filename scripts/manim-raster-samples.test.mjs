@@ -437,8 +437,8 @@ test("Line3D, triangle, and translucent Prism fixtures use the existing paired r
   assert.equal(direct.source, "parity/manim-v0.21/spatial_primitives.py");
   assert.equal(worker.source, direct.source);
   assert.equal(worker.noon_source, "web/python/examples/noon_spatial_primitives.py");
-  assert.equal(direct.expected_object_count, 14);
-  assert.equal(worker.expected_object_count, 14);
+  assert.equal(direct.expected_object_count, 15);
+  assert.equal(worker.expected_object_count, 15);
 
   const workerSource = await readFile(path.join(repoRoot, worker.noon_source), "utf8");
   assert.match(workerSource, /\bLine3D\(/);

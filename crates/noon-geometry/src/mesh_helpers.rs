@@ -32,6 +32,14 @@ pub fn line_3d_mesh(
     if !thickness.is_finite() || thickness <= 0.0 {
         return Err(SurfaceError::InvalidRange);
     }
+    place_endpoint_mesh(cylinder_mesh(thickness, length, segments)?, start, axis)
+}
+
+pub(super) fn place_endpoint_mesh(
+    mesh: MeshResource,
+    start: SemanticVec3,
+    axis: SemanticVec3,
+) -> Result<MeshResource, SurfaceError> {
     let direction = normalize(axis).ok_or(SurfaceError::InvalidRange)?;
     let sine = direction.x.hypot(direction.y);
     let rotation = if sine > 0.0 {
@@ -45,7 +53,6 @@ pub fn line_3d_mesh(
         SemanticRotation3D::from_axis_angle(SemanticVec3::new(1.0, 0.0, 0.0), std::f64::consts::PI)
     }
     .ok_or(SurfaceError::NonFiniteNormal)?;
-    let mesh = cylinder_mesh(thickness, length, segments)?;
     let positions = mesh
         .positions()
         .iter()

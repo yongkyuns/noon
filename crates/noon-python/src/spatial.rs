@@ -102,6 +102,20 @@ impl MeshInput {
             .map_err(engine_error)
     }
     #[staticmethod]
+    #[pyo3(name = "arrow3D")]
+    fn arrow_3d(
+        start: Vec<f64>,
+        end: Vec<f64>,
+        thickness: f64,
+        height: f64,
+        base_radius: f64,
+        segments: usize,
+    ) -> Result<Self, PyErr> {
+        input::SpatialMeshInput::arrow_3d(&start, &end, thickness, height, base_radius, segments)
+            .map(Into::into)
+            .map_err(engine_error)
+    }
+    #[staticmethod]
     #[pyo3(name = "sketchLine3D")]
     fn sketch_line_3d(
         start: Vec<f64>,
