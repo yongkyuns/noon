@@ -24,6 +24,29 @@ fn world_values(values: &[f64]) -> Result<noon::SemanticWorldTransform3D, JsValu
 
 #[wasm_bindgen]
 impl CanonicalAuthoringSceneContext {
+    #[wasm_bindgen(js_name = setMeshSurfaceFillByValue)]
+    pub fn set_mesh_surface_fill_by_value(
+        &mut self,
+        source: &WasmAuthoringMobjectHandle,
+        frame: &crate::authoring_coordinates::WasmThreeDAxesFrame,
+        axis: usize,
+        colors: &[f64],
+        pivots: &[f64],
+    ) -> Result<(), JsValue> {
+        let scale = noon::integration::spatial_input::surface_color_scale(
+            frame.frame,
+            axis,
+            colors,
+            pivots,
+        )
+        .map_err(js_error)?;
+        let running = self.inner.requires_live_mutation_routing();
+        self.inner
+            .local_authoring_scene()
+            .map_err(js_error)?
+            .set_mesh_surface_fill_by_value(source.semantic_mobject(), &scale)
+            .map_err(|e| js_error(crate::AuthoringFailure::from_scene_mutation(e, running)))
+    }
     #[wasm_bindgen(js_name = setSurfaceFillByValue)]
     pub fn set_surface_fill_by_value(
         &mut self,

@@ -1165,6 +1165,24 @@ impl Context {
             .set_camera_profile(&target.handle, profile)
             .map_err(|error| engine_error(AuthoringFailure::from_scene_mutation(error, running)))
     }
+    #[pyo3(name = "setMeshSurfaceFillByValue")]
+    fn set_mesh_surface_fill_by_value(
+        &mut self,
+        target: &MobjectHandle,
+        frame: &crate::coordinates::ThreeDAxesObservation,
+        axis: usize,
+        colors: Vec<f64>,
+        pivots: Vec<f64>,
+    ) -> PyResult<()> {
+        let scale = noon::integration::spatial_input::surface_color_scale(
+            frame.frame,
+            axis,
+            &colors,
+            &pivots,
+        )
+        .map_err(engine_error)?;
+        self.edit_scene(|scene| scene.set_mesh_surface_fill_by_value(&target.handle, &scale))
+    }
     #[pyo3(name = "setSurfaceFillByValue")]
     fn set_surface_fill_by_value(
         &mut self,

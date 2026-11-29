@@ -164,3 +164,61 @@ impl Scene {
         self.apply_semantic_transaction(transaction).map(|_| ())
     }
 }
+
+impl Mobject {
+    fn surface_value_paint(
+        &self,
+        scale: &SurfaceColorScale,
+        session: Option<&ExecutionSession>,
+    ) -> Result<crate::ImagePaintOptions, AuthoringError> {
+        let ([nu, nv], points) = super::surface_mesh::sampled_positions(self.into(), session)?;
+        // U increases to the right and V upwards. Raster rows start at the top.
+        let mut pixels = Vec::with_capacity(4 * nu * nv);
+        for v in (0..nv).rev() {
+            for u in 0..nu {
+                let a = u * (nv + 1) + v;
+                let b = a + nv + 1;
+                let corners = [a, b, b + 1, a + 1].map(|i| points[i]);
+                let midpoint = noon_geometry::surface_perimeter_midpoint(
+                    &corners,
+                    None,
+                    SemanticWorldTransform3D::IDENTITY,
+                )
+                .ok_or(AuthoringError::NonFiniteGeometry)?;
+                let c = scale.sample(midpoint)?;
+                pixels.extend([c.red, c.green, c.blue, c.alpha].map(|x| (255. * x).round() as u8));
+            }
+        }
+        let mut paint = crate::ImagePaintOptions::rgba8(nu as u32, nv as u32, pixels)?;
+        paint.set_mapping(
+            noon_core::ImageMapping::new(
+                noon_core::ImageFit::Stretch,
+                [0.5; 2],
+                noon_core::ImageAddressMode::Clamp,
+                Default::default(),
+            )
+            .expect("fixed unit UV mapping"),
+        );
+        paint.set_sampling(noon_core::RasterImageSampling::Nearest);
+        Ok(paint)
+    }
+
+    pub fn set_surface_fill_by_value(
+        &mut self,
+        scale: &SurfaceColorScale,
+    ) -> Result<(), AuthoringError> {
+        self.set_fill_image(self.surface_value_paint(scale, None)?, None)
+    }
+}
+
+impl Scene {
+    pub fn set_mesh_surface_fill_by_value(
+        &mut self,
+        surface: &Mobject,
+        scale: &SurfaceColorScale,
+    ) -> Result<(), AuthoringError> {
+        self.require_object(surface)?;
+        let paint = surface.surface_value_paint(scale, self.running_execution())?;
+        self.set_fill_image(surface, paint, None).map(|_| ())
+    }
+}

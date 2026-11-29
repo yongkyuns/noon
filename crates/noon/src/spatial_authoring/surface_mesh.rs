@@ -21,7 +21,7 @@ fn world_pose(
     }
 }
 
-fn sampled_positions(
+pub(super) fn sampled_positions(
     target: MobjectTarget<'_>,
     session: Option<&ExecutionSession>,
 ) -> Result<([usize; 2], Vec<SemanticVec3>), AuthoringError> {

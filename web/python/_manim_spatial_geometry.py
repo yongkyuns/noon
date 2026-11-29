@@ -413,14 +413,14 @@ class Surface(_Mesh3D, _compat.Group):
         rgba = _bulk(v for c in colors for v in (c.red, c.green, c.blue, c.alpha))
         pivots = _bulk(pivots)
         family = getattr(self, "_semantic_family_handle", None)
-        if family is None:
-            raise NotImplementedError("per-cell colors require a sampled Surface family")
-        context = _group_target_context(self)
+        target = self._semantic_handle if family is None else family
+        context = _path_authoring_context(self) if family is None else _group_target_context(self)
         with _owned(axes._coordinate_frame()) as frame:
             if context is None:
-                engine_call(family.setFillByValue, frame, _index(axis), rgba, pivots)
+                engine_call(target.setFillByValue, frame, _index(axis), rgba, pivots)
             else:
-                engine_call(context.setSurfaceFillByValue, family, frame, _index(axis), rgba, pivots)
+                method = context.setMeshSurfaceFillByValue if family is None else context.setSurfaceFillByValue
+                engine_call(method, target, frame, _index(axis), rgba, pivots)
         return self
 
     def set_fill_by_checkerboard(self, *colors, opacity=1):

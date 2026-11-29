@@ -552,6 +552,21 @@ fn rotate(radians: f64, axis: &[f64], about_values: &[f64]) -> Result<WorldAffin
 
 #[wasm_bindgen]
 impl WasmAuthoringMobjectHandle {
+    #[wasm_bindgen(js_name = setFillByValue)]
+    pub fn set_mesh_fill_by_value(
+        &mut self,
+        frame: &crate::authoring_coordinates::WasmThreeDAxesFrame,
+        axis: usize,
+        colors: &[f64],
+        pivots: &[f64],
+    ) -> Result<(), JsValue> {
+        let scale =
+            input::surface_color_scale(frame.frame, axis, colors, pivots).map_err(js_error)?;
+        self.semantic_mobject()
+            .clone()
+            .set_surface_fill_by_value(&scale)
+            .map_err(js_error)
+    }
     #[wasm_bindgen(js_name = surfaceGridOptions)]
     pub fn surface_grid_options(
         &self,

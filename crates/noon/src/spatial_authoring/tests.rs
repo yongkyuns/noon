@@ -738,8 +738,29 @@ fn value_fill_uses_world_coordinates_and_preserves_cell_resources_and_opacity() 
     let store = Rc::clone(scene.integration_store());
     let before = store.borrow().geometry_resources().stats();
     scene.set_surface_fill_by_value(&surface, &scale).unwrap();
+    assert_eq!(store.borrow().geometry_resources().stats(), before);
+    // The compact grid keeps one texture shared by all cells. Sampling along V
+    // distinguishes the top-first raster rows from the mesh parameter order.
+    let compact = scene
+        .mesh(MeshOptions::new(flat_grid().into_mesh_resource().unwrap()))
+        .unwrap();
+    let y_scale = SurfaceColorScale::new(frame, 1, &colors, Some(&[0., 1.])).unwrap();
+    scene
+        .set_mesh_surface_fill_by_value(&compact, &y_scale)
+        .unwrap();
+    let state = compact.state().unwrap();
+    let paint = state.style.fill.as_ref().unwrap().as_image().unwrap();
+    assert_eq!(paint.sampling(), noon_core::RasterImageSampling::Nearest);
+    let pixels = store
+        .borrow()
+        .raster_image_resources()
+        .get(paint.resource())
+        .unwrap()
+        .rgba8()
+        .to_vec();
+    assert!(pixels[0] > pixels[8]);
+    assert_eq!(&pixels[..4], &pixels[4..8]);
     let store = store.borrow();
-    assert_eq!(store.geometry_resources().stats(), before);
     for leaf in store
         .ordered_leaf_nodes(surface.family().node_id())
         .unwrap()

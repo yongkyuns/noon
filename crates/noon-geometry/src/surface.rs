@@ -614,7 +614,19 @@ pub fn surface_cell_midpoint(
     world: noon_core::SemanticWorldTransform3D,
 ) -> Option<SemanticVec3> {
     let corners: &[SemanticVec3; 4] = cell.positions().try_into().ok()?;
-    let controls = cell.cairo_appearance().and_then(|a| a.boundary_controls);
+    surface_perimeter_midpoint(
+        corners,
+        cell.cairo_appearance().and_then(|a| a.boundary_controls),
+        world,
+    )
+}
+
+/// Sample the same perimeter point from four grid corners without allocating a cell mesh.
+pub fn surface_perimeter_midpoint(
+    corners: &[SemanticVec3; 4],
+    controls: Option<[[SemanticVec3; 2]; 4]>,
+    world: noon_core::SemanticWorldTransform3D,
+) -> Option<SemanticVec3> {
     let mut curves = [[SemanticVec3::ZERO; 4]; 4];
     let mut lengths = [0.0; 4];
     let distance = |a: SemanticVec3, b: SemanticVec3| (a.x - b.x).hypot(a.y - b.y).hypot(a.z - b.z);
