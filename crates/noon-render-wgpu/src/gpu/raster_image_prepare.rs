@@ -282,11 +282,6 @@ impl RasterImageFramePreparer {
                     else {
                         return Err(invalid());
                     };
-                    if !resource.is_opaque()
-                        || paint.mapping().address() == noon_core::ImageAddressMode::Transparent
-                    {
-                        return Err(invalid());
-                    }
                     if !mesh.has_texture_coordinates() {
                         return Err(invalid());
                     }

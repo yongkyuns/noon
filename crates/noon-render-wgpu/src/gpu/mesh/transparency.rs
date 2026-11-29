@@ -19,11 +19,12 @@ use std::{
 struct Source {
     handle: GeometryResourceHandle,
     mesh: Arc<MeshResource>,
+    textured: bool,
     world: SemanticWorldTransform3D,
 }
 impl PartialEq for Source {
     fn eq(&self, other: &Self) -> bool {
-        self.handle == other.handle && self.world == other.world
+        self.handle == other.handle && self.world == other.world && self.textured == other.textured
     }
 }
 
@@ -40,6 +41,7 @@ pub(super) struct Transparency {
     tree: TrianglePartition,
     pieces: Vec<Piece>,
     split: Option<wgpu::Buffer>,
+    uvs: Option<wgpu::Buffer>,
     order: Vec<usize>,
     draws: Vec<Piece>,
     camera: Option<SemanticCamera3D>,
@@ -50,6 +52,7 @@ pub(super) struct Prepared {
     tree: TrianglePartition,
     pieces: Vec<Piece>,
     vertices: Vec<Vertex>,
+    uvs: Vec<[f32; 2]>,
 }
 
 impl Transparency {
@@ -68,7 +71,6 @@ impl Transparency {
                 .filter(|d| {
                     d.transparent
                         && d.instance.color[3] > 0.
-                        && !d.textured
                         && d.stroke.is_none()
                         && d.mesh.topology() == MeshTopology::Triangles
                         && (!super::is_cairo(d.material)
@@ -79,6 +81,7 @@ impl Transparency {
                 .map(|d| Source {
                     handle: d.handle,
                     mesh: d.mesh.clone(),
+                    textured: d.textured,
                     world: frame.objects[*row]
                         .world_transform()
                         .expect("compiled spatial mesh"),
@@ -128,6 +131,8 @@ impl Transparency {
         let tree =
             TrianglePartition::new(&triangles, limit).ok_or(SpatialPrepareError::BufferLimit)?;
         let mut vertices = Vec::new();
+        let mut uvs = Vec::new();
+        let need_uvs = sources.values().any(|s| s.textured);
         let mut pieces = Vec::with_capacity(tree.pieces().len());
         for piece in tree.pieces() {
             let (row, index, indices) = primitives[piece.primitive];
@@ -142,21 +147,28 @@ impl Transparency {
                             .map_or([0.; 3], |n| noon_core::unit_mesh_normal(n[i as usize])),
                     }
                 });
+                let coordinates = indices.map(|i| {
+                    if let Some(uvs) = mesh.uvs() {
+                        return uvs[i as usize];
+                    }
+                    mesh.grid_cells().map_or([0.; 2], |[u, v]| {
+                        let stride = v + 1;
+                        [
+                            (i / stride) as f32 / u as f32,
+                            (i % stride) as f32 / v as f32,
+                        ]
+                    })
+                });
                 let start =
                     u32::try_from(vertices.len()).map_err(|_| SpatialPrepareError::BufferLimit)?;
                 for j in 1..polygon.len() - 1 {
                     for &weights in [&polygon[0], &polygon[j], &polygon[j + 1]] {
-                        let blend = |v: [[f32; 3]; 3]| {
-                            std::array::from_fn(|i| {
-                                (f64::from(v[0][i]) * weights[0]
-                                    + f64::from(v[1][i]) * weights[1]
-                                    + f64::from(v[2][i]) * weights[2])
-                                    as f32
-                            })
-                        };
+                        if need_uvs {
+                            uvs.push(blend(coordinates, weights));
+                        }
                         vertices.push(Vertex {
-                            position: blend(corners.map(|v| v.position)),
-                            normal: blend(corners.map(|v| v.normal)),
+                            position: blend(corners.map(|v| v.position), weights),
+                            normal: blend(corners.map(|v| v.normal), weights),
                         });
                     }
                 }
@@ -185,6 +197,7 @@ impl Transparency {
             tree,
             pieces,
             vertices,
+            uvs,
         }))
     }
 
@@ -198,26 +211,33 @@ impl Transparency {
         let changed = prepared.is_some();
         let mut bytes = 0;
         if let Some(p) = prepared {
-            let data = bytemuck::cast_slice(&p.vertices);
-            bytes = data.len();
-            if !data.is_empty() {
-                if let Some(buffer) = self
-                    .split
-                    .as_ref()
-                    .filter(|b| b.size() >= data.len() as u64)
+            for (slot, data, label) in [
+                (
+                    &mut self.split,
+                    bytemuck::cast_slice(&p.vertices),
+                    "Noon clipped translucent triangles",
+                ),
+                (
+                    &mut self.uvs,
+                    bytemuck::cast_slice(&p.uvs),
+                    "Noon clipped mesh UVs",
+                ),
+            ] {
+                bytes += data.len();
+                if data.is_empty() {
+                    *slot = None;
+                } else if let Some(buffer) = slot.as_ref().filter(|b| b.size() >= data.len() as u64)
                 {
                     queue.write_buffer(buffer, 0, data);
                 } else {
-                    self.split = Some(create_buffer_with_data(
+                    *slot = Some(create_buffer_with_data(
                         device,
                         queue,
-                        Some("Noon clipped translucent triangles"),
+                        Some(label),
                         data,
                         wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                     ));
                 }
-            } else {
-                self.split = None;
             }
             self.sources = p.sources;
             self.tree = p.tree;
@@ -255,6 +275,7 @@ impl Transparency {
         gpu: &'a GpuState,
         meshes: &'a HashMap<GeometryResourceHandle, ResidentMesh>,
         rows: &BTreeMap<usize, Draw>,
+        images: Option<&'a super::RasterImageGpuRenderer>,
         samples: u32,
     ) -> usize {
         pass.set_bind_group(0, &gpu.camera_group, &[]);
@@ -262,7 +283,16 @@ impl Transparency {
         for p in &self.draws {
             let draw = &rows[&p.row];
             let mesh = &meshes[&draw.handle];
-            if super::is_cairo(draw.material) {
+            if draw.textured {
+                let uv = if p.split {
+                    self.uvs.as_ref()
+                } else {
+                    mesh.uvs.as_ref()
+                };
+                if !gpu.bind_texture(pass, images, p.row, samples, true, uv) {
+                    continue;
+                }
+            } else if super::is_cairo(draw.material) {
                 pass.set_pipeline(
                     gpu.cairo
                         .as_ref()
@@ -286,4 +316,12 @@ impl Transparency {
         }
         self.draws.len()
     }
+}
+
+fn blend<const N: usize>(values: [[f32; N]; 3], weights: [f64; 3]) -> [f32; N] {
+    std::array::from_fn(|i| {
+        (f64::from(values[0][i]) * weights[0]
+            + f64::from(values[1][i]) * weights[1]
+            + f64::from(values[2][i]) * weights[2]) as f32
+    })
 }

@@ -24,6 +24,15 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+/// Immutable resources from the same installed frame as the spatial rows.
+#[derive(Clone, Copy)]
+pub struct SpatialResources<'a> {
+    pub geometries: &'a dyn GeometryResourceLookup,
+    pub texts: &'a dyn noon_core::TextResourceLookup,
+    pub fonts: &'a dyn noon_core::FontResourceLookup,
+    pub images: Option<&'a dyn noon_core::RasterImageResourceLookup>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SpatialUploadStats {
     pub rows_visited: usize,
@@ -45,6 +54,7 @@ pub enum SpatialPrepareError {
     MissingCamera,
     MultipleCameras,
     MissingMesh(usize),
+    MissingMeshImage(usize),
     InvalidWorld(usize),
     InvalidCamera,
     UnrepresentableVertex,
@@ -222,9 +232,12 @@ impl SpatialGpuState {
             publication.frame(),
             publication.changes(),
             publication.viewer_rows_changed(),
-            publication.geometry_resources(),
-            publication.text_resources(),
-            publication.font_resources(),
+            SpatialResources {
+                geometries: publication.geometry_resources(),
+                texts: publication.text_resources(),
+                fonts: publication.font_resources(),
+                images: Some(publication.raster_image_resources()),
+            },
             publication.painter_order(),
             camera,
         )
@@ -241,9 +254,7 @@ impl SpatialGpuState {
         frame: &FrameState,
         changes: &FrameChanges,
         viewer_rows_changed: bool,
-        geometry_resources: &dyn GeometryResourceLookup,
-        text_resources: &dyn noon_core::TextResourceLookup,
-        font_resources: &dyn noon_core::FontResourceLookup,
+        resources: SpatialResources<'_>,
         painter_order: &[u32],
         camera: super::Camera2D,
     ) -> Result<SpatialUploadStats, SpatialPrepareError> {
@@ -271,9 +282,7 @@ impl SpatialGpuState {
             viewport,
             frame,
             if retry { &clean } else { changes },
-            geometry_resources,
-            text_resources,
-            font_resources,
+            resources,
             painter_order,
             camera,
         )?;
@@ -291,9 +300,7 @@ impl SpatialGpuState {
         viewport: [u32; 2],
         frame: &FrameState,
         changes: &FrameChanges,
-        resources: &dyn GeometryResourceLookup,
-        text_resources: &dyn noon_core::TextResourceLookup,
-        font_resources: &dyn noon_core::FontResourceLookup,
+        resources: SpatialResources<'_>,
         painter_order: &[u32],
         camera: super::Camera2D,
     ) -> Result<SpatialUploadStats, SpatialPrepareError> {
@@ -345,9 +352,9 @@ impl SpatialGpuState {
                 changes,
                 camera,
                 painter_order,
-                resources,
-                text_resources,
-                font_resources,
+                resources.geometries,
+                resources.texts,
+                resources.fonts,
             )
             .map_err(SpatialPrepareError::SpatialPath)?;
         let mut cameras = self.cameras.clone(); // at most one admitted camera
@@ -425,9 +432,11 @@ impl SpatialGpuState {
                             return Err(SpatialPrepareError::MissingMesh(index));
                         };
                         let handle = resources
+                            .geometries
                             .current_handle(*id)
                             .ok_or(SpatialPrepareError::MissingMesh(index))?;
-                        let Some(GeometryResource::Mesh(mesh)) = resources.get(handle) else {
+                        let Some(GeometryResource::Mesh(mesh)) = resources.geometries.get(handle)
+                        else {
                             return Err(SpatialPrepareError::MissingMesh(index));
                         };
                         if spatial.material == SemanticSpatialMaterial::PointLit {
@@ -534,18 +543,32 @@ impl SpatialGpuState {
                                 pen.normals[2][3] = frame.morph(index);
                             }
                         }
+                        let paint = object
+                            .fill_paint
+                            .as_deref()
+                            .and_then(noon_core::SemanticPaint::as_image);
+                        let translucent_pixels = if let Some(paint) = paint {
+                            if let Some(images) = resources.images {
+                                let image = images
+                                    .get(paint.resource())
+                                    .ok_or(SpatialPrepareError::MissingMeshImage(index))?;
+                                !image.is_opaque()
+                                    || paint.mapping().address()
+                                        == noon_core::ImageAddressMode::Transparent
+                            } else {
+                                true
+                            }
+                        } else {
+                            false
+                        };
                         draw = Some(StagedDraw {
                             morph,
                             handle,
                             mesh: mesh.clone(),
                             instance,
                             material: spatial.material,
-                            transparent: alpha < 1.0,
-                            textured: object
-                                .fill_paint
-                                .as_deref()
-                                .and_then(noon_core::SemanticPaint::as_image)
-                                .is_some(),
+                            transparent: alpha < 1.0 || translucent_pixels,
+                            textured: paint.is_some(),
                             center,
                             stroke,
                         });
@@ -1410,9 +1433,14 @@ impl SpatialGpuState {
             }
         }
         let ordered = if self.transparency.covers(&self.depth_order) {
-            draw_calls +=
-                self.transparency
-                    .encode(&mut pass, gpu, &self.meshes, &self.draws, sample_count);
+            draw_calls += self.transparency.encode(
+                &mut pass,
+                gpu,
+                &self.meshes,
+                &self.draws,
+                images,
+                sample_count,
+            );
             &[][..]
         } else {
             &self.depth_order[..]
@@ -2126,9 +2154,12 @@ mod tests {
                 [64, 64],
                 frame,
                 &FrameChanges::all(),
-                &resources,
-                &texts,
-                &fonts,
+                super::SpatialResources {
+                    geometries: &resources,
+                    texts: &texts,
+                    fonts: &fonts,
+                    images: None,
+                },
                 order,
                 camera,
             )
@@ -2262,9 +2293,12 @@ mod tests {
                 [64, 64],
                 frame,
                 changes,
-                scene.geometry_resources(),
-                scene.text_resources(),
-                scene.font_resources(),
+                super::SpatialResources {
+                    geometries: scene.geometry_resources(),
+                    texts: scene.text_resources(),
+                    fonts: scene.font_resources(),
+                    images: Some(scene.raster_image_resources()),
+                },
                 order,
                 camera,
             )

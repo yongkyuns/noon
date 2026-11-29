@@ -31,5 +31,7 @@ fn textured_vertex(input: VertexInput, uv: vec2<f32>) -> TexturedVertex {
 @fragment fn fs_texture(input: TexturedVertex) -> @location(0) vec4<f32> {
     if mapping.u.w == 1.0 && (any(input.uv < vec2(0.0)) || any(input.uv > vec2(1.0))) { discard; }
     let color = raster_sample(mesh_image, input.uv, textureDimensions(mesh_image), mapping.sampling, mapping.address, 1.0);
-    return mesh_shading(VertexOutput(input.position, input.color, input.world_position, input.world_normal, input.point_lit), vec4(color.rgb, input.color.a));
+    if color.a <= 0.0 { discard; }
+    return mesh_shading(VertexOutput(input.position, input.color, input.world_position, input.world_normal, input.point_lit),
+        vec4(color.rgb / color.a, color.a * input.color.a));
 }

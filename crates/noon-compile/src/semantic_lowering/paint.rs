@@ -305,8 +305,7 @@ pub fn lower_fill(
             noon_core::SemanticSpatialMaterial::Unlit
                 | noon_core::SemanticSpatialMaterial::PointLit
         ) || !mesh.has_texture_coordinates()
-            || !resource.is_opaque()
-            || image.mapping().address() == noon_core::ImageAddressMode::Transparent
+            || resource.video().is_some()
         {
             return Err(invalid());
         }

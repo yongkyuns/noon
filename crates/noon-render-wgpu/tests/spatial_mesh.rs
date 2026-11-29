@@ -3160,7 +3160,7 @@ fn cairo_concave_planar_proxy_preserves_sloped_depth() {
 }
 
 #[test]
-fn opaque_texture_follows_surface_parameters_and_keeps_pixels_resident_across_pose_edits() {
+fn mesh_texture_maps_surface_parameters_and_keeps_pixels_resident_across_pose_edits() {
     pollster::block_on(async {
         let instance = wgpu::Instance::default();
         let Ok(adapter) = instance.request_adapter(&Default::default()).await else {
@@ -3168,7 +3168,8 @@ fn opaque_texture_follows_surface_parameters_and_keeps_pixels_resident_across_po
         };
         let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
         let target = Target::new(&device);
-        for explicit in [false, true] {
+        for (explicit, translucent) in [(false, false), (true, false), (false, true), (true, true)]
+        {
             let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
             renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
             let mut text = renderer.create_retained_text_state(&device, &queue);
@@ -3196,13 +3197,30 @@ fn opaque_texture_follows_surface_parameters_and_keeps_pixels_resident_across_po
             } else {
                 mesh
             };
+            if translucent {
+                let points = mesh
+                    .positions()
+                    .iter()
+                    .map(|p| SemanticVec3::new(2. * p.x, 2. * p.y, p.x))
+                    .collect();
+                let crossing = store.insert_geometry_mesh(
+                    MeshResource::new(points, None, mesh.indices().to_vec()).unwrap(),
+                );
+                let mut state = SemanticObjectState::new(StoredGeometry::Resource(crossing));
+                state.style = opaque_style(Color::rgba(1., 1., 1., 0.5));
+                attach(&mut store, state);
+            }
             let geometry = store.insert_geometry_mesh(mesh);
-            let colors = [
+            let mut colors = [
                 [241, 10, 82, 255],
                 [21, 248, 9, 255],
                 [78, 16, 249, 255],
                 [250, 236, 20, 255],
             ];
+            if translucent {
+                colors[1][3] = 128;
+                colors[2][3] = 0;
+            }
             let node = store
                 .with_raster_image_rgba8(2, 2, colors.concat(), |store, handle| {
                     let mut panel = SemanticObjectState::new(StoredGeometry::Resource(geometry));
@@ -3247,7 +3265,7 @@ fn opaque_texture_follows_surface_parameters_and_keeps_pixels_resident_across_po
                     upload.images.pixel_bytes_uploaded,
                     if step == 0 { 16 } else { 0 }
                 );
-                if step > 0 {
+                if step > 0 && !translucent {
                     assert_eq!(spatial.geometry_bytes, 0);
                 }
                 let mut encoder = device.create_command_encoder(&Default::default());
@@ -3272,7 +3290,24 @@ fn opaque_texture_follows_surface_parameters_and_keeps_pixels_resident_across_po
                     .into_iter()
                     .zip(expected)
                 {
-                    assert_eq!(pixel(&image, x + dx, y), color);
+                    let actual = pixel(&image, x + dx, y);
+                    if translucent {
+                        let alpha = f32::from(color[3]) / 255.;
+                        for i in 0..3 {
+                            let sample = f32::from(color[i]) * alpha;
+                            let expected = if x + dx < 64 {
+                                sample + 127.5 * (1. - alpha)
+                            } else {
+                                127.5 + sample * 0.5
+                            };
+                            assert!(
+                                actual[i].abs_diff(expected.round() as u8) <= 1,
+                                "pixel {x},{y}: {actual:?} expected channel {i}={expected}"
+                            );
+                        }
+                    } else {
+                        assert_eq!(actual, color);
+                    }
                 }
             }
         }
