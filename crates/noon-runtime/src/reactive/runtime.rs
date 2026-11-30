@@ -615,6 +615,7 @@ const fn property_slot(property: Property) -> u16 {
         Property::EffectSize => 22,
         Property::EffectThreshold => 23,
         Property::Emission => 24,
+        Property::StrokeFlow => 281,
         Property::EffectShader(index) => 25 + index as u16,
     }
 }

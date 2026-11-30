@@ -361,6 +361,7 @@ impl SceneInstance {
                             Property::Fill,
                             Property::Stroke,
                             Property::StrokeWidth,
+                            Property::StrokeFlow,
                             Property::Opacity,
                         ],
                     );

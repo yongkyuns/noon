@@ -73,6 +73,9 @@ pub enum SemanticAnimationCompletion {
         paint: Option<noon_core::SemanticPaint>,
         opacity: f64,
     },
+    StrokeFlow {
+        value: Option<noon_core::StrokeFlow>,
+    },
     /// Execution-only lifecycle completion. Appearance is not authored object state.
     Fade { direction: SemanticFadeDirection },
     /// Execution-only reveal lifecycle completion. Reveal is not authored object state.
@@ -106,6 +109,7 @@ pub(super) fn completion_at_endpoint(
             SemanticAnimationCompletion::Property { .. }
                 | SemanticAnimationCompletion::Fill { .. }
                 | SemanticAnimationCompletion::Stroke { .. }
+                | SemanticAnimationCompletion::StrokeFlow { .. }
                 | SemanticAnimationCompletion::ContentMorph { .. }
                 | SemanticAnimationCompletion::WorldTransform { .. }
                 | SemanticAnimationCompletion::CameraProfile { .. }
@@ -2002,6 +2006,24 @@ pub(super) fn lower_affine_channels(
             || from.style.emission != target.style.emission,
         &mut channels,
     )?;
+    if source.style.stroke_flow != target.style.stroke_flow
+        || from.style.stroke_flow != target_style.stroke_flow
+    {
+        // Stroke flow has no reactive signal binding. The semantic stroke domain
+        // is used only for conflict diagnostics; the exact driver key is distinct
+        // from stroke paint, width, and reveal.
+        channels.push(LoweredAffineChannel {
+            property: Property::StrokeFlow,
+            conflict_property: SemanticObjectProperty::StrokeOpacity,
+            completion: SemanticAnimationCompletion::StrokeFlow {
+                value: target.style.stroke_flow,
+            },
+            values: TrackValues::StrokeFlow {
+                from: from.style.stroke_flow,
+                to: target_style.stroke_flow,
+            },
+        });
+    }
     if let Some(channel) = lower_object_opacity_channel(
         source.style.object_opacity,
         target.style.object_opacity,
@@ -3373,6 +3395,7 @@ pub(super) fn driver_key(object: ObjectId, property: Property) -> DriverKey {
         Property::EffectSize => 22,
         Property::EffectThreshold => 23,
         Property::Emission => 24,
+        Property::StrokeFlow => 281,
         Property::EffectShader(index) => 25 + u16::from(index),
     };
     (object.get(), slot, None)
@@ -3390,6 +3413,7 @@ fn style_is_finite(style: Style) -> bool {
     color_is_finite(style.fill)
         && color_is_finite(style.stroke)
         && style.stroke_width.is_finite()
+        && style.stroke_flow.is_none_or(noon_core::StrokeFlow::is_valid)
         && style.opacity.is_finite()
 }
 
@@ -4185,6 +4209,35 @@ mod tests {
                 property: SemanticObjectProperty::StrokeOpacity,
             })
         );
+    }
+
+    #[test]
+    fn stroke_flow_channel_captures_effective_phase_without_claiming_paint() {
+        let mut store = SemanticStore::new();
+        let object = visible_object(&mut store);
+        let source = store.semantic_object_state_checked(object).unwrap();
+        let mut target = source.clone();
+        let from = noon_core::StrokeFlow::new(0.25, 0.75, -0.5);
+        let to = noon_core::StrokeFlow::new(0.25, 0.75, 1.5);
+        target.style.stroke_flow = to;
+        let mut current = effective(Transform2D::default());
+        current.style.stroke_flow = from;
+        let tracks = lower_affine_channels(source, &target, current).unwrap();
+        let flow = tracks
+            .iter()
+            .find(|track| track.property == Property::StrokeFlow)
+            .unwrap();
+        assert_eq!(flow.values, TrackValues::StrokeFlow { from, to });
+        assert_eq!(
+            flow.completion,
+            SemanticAnimationCompletion::StrokeFlow { value: to }
+        );
+        for property in [Property::Stroke, Property::StrokeWidth, Property::Reveal] {
+            assert_ne!(
+                driver_key(ObjectId::new(7), Property::StrokeFlow),
+                driver_key(ObjectId::new(7), property)
+            );
+        }
     }
 
     #[test]

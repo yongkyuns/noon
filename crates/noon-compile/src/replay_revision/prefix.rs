@@ -28,6 +28,7 @@ fn local_property(property: Property) -> bool {
             | Property::Stroke
             | Property::StrokeWidth
             | Property::Emission
+            | Property::StrokeFlow
             | Property::Opacity
             | Property::Appearance
             | Property::Reveal

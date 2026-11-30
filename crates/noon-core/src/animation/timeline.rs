@@ -464,6 +464,8 @@ pub enum Property {
     EffectSize,
     /// A schema field on one exact shader attachment generation.
     EffectShader(u8),
+    /// Retained local-distance foreground stroke pattern.
+    StrokeFlow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -479,6 +481,7 @@ pub enum ValueKind {
     Object,
     WorldTransform,
     CameraProfile,
+    StrokeFlow,
 }
 
 impl Property {
@@ -502,6 +505,7 @@ impl Property {
             Self::Transform => ValueKind::Object,
             Self::WorldTransform => ValueKind::WorldTransform,
             Self::CameraProfile => ValueKind::CameraProfile,
+            Self::StrokeFlow => ValueKind::StrokeFlow,
             Self::Emission => ValueKind::Emission,
             Self::Fill | Self::Stroke => ValueKind::Color,
             Self::Position | Self::Scale => ValueKind::Vec2,
@@ -892,6 +896,11 @@ pub enum TrackValues {
         near: f64,
         far: f64,
     },
+    /// Checked local-distance pattern endpoints, independent of paint and reveal.
+    StrokeFlow {
+        from: Option<crate::StrokeFlow>,
+        to: Option<crate::StrokeFlow>,
+    },
 }
 
 impl TrackValues {
@@ -926,6 +935,7 @@ impl TrackValues {
             Self::Bool { .. } => ValueKind::Bool,
             Self::ZIndex { .. } => ValueKind::ZIndex,
             Self::Scalar { .. } => ValueKind::Scalar,
+            Self::StrokeFlow { .. } => ValueKind::StrokeFlow,
             Self::Emission { .. } => ValueKind::Emission,
             Self::Vec2 { .. } | Self::ArcVec2 { .. } | Self::PathVec2 { .. } => ValueKind::Vec2,
             Self::Color { .. } => ValueKind::Color,
