@@ -120,7 +120,7 @@ fn reference(
 
 #[test]
 #[ignore = "requires a real native raster adapter"]
-fn circle_mask_premultiplies_coverage_and_moves_without_recompiling() {
+fn geometry_clip_premultiplies_coverage_and_resolves_the_pose_without_recompiling() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
     assert_ne!(adapter.get_info().backend, wgpu::Backend::Noop);
@@ -145,19 +145,54 @@ fn circle_mask_premultiplies_coverage_and_moves_without_recompiling() {
     };
     let mut filter = SampleFilter::default();
     let mut scope = SampleScope::default();
-    let mask = ShaderEffect::circle_mask([7.5, 9.5], 3.0, false, 1.0).unwrap();
+    let source = noon_core::SemanticNodeId::new(3, 0);
+    let mask = ShaderEffect::geometry_clip(source, false).unwrap();
     let (_program, compiled) =
         pollster::block_on(filter.prepare_shader_program(&device, mask.program())).unwrap();
     assert_eq!(compiled.pipeline_compiles, 1);
-    for (center_x, inverted, alpha) in [
-        (7.5, false, [128, 64, 0]),
-        (7.5, true, [0, 64, 128]),
-        (15.5, false, [0, 0, 128]),
-        (7.5, false, [128, 64, 0]),
+    use noon_core::{GeometryRef, Transform2D, Vec2};
+    for (center_x, geometry, rotation, inverted, alpha) in [
+        (
+            7.5,
+            Some(GeometryRef::circle(3.0)),
+            0.0,
+            false,
+            [128, 64, 0],
+        ),
+        (7.5, Some(GeometryRef::circle(3.0)), 0.0, true, [0, 64, 128]),
+        (
+            15.5,
+            Some(GeometryRef::circle(3.0)),
+            0.0,
+            false,
+            [0, 0, 128],
+        ),
+        (
+            7.5,
+            Some(GeometryRef::rectangle(2.0, 9.0)),
+            std::f32::consts::FRAC_PI_2,
+            false,
+            [128, 128, 0],
+        ),
+        (7.5, None, 0.0, false, [0, 0, 0]),
+        (7.5, None, 0.0, true, [128, 128, 128]),
+        (
+            7.5,
+            Some(GeometryRef::circle(3.0)),
+            0.0,
+            false,
+            [128, 64, 0],
+        ),
     ] {
         let mut p = parameters(0.0);
-        p.definition = ShaderEffect::circle_mask([center_x, 9.5], 3.0, inverted, 1.0)
+        let transform = Transform2D {
+            translation: Vec2::new(center_x, 9.5),
+            rotation,
+            ..Transform2D::IDENTITY
+        };
+        p.definition = ShaderEffect::geometry_clip(source, inverted)
             .unwrap()
+            .sample_geometry_clip(geometry.as_ref().map(|geometry| (geometry, transform)))
             .into();
         p.shader = Some(&context);
         let stats = prepare(&mut filter, &mut scope, &device, &queue, &texture, p).unwrap();

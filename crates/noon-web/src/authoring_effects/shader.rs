@@ -252,18 +252,34 @@ impl WasmEffectUpdate {
 }
 #[wasm_bindgen]
 impl WasmEffectDefinition {
-    #[wasm_bindgen(js_name = circleMask)]
-    pub fn circle_mask(
-        center: &[f64],
-        radius: f64,
+    #[wasm_bindgen(js_name = geometryClip)]
+    pub fn geometry_clip(
+        target: &crate::WasmAuthoringMobjectHandle,
+        source: &crate::WasmAuthoringMobjectHandle,
         inverted: bool,
-        feather: f64,
     ) -> Result<Self, JsValue> {
-        ShaderEffect::circle_mask(pair(center)?, radius, inverted, feather)
-            .map(|value| Self {
-                value: value.into(),
-            })
-            .map_err(invalid)
+        noon::effects::geometry_clip(
+            target.semantic_mobject(),
+            source.semantic_mobject(),
+            inverted,
+        )
+        .map(|value| Self { value })
+        .map_err(js_error)
+    }
+
+    #[wasm_bindgen(js_name = familyGeometryClip)]
+    pub fn family_geometry_clip(
+        target: &crate::WasmAuthoringFamilyHandle,
+        source: &crate::WasmAuthoringMobjectHandle,
+        inverted: bool,
+    ) -> Result<Self, JsValue> {
+        noon::effects::geometry_clip(
+            target.semantic_family_ref(),
+            source.semantic_mobject(),
+            inverted,
+        )
+        .map(|value| Self { value })
+        .map_err(js_error)
     }
 
     pub fn shader(program: &WasmShaderProgram, update: &WasmEffectUpdate) -> Result<Self, JsValue> {

@@ -2,7 +2,7 @@
 //! Preparation checks the source and schema; it owns no scene, GPU or clock.
 use std::{fmt, ops::RangeInclusive, sync::Arc};
 
-use crate::Color;
+use crate::{Color, GeometryRef, SemanticNodeId, Transform2D};
 
 /// Version one consumes one painted source, preserves its bounds, and returns
 /// straight encoded RGB plus a coverage multiplier. The renderer associates
@@ -383,21 +383,20 @@ pub struct ShaderEffect {
     program: WgslEffectProgram,
     values: Arc<[ShaderValue]>,
     seed: u32,
+    clip_source: Option<SemanticNodeId>,
 }
 impl ShaderEffect {
-    /// Keep, or knock out, a circular region of a painted source in scene
-    /// coordinates. Center, radius and feather use the ordinary effect tracks.
-    pub fn circle_mask(
-        center: [f64; 2],
-        radius: f64,
+    /// Built-in geometric coverage using a retained planar object.
+    #[doc(hidden)]
+    pub fn geometry_clip(
+        source: SemanticNodeId,
         inverted: bool,
-        feather: f64,
     ) -> Result<Self, ShaderProgramError> {
         #[cfg(not(feature = "wgsl-effects"))]
         {
-            let _ = (center, radius, inverted, feather);
+            let _ = (source, inverted);
             Err(ShaderProgramError::Schema(
-                "circle masks require wgsl-effects",
+                "geometry clips require wgsl-effects",
             ))
         }
         #[cfg(feature = "wgsl-effects")]
@@ -406,17 +405,20 @@ impl ShaderEffect {
 
             static PROGRAM: OnceLock<Result<WgslEffectProgram, ShaderProgramError>> =
                 OnceLock::new();
-            // Length is evaluated in f32. Leave ample headroom for squaring
-            // the radius and the scene-space position delta.
-            const SCENE_LIMIT: f64 = 1.0e12;
             let program = PROGRAM.get_or_init(|| {
-                let scalar = |name: &str, minimum, default| ShaderParameterDefinition {
+                let pair = |name: &str| ShaderParameterDefinition {
                     name: name.into(),
-                    kind: ShaderParameterType::Scalar {
-                        range: minimum..=SCENE_LIMIT,
-                        unit: ShaderUnit::Scene,
+                    kind: ShaderParameterType::Vector2 {
+                        min: [-1.0e15; 2],
+                        max: [1.0e15; 2],
+                        unit: ShaderUnit::Unitless,
                     },
-                    default: ShaderValue::Scalar(default),
+                    default: ShaderValue::Vector2([0.0; 2]),
+                };
+                let boolean = |name: &str| ShaderParameterDefinition {
+                    name: name.into(),
+                    kind: ShaderParameterType::Boolean,
+                    default: ShaderValue::Boolean(false),
                 };
                 WgslEffectProgram::prepare(
                     ShaderSchema {
@@ -427,47 +429,87 @@ impl ShaderEffect {
                             seed: false,
                         },
                         parameters: Box::new([
-                            ShaderParameterDefinition {
-                                name: "center".into(),
-                                kind: ShaderParameterType::Vector2 {
-                                    min: [-SCENE_LIMIT; 2],
-                                    max: [SCENE_LIMIT; 2],
-                                    unit: ShaderUnit::Scene,
-                                },
-                                default: ShaderValue::Vector2([0.0; 2]),
-                            },
-                            scalar("radius", f64::from(f32::MIN_POSITIVE), 1.0),
-                            scalar("feather", 0.0, 0.01),
-                            ShaderParameterDefinition {
-                                name: "inverted".into(),
-                                kind: ShaderParameterType::Boolean,
-                                default: ShaderValue::Boolean(false),
-                            },
+                            pair("center"),
+                            pair("axis_x"),
+                            pair("axis_y"),
+                            boolean("circle"),
+                            boolean("present"),
+                            boolean("inverted"),
                         ]),
                     },
                     r#"
 fn shade(input: NoonShaderInput, p: NoonShaderParameters) -> vec4<f32> {
-    let distance = length(input.position - p.center) - p.radius;
-    var coverage = select(0.0, 1.0, distance <= 0.0);
-    if p.feather > 0.0 {
-        coverage = 1.0 - smoothstep(-p.feather, p.feather, distance);
-    }
+    let delta = input.position - p.center;
+    let local = vec2<f32>(dot(delta, p.axis_x), dot(delta, p.axis_y));
+    let distance = select(max(abs(local.x), abs(local.y)), length(local), p.circle) - 1.0;
+    // Scene-space smoothing stays stable when the capture rectangle changes.
+    let edge = max(0.000001, 0.01 * max(length(p.axis_x), length(p.axis_y)));
+    let coverage = select(0.0, 1.0 - smoothstep(-edge, edge, distance), p.present);
     return vec4<f32>(input.color.rgb, select(coverage, 1.0 - coverage, p.inverted));
 }
 "#,
                 )
             });
-            Self::from_values(
-                program.clone()?,
-                Arc::from([
-                    ShaderValue::Vector2(center),
-                    ShaderValue::Scalar(radius),
-                    ShaderValue::Scalar(feather),
-                    ShaderValue::Boolean(inverted),
-                ]),
-                0,
-            )
+            let mut effect = Self::new(program.clone()?);
+            Arc::make_mut(&mut effect.values)[5] = ShaderValue::Boolean(inverted);
+            effect.clip_source = Some(source);
+            Ok(effect)
         }
+    }
+
+    pub fn clip_source(&self) -> Option<SemanticNodeId> {
+        self.clip_source
+    }
+
+    /// Reattach validated external metadata only to the matching built-in effect.
+    #[doc(hidden)]
+    pub fn with_clip_source(self, source: SemanticNodeId) -> Result<Self, ShaderProgramError> {
+        let inverted = matches!(self.values.get(5), Some(ShaderValue::Boolean(true)));
+        let canonical = Self::geometry_clip(source, inverted)?;
+        if self.program != canonical.program || self.values != canonical.values {
+            return Err(ShaderProgramError::WrongProgram);
+        }
+        Ok(canonical)
+    }
+
+    /// Resolve a disposable GPU sample from the same publication as the subject.
+    /// An absent, degenerate or unsupported effective shape has empty coverage.
+    #[doc(hidden)]
+    pub fn sample_geometry_clip(&self, source: Option<(&GeometryRef, Transform2D)>) -> Self {
+        if self.clip_source.is_none() {
+            return self.clone();
+        }
+        let payload = source.and_then(|(geometry, transform)| {
+            let (half, circle) = match *geometry {
+                GeometryRef::Circle { radius } => ([radius; 2], true),
+                GeometryRef::Rectangle { size } => ([size.x / 2.0, size.y / 2.0], false),
+                _ => return None,
+            };
+            let width = f64::from(half[0]) * f64::from(transform.scale.x);
+            let height = f64::from(half[1]) * f64::from(transform.scale.y);
+            let (sin, cos) = f64::from(transform.rotation).sin_cos();
+            let values = [
+                ShaderValue::Vector2([
+                    transform.translation.x.into(),
+                    transform.translation.y.into(),
+                ]),
+                ShaderValue::Vector2([cos / width, sin / width]),
+                ShaderValue::Vector2([-sin / height, cos / height]),
+                ShaderValue::Boolean(circle),
+                ShaderValue::Boolean(true),
+            ];
+            values
+                .iter()
+                .zip(self.program.schema().parameters.iter())
+                .all(|(value, parameter)| parameter.kind.accepts(*value))
+                .then_some(values)
+        });
+        let Some(payload) = payload else {
+            return self.clone();
+        };
+        let mut sampled = self.clone();
+        Arc::make_mut(&mut sampled.values)[..payload.len()].copy_from_slice(&payload);
+        sampled
     }
 
     pub fn new(program: WgslEffectProgram) -> Self {
@@ -481,6 +523,7 @@ fn shade(input: NoonShaderInput, p: NoonShaderParameters) -> vec4<f32> {
             program,
             values,
             seed: 0,
+            clip_source: None,
         }
     }
     /// Reconstruct checked typed samples at an external resource boundary.
@@ -511,6 +554,7 @@ fn shade(input: NoonShaderInput, p: NoonShaderParameters) -> vec4<f32> {
             program,
             values,
             seed,
+            clip_source: None,
         })
     }
     pub fn shared_values(&self) -> &Arc<[ShaderValue]> {
@@ -530,7 +574,7 @@ fn shade(input: NoonShaderInput, p: NoonShaderParameters) -> vec4<f32> {
         key: &ShaderParameterKey,
         value: ShaderValue,
     ) -> Result<Self, ShaderProgramError> {
-        if self.program != key.program {
+        if self.clip_source.is_some() || self.program != key.program {
             return Err(ShaderProgramError::WrongProgram);
         }
         if !key.definition().kind.accepts(value) {
@@ -564,7 +608,7 @@ impl crate::EffectValue for ShaderEffect {
         }
         // Check the complete patch before making any values writable.
         for write in update.shader_parameters() {
-            if write.key.program != self.program {
+            if self.clip_source.is_some() || write.key.program != self.program {
                 return Err(EffectParameterError::ShaderProgramMismatch);
             }
         }
@@ -587,7 +631,7 @@ impl crate::EffectValue for ShaderEffect {
         &self,
         target: &Self,
     ) -> Result<(), crate::EffectParameterError> {
-        if self.program != target.program {
+        if self.program != target.program || self.clip_source != target.clip_source {
             return Err(crate::EffectParameterError::ShaderProgramMismatch);
         }
         Ok(())

@@ -82,18 +82,15 @@ class NightTide(Scene):
              2.83 * sin(TURN * (i % 72) / 72 + 2.25))
             for i in range(73)
         ])
-        window.add_effect(CircleMask(2.57), name="window", scope="composed")
-        hole = CircleMask(0.79, center=(moon_x(0), moon_y(0)), inverted=True)
-        waves.add_effect(hole, name="eclipse", scope="composed")
-        center = hole.parameter("center")
+        window.add_effect(Clip(sky), name="window", scope="composed")
+        waves.add_effect(Clip(moon_rim, inverted=True), name="eclipse", scope="composed")
 
         # Ordinary retained tracks move the mask, its rim and the printed orbit
         # together. The wave paths stay editable and only their pose changes.
         for i in range(1, 13):
             angle = TURN * i / 12
             self.play(
-                waves.animate.shift((swell_period / 12, 0, 0)).set_effect(
-                    "eclipse", parameters={center: (moon_x(angle), moon_y(angle))}),
+                waves.animate.shift((swell_period / 12, 0, 0)),
                 moon_rim.animate.move_to((moon_x(angle), moon_y(angle), 0)),
                 phase.animate.set_value(i / 12),
                 run_time=0.5,

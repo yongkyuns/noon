@@ -178,7 +178,7 @@ pub mod number_line_example;
 /// Checked appearance definitions using shared semantic identity and ordinary
 /// animation channels. Source roles and host capabilities have explicit admission.
 pub mod effects {
-    pub use crate::effect_authoring::{EffectHandle, EffectSelector};
+    pub use crate::effect_authoring::{geometry_clip, EffectHandle, EffectSelector};
     pub use noon_core::{
         BackdropBlur, Bloom, Blur, DissolveDirection, DissolveStyle, EffectDefinition,
         EffectOffset, EffectParameterError, EffectRadius, EffectUpdate, Glow, GlowSource,

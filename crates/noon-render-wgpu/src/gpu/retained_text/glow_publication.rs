@@ -69,6 +69,8 @@ pub(crate) struct RetainedEffectPublication {
     dirty: BTreeSet<usize>,
     capture_dirty: BTreeSet<usize>,
     composed: ComposedCaptures,
+    clips_by_target: BTreeMap<usize, BTreeSet<ObjectId>>,
+    clip_dependents: BTreeMap<ObjectId, BTreeSet<usize>>,
     prefix_owners: BTreeSet<usize>,
     prefix_admission: noon_compile::PrefixAdmission,
     prefix_admission_rows: usize,
@@ -203,6 +205,37 @@ impl RetainedEffectPublication {
         self.invalidated = true;
     }
 
+    fn update_clip_dependencies(&mut self, index: usize, effects: &[noon_core::EffectDefinition]) {
+        use noon_compile::semantic_execution_object_id;
+        let next = effects
+            .iter()
+            .filter_map(|effect| effect.as_shader()?.clip_source())
+            .map(semantic_execution_object_id)
+            .collect::<BTreeSet<_>>();
+        if self.clips_by_target.get(&index) == Some(&next) {
+            return;
+        }
+        if let Some(previous) = self.clips_by_target.remove(&index) {
+            for source in previous {
+                if let Some(dependents) = self.clip_dependents.get_mut(&source) {
+                    dependents.remove(&index);
+                    if dependents.is_empty() {
+                        self.clip_dependents.remove(&source);
+                    }
+                }
+            }
+        }
+        if !next.is_empty() {
+            for &source in &next {
+                self.clip_dependents
+                    .entry(source)
+                    .or_default()
+                    .insert(index);
+            }
+            self.clips_by_target.insert(index, next);
+        }
+    }
+
     fn sync(&mut self, publication: &RendererPublication<'_>) -> Result<(), EffectPrepareError> {
         let context = publication.context();
         if self
@@ -231,6 +264,8 @@ impl RetainedEffectPublication {
                 self.painter_ranks[index as usize] = rank;
             }
             self.composed = ComposedCaptures::default();
+            self.clips_by_target.clear();
+            self.clip_dependents.clear();
         } else if let Some(range) = publication.changes().painter_order_range() {
             self.painter_ranks.resize(frame.objects.len(), usize::MAX);
             for (rank, &index) in order.iter().enumerate().take(range.end).skip(range.start) {
@@ -258,6 +293,12 @@ impl RetainedEffectPublication {
                         || (row.content.composed_source().is_some() && frame.is_present(index)))
                 {
                     self.sources.insert(index, row.id);
+                    self.update_clip_dependencies(
+                        index,
+                        row.effects
+                            .as_ref()
+                            .map_or(&[], |stack| stack.definitions()),
+                    );
                     if row.effects.as_ref().is_some_and(|stack| {
                         stack.input_role() == noon_core::EffectInputRole::PainterPrefix
                     }) {
@@ -319,6 +360,10 @@ impl RetainedEffectPublication {
                 } else {
                     self.prefix_owners.remove(&index);
                 }
+                let effects = next
+                    .and_then(|_| frame.objects[index].effects.as_ref())
+                    .map_or(&[][..], |stack| stack.definitions());
+                self.update_clip_dependencies(index, effects);
                 if let Some(object) = next {
                     if self.composed.scopes.contains_key(&index)
                         && !self.sources.contains_key(&index)
@@ -342,6 +387,18 @@ impl RetainedEffectPublication {
                 capture_ancestors.extend(self.composed.dependents(index));
                 capture_ancestors.extend(self.composed.ancestors(index));
                 order_affected.extend(self.composed.dependents(index));
+                let Some(row) = frame.objects.get(index) else {
+                    continue;
+                };
+                if let Some(dependents) = self.clip_dependents.get(&row.id) {
+                    for &target in dependents {
+                        // Mask changes are filter parameters. Only captures that
+                        // consume this output need to acquire new source pixels.
+                        self.dirty.insert(target);
+                        capture_ancestors.extend(self.composed.ancestors(target));
+                        capture_ancestors.extend(self.composed.dependents(target));
+                    }
+                }
             }
         }
         for scope in order_affected {
@@ -860,6 +917,36 @@ impl GpuRenderer {
                         .collect::<Vec<_>>()
                 });
                 let definitions = painted.as_deref().unwrap_or(definitions);
+                let clips = self
+                    .retained_effects
+                    .clips_by_target
+                    .contains_key(&index)
+                    .then(|| {
+                        definitions
+                            .iter()
+                            .map(|definition| {
+                                let Some(shader) = definition.as_shader() else {
+                                    return definition.clone();
+                                };
+                                let Some(source) = shader.clip_source() else {
+                                    return definition.clone();
+                                };
+                                let sample = publication
+                                    .object_index(noon_compile::semantic_execution_object_id(
+                                        source,
+                                    ))
+                                    .filter(|&source| frame.is_present(source))
+                                    .and_then(|source| {
+                                        Some((
+                                            frame.render_geometry(source)?,
+                                            frame.render_transform(source),
+                                        ))
+                                    });
+                                shader.sample_geometry_clip(sample).into()
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                let definitions = clips.as_deref().unwrap_or(definitions);
                 // The ordinary isolation can survive removal of its backdrop.
                 // Retire prefix/filter textures and their source leases before
                 // replacing the common capture or admitting its next budget.

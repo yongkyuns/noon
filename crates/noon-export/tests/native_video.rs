@@ -151,7 +151,7 @@ fn native_video_seek_and_export_preserve_pts_and_soundtrack() {
 #[cfg(feature = "wgsl-effects")]
 #[test]
 #[ignore = "requires FFmpeg and a native raster adapter"]
-fn circular_mask_refreshes_video_pixels_with_an_unchanged_pose() {
+fn geometry_clip_refreshes_video_pixels_with_an_unchanged_pose() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("mask.mp4");
     generate_fixture(&path);
@@ -159,12 +159,12 @@ fn circular_mask_refreshes_video_pixels_with_an_unchanged_pose() {
 
     let mut scene = Scene::new();
     let mut video = scene.video(asset, 0.1, 0.125..1.25, 4.0).unwrap();
-    video
-        .add_effect(
-            noon::effects::ShaderEffect::circle_mask([0.0, 0.0], 0.85, false, 0.0).unwrap(),
-            "window",
-        )
-        .unwrap();
+    let mut options = noon::ManimGeometryOptions::circle(0.85).unwrap();
+    options.set_stroke_width(0.0).unwrap();
+    let window = scene.geometry(options).unwrap();
+    scene.add(&window).unwrap();
+    let clip = noon::effects::geometry_clip(&video, &window, false).unwrap();
+    video.add_effect(clip, "window").unwrap();
     let mut scene = scene.into_execution().unwrap();
     let mut capture = SessionCapture::new(scene.session(), CaptureOptions::new(128, 72)).unwrap();
     let center = (36 * 128 + 64) * 4;

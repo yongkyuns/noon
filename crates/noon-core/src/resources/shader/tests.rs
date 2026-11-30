@@ -1,31 +1,26 @@
 use super::*;
 
 #[test]
-fn circle_masks_share_a_scene_program_and_check_animatable_parameters() {
-    let window = ShaderEffect::circle_mask([0.0, 0.0], 2.5, false, 0.0).unwrap();
-    let hole = ShaderEffect::circle_mask([1.0, 0.5], 0.75, true, 0.02).unwrap();
+fn geometry_clips_share_a_builtin_program_and_keep_the_source_identity() {
+    let source = SemanticNodeId::new(9, 3);
+    let window = ShaderEffect::geometry_clip(source, false).unwrap();
+    let hole = ShaderEffect::geometry_clip(SemanticNodeId::new(10, 1), true).unwrap();
     assert_eq!(window.program(), hole.program());
-    assert_eq!(
-        window.program().schema().dependencies.coordinates,
-        ShaderCoordinates::Scene
-    );
+    assert_eq!(window.clip_source(), Some(source));
     let center = hole.program().parameter("center").unwrap();
-    let moved = hole
-        .with_parameter(&center, ShaderValue::Vector2([-1.0, 1.5]))
-        .unwrap();
-    assert_eq!(
-        moved.values()[center.index()],
-        ShaderValue::Vector2([-1.0, 1.5])
-    );
-    assert_eq!(
-        hole.values()[center.index()],
-        ShaderValue::Vector2([1.0, 0.5])
-    );
-    let inverted = hole.program().parameter("inverted").unwrap();
-    assert_eq!(hole.values()[inverted.index()], ShaderValue::Boolean(true));
-    assert!(ShaderEffect::circle_mask([0.0; 2], 0.0, true, 0.0).is_err());
-    assert!(ShaderEffect::circle_mask([f64::NAN, 0.0], 1.0, false, 0.0).is_err());
-    assert!(ShaderEffect::circle_mask([0.0; 2], 1.0, false, -0.01).is_err());
+    assert!(hole
+        .with_parameter(&center, ShaderValue::Vector2([1.0, 0.0]))
+        .is_err());
+    let restored = ShaderEffect::from_values(
+        window.program().clone(),
+        Arc::clone(window.shared_values()),
+        0,
+    )
+    .unwrap()
+    .with_clip_source(source)
+    .unwrap();
+    assert_eq!(window, restored);
+    assert_eq!(window.sample_geometry_clip(None), window);
 }
 
 const SCAN: &str = "

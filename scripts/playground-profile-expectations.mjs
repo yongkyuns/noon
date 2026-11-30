@@ -67,7 +67,7 @@ const rows = [
   ['showcase-target-pointing','showcase_target_pointing.py','93556071296257da41f09399d05cd0726bb80e0957b6dd5d63a3171389dd015e','incremental','ordinary',[], 'finite-complete', true],
   ['showcase-retarget-blink','showcase_retarget_blink.py','8eee8e589bc7a0126df0f98b94af976d33c51e43dd6b5a818cb498045dd62660','observed','observed-replay',[], 'observed-complete'],
   ['showcase-pocket-light','showcase_pocket_light.py','10822062314c0274b59598a4cfef5c3626f2ce7cbda53f61e2db94fdaf1497d9','incremental','ordinary',['sections'], 'finite-complete', true],
-  ['showcase-night-tide','showcase_night_tide.py','6bbe31e55b2a99126d6cf68a812d480450ed868b8166709cc37c08caf0ce2f00','incremental','ordinary',[], 'looped', true],
+  ['showcase-night-tide','showcase_night_tide.py','1393528c6728b554b5ffae029039f94b12ec38080ebded6c5f92e32f1ff07f3d','incremental','ordinary',[], 'looped', true],
 ];
 
 export const SHOWCASE_PROFILE_EXPECTATIONS = Object.freeze(rows.map(
