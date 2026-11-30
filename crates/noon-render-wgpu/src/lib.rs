@@ -30,7 +30,10 @@ use noon_core::{
 };
 use noon_geometry::{PathSurface, TessellatedPath};
 use noon_runtime::{FrameChanges, FrameObjectState, FrameState};
-use reveal::{analytic_outline_key, analytic_reveal_key, temporary_style_path, AnalyticRevealKey};
+use reveal::{
+    analytic_outline_key, analytic_reveal_key, retains_full_analytic_outline, temporary_style_path,
+    AnalyticRevealKey,
+};
 use std::{
     collections::{hash_map::DefaultHasher, BTreeMap, HashMap},
     hash::{Hash, Hasher},
@@ -1284,7 +1287,7 @@ impl FramePreparer {
         let object = &frame.objects[object_index];
         let reveal = frame.reveal(object_index);
         let partial_reveal_bits = analytic_reveal
-            .filter(|_| object.style.sketch_stroke.is_none())
+            .filter(|_| !retains_full_analytic_outline(object.style))
             .map(|_| reveal.clamp(0.0, 1.0).to_bits());
         let (cache_index, cache_miss) = match self.cache_path_mesh_at_progress(
             path,
@@ -1638,7 +1641,7 @@ impl FramePreparer {
         // A full-to-partial reveal allocates it once; later invalid states
         // retain the slot but pack it with zero opacity before submission.
         let replacement_reveal_head = previous_reveal_head.or_else(|| {
-            if (temporary_reveal.is_some() && object.style.sketch_stroke.is_none())
+            if (temporary_reveal.is_some() && !retains_full_analytic_outline(object.style))
                 || !should_create_path_reveal_head(object, reveal)
             {
                 return None;
@@ -1668,7 +1671,7 @@ impl FramePreparer {
             *analytic_reveal = temporary_reveal.as_ref().map(|(key, _)| *key);
             *partial_reveal_bits = temporary_reveal
                 .as_ref()
-                .filter(|_| object.style.sketch_stroke.is_none())
+                .filter(|_| !retains_full_analytic_outline(object.style))
                 .map(|_| reveal.clamp(0.0, 1.0).to_bits());
             *reveal_head = replacement_reveal_head;
         }
@@ -1779,7 +1782,7 @@ impl FramePreparer {
                 let index = path_groups[batch].instances.len();
                 let partial_reveal_bits = temporary_reveal
                     .as_ref()
-                    .filter(|_| object.style.sketch_stroke.is_none())
+                    .filter(|_| !retains_full_analytic_outline(object.style))
                     .map(|_| reveal.clamp(0.0, 1.0).to_bits());
                 path_groups[batch].ids.push(object.id);
                 path_groups[batch]
@@ -2170,20 +2173,20 @@ impl FramePreparer {
             PreparedSlot::Absent => false,
             PreparedSlot::Circle(index) => {
                 matches!(render_geometry, GeometryRef::Circle { .. })
-                    && object.style.sketch_stroke.is_none()
+                    && !retains_full_analytic_outline(object.style)
                     && effective_background_stroke_width(object.style) == 0.0
                     && self.circle_ids.get(*index) == Some(&object.id)
             }
             PreparedSlot::Rectangle(index) => {
                 matches!(render_geometry, GeometryRef::Rectangle { .. })
-                    && object.style.sketch_stroke.is_none()
+                    && !retains_full_analytic_outline(object.style)
                     && effective_background_stroke_width(object.style) == 0.0
                     && frame.reveal(object_index) >= 1.0
                     && self.rectangle_ids.get(*index) == Some(&object.id)
             }
             PreparedSlot::Line(index) => {
                 matches!(render_geometry, GeometryRef::Line { .. })
-                    && object.style.sketch_stroke.is_none()
+                    && !retains_full_analytic_outline(object.style)
                     && effective_background_stroke_width(object.style) == 0.0
                     && self.line_ids.get(*index) == Some(&object.id)
             }
@@ -2199,7 +2202,7 @@ impl FramePreparer {
                 };
                 let cache = &self.path_mesh_cache[*cache_index];
                 let geometry_matches = match analytic_reveal {
-                    Some(expected) if object.style.sketch_stroke.is_some() => {
+                    Some(expected) if retains_full_analytic_outline(object.style) => {
                         partial_reveal_bits.is_none()
                             && analytic_outline_key(render_geometry) == Some(*expected)
                     }
@@ -4250,6 +4253,54 @@ mod tests {
         assert_eq!(advanced.stats.geometry_cache_misses, 0);
         assert_eq!(advanced.path_dirty_ranges.len(), 1);
         assert_eq!(advanced.path_dirty_ranges[0], 0..1);
+    }
+
+    #[test]
+    fn analytic_stroke_flow_keeps_the_full_outline_across_phase_and_reveal() {
+        for geometry in [
+            GeometryRef::Line {
+                start: Vec2::new(-1.0, 0.0),
+                end: Vec2::new(1.0, 0.0),
+            },
+            GeometryRef::rectangle(1.5, 1.0),
+            GeometryRef::circle(0.8),
+        ] {
+            let mut patterned = object(1, geometry);
+            patterned.style.fill = None;
+            patterned.style.stroke = Some(Color::WHITE);
+            patterned.style.stroke_width = 0.15;
+            patterned.style.stroke_width_mode = StrokeWidthMode::ScaleWithObject;
+            patterned.style.stroke_cap = StrokeCap::Butt;
+            patterned.style.stroke_flow = noon_core::StrokeFlow::new(0.2, 0.3, -0.125);
+            let mut frame = frame(vec![patterned, object(2, GeometryRef::circle(0.3))]);
+            let mut preparer = FramePreparer::new();
+            let initial = preparer.prepare(&frame).unwrap();
+            assert_eq!(initial.paths.len(), 1);
+            assert_eq!(initial.circles.len(), 1);
+            assert_eq!(initial.paths[0].stroke_flow, [0.2, 0.5, 0.375, 0.0]);
+            let vertices = initial.path_vertices.to_vec();
+            assert!(vertices
+                .iter()
+                .any(|v| f32::from_bits(v.distance_bits) > 1.0));
+
+            for (phase, reveal) in [(0.125, 1.0), (0.125, 0.4), (-0.125, 0.4)] {
+                frame.objects[0].style.stroke_flow = noon_core::StrokeFlow::new(0.2, 0.3, phase);
+                frame.reveals[0] = reveal;
+                let prepared = preparer
+                    .prepare_incremental(&frame, &FrameChanges::objects(vec![0]))
+                    .unwrap();
+                assert_eq!(prepared.paths.len(), 1);
+                assert_eq!(prepared.paths[0].stroke_flow[2], phase.rem_euclid(0.5));
+                assert_eq!(prepared.paths[0].path_params[0], reveal);
+                assert_eq!(prepared.path_vertices, vertices.as_slice());
+                assert!(!prepared.path_geometry_dirty);
+                assert_eq!(prepared.stats.geometry_cache_misses, 0);
+                assert_eq!(prepared.stats.full_rebuilds, 0);
+                assert_eq!(prepared.path_dirty_ranges.len(), 1);
+                assert_eq!(prepared.path_dirty_ranges[0], 0..1);
+                assert!(prepared.circle_dirty_ranges.is_empty());
+            }
+        }
     }
 
     #[test]
