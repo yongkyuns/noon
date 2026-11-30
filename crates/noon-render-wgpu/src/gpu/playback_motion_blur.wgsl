@@ -92,15 +92,18 @@ fn exposed(pos: vec2f, linear_store: bool) -> vec4f {
     }
     var rgb = to_linear(pixel.rgb);
     var alpha = pixel.a;
-    for (var i = 1; i <= 3; i++) {
-        let tap = displacement * (f32(i) * 0.15) / size;
+    // Bound the footprint and keep tap spacing close to a source pixel,
+    // including on the fastest pans, so narrow glyphs form a continuous trail.
+    let spacing = displacement * min(0.085, 1.4 / max(abs(displacement.x), abs(displacement.y)));
+    for (var i = 1; i <= 5; i++) {
+        let tap = spacing * f32(i) / size;
         let a = textureSampleLevel(sharp, linear_sampler, pos / size + tap, 0);
         let b = textureSampleLevel(sharp, linear_sampler, pos / size - tap, 0);
         rgb += to_linear(a.rgb) + to_linear(b.rgb);
         alpha += a.a + b.a;
     }
-    rgb /= 7.0;
-    return vec4f(select(to_encoded(rgb), rgb, linear_store), alpha / 7.0);
+    rgb /= 11.0;
+    return vec4f(select(to_encoded(rgb), rgb, linear_store), alpha / 11.0);
 }
 
 @fragment
