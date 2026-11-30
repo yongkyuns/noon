@@ -4005,12 +4005,25 @@ impl ExecutionSession {
             },
         )?;
         let mut total = 0_u32;
+        let mut surface_columns = matches!(operation, FamilyGlyphOperation::Reveal { .. })
+            .then(BTreeMap::<usize, Vec<_>>::new);
         for leaf in &leaves {
             let state = store.semantic_object_state_checked(*leaf).map_err(|_| {
                 ExecutionSessionAnimationError::InvalidComposition(
                     "family glyph animation requires ordinary leaves".into(),
                 )
             })?;
+            if let Some(columns) = &mut surface_columns {
+                match state.surface_uv_cell() {
+                    Some([u, _])
+                        if state.spatial_material()
+                            == noon_core::SemanticSpatialMaterial::CairoSurface =>
+                    {
+                        columns.entry(u).or_default().push(*leaf);
+                    }
+                    _ => surface_columns = None,
+                }
+            }
             let count = match state.content {
                 noon_core::SemanticObjectContent::Geometry(_)
                     if matches!(operation, FamilyGlyphOperation::Reveal { .. }) =>
@@ -4059,6 +4072,41 @@ impl ExecutionSession {
         }
         if remover {
             removals.push((root, target.into()));
+        }
+        // A sampled Cairo surface is a lattice. All faces in one U column open
+        // together, regardless of their order in the authored family.
+        if let (Some(columns), FamilyGlyphOperation::Reveal { reverse }) =
+            (surface_columns, operation)
+        {
+            let backwards = options.reverse_rate_function.unwrap_or(reverse);
+            let linear = AnimationOptions::new().rate_func(RateFunction::Linear);
+            let cell_options = AnimationOptions {
+                lag_ratio: options.lag_ratio,
+                path_arc: options.path_arc,
+                ..linear.reverse_rate_function(backwards)
+            };
+            let mut sequence = Vec::with_capacity(columns.len());
+            for cells in columns.into_values() {
+                let children: Vec<_> = cells
+                    .into_iter()
+                    .map(|leaf| declaration.create_create_animation(leaf, cell_options))
+                    .collect();
+                sequence.push(declaration.create_animation_composition(
+                    SemanticAnimationCompositionKind::Parallel,
+                    children,
+                    linear,
+                ));
+            }
+            if backwards {
+                sequence.reverse();
+            }
+            return Ok(declaration.create_animation_composition(
+                SemanticAnimationCompositionKind::Sequence,
+                sequence,
+                AnimationOptions::new()
+                    .run_time(options.run_time.unwrap_or(1.0))
+                    .rate_func(options.rate_func.unwrap_or(noon_core::RateFunction::Smooth)),
+            ));
         }
         let children = leaves
             .into_iter()

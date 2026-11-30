@@ -83,7 +83,7 @@ pub fn program() -> Result<LiveProgram<SketchPathOrbit>, ScriptError> {
             theta: -0.6,
             ..start
         },
-        vec![panel, curve],
+        super::surface_create::CreateTargets::Objects(vec![panel, curve]),
     )
 }
 
