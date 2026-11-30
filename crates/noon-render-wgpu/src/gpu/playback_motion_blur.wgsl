@@ -41,24 +41,24 @@ fn estimate(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let p = min(vec2i(pos.xy) * 6 + vec2i(3), limit);
     let sample_color = sample_patch(sharp, p, limit);
     let no_motion = error_at(sample_color, p, vec2i(0), limit);
+    // Follow the exact camera reprojection wherever the local picture agrees,
+    // including flat pixels adjacent to a moving edge. A static overlay or an
+    // object tracked by the camera can still reject this motion at its edges.
+    let centered = vec2f(p) - 0.5 * vec2f(limit + vec2i(1));
+    let hint = parameters.camera.xy + centered * parameters.camera.zw;
+    if all(abs(hint) <= vec2f(64.0)) && dot(hint, hint) >= 1.0 {
+        let prior_center = vec2f(p) + hint;
+        if any(prior_center < vec2f(3.0)) || any(prior_center > vec2f(limit) - 3.0) {
+            return vec4f(vec2f(128.0 / 255.0), 0.0, 1.0);
+        }
+        let camera_error = error_at(sample_color, p, vec2i(round(hint)), limit);
+        if camera_error < 0.026 && camera_error < no_motion + 0.010 {
+            return vec4f((clamp(hint, vec2f(-28.0), vec2f(28.0)) + 128.0) / 255.0, 1.0, 1.0);
+        }
+    }
     var best_error = no_motion;
     var best = vec2i(0);
     if no_motion > 0.012 {
-        // Reproject the effective 2D camera first. A close match gives a
-        // consistent vector on thin lines and repeating patterns. Independent
-        // movement still uses the same bounded image search below.
-        let centered = vec2f(p) - 0.5 * vec2f(limit + vec2i(1));
-        let hint = parameters.camera.xy + centered * parameters.camera.zw;
-        if all(abs(hint) <= vec2f(64.0)) && dot(hint, hint) >= 1.0 {
-            let prior_center = vec2f(p) + hint;
-            if any(prior_center < vec2f(3.0)) || any(prior_center > vec2f(limit) - 3.0) {
-                return vec4f(vec2f(128.0 / 255.0), 0.0, 1.0);
-            }
-            let camera_error = error_at(sample_color, p, vec2i(round(hint)), limit);
-            if camera_error < 0.026 && camera_error + 0.012 < no_motion {
-                return vec4f((clamp(hint, vec2f(-20.0), vec2f(20.0)) + 128.0) / 255.0, 0.0, 1.0);
-            }
-        }
         // Search a wider neighborhood before refining. Small greedy searches
         // can lock onto a nearby window or miss a fast-moving silhouette.
         for (var y = -2; y <= 2; y++) {
@@ -104,27 +104,47 @@ fn to_encoded(value: vec3f) -> vec3f {
                   12.92 * value, value <= vec3f(0.0031308));
 }
 
-fn displacement_at(uv: vec2f) -> vec2f {
-    return textureSampleLevel(flow, linear_sampler, uv, 0).xy * 255.0 - 128.0;
+fn motion_at(uv: vec2f) -> vec3f {
+    let motion = textureSampleLevel(flow, linear_sampler, uv, 0);
+    return vec3f(motion.xy * 255.0 - 128.0, motion.z);
 }
 
 fn exposed(pos: vec2f, linear_store: bool) -> vec4f {
     let size = vec2f(textureDimensions(sharp));
     let pixel = textureLoad(sharp, vec2i(pos), 0);
-    var displacement = displacement_at(pos / size);
-    if dot(displacement, displacement) < 4.0 {
-        // A moving edge can uncover a pixel without leaving a reliable match
-        // at that pixel. Borrow nearby motion only if the picture changed here.
+    let local = motion_at(pos / size);
+    var displacement = local.xy;
+    if local.z < 0.75 {
+        // Smooth the image-derived direction around a moving silhouette.
+        // A nearby vector can contribute at a newly exposed edge, while
+        // unchanged pixels without their own motion stay sharp.
         let previous_pixel = textureLoad(prior, vec2i(pos), 0);
         let change = dot(abs(previous_pixel.rgb - pixel.rgb), vec3f(0.30, 0.56, 0.14));
-        if change > 0.035 {
+        let coverage = max(smoothstep(0.03, 0.14, change),
+                           smoothstep(0.5, 4.0, length(displacement)));
+        if coverage > 0.0 {
             let offsets = array(vec2f(-6, 0), vec2f(6, 0), vec2f(0, -6), vec2f(0, 6));
+            var vectors = array<vec2f, 5>(displacement, vec2f(0), vec2f(0), vec2f(0), vec2f(0));
+            var dominant = displacement;
             for (var i = 0; i < 4; i++) {
-                let candidate = displacement_at((pos + offsets[i]) / size);
-                if dot(candidate, candidate) > dot(displacement, displacement) {
-                    displacement = candidate;
+                let candidate = motion_at((pos + offsets[i]) / size).xy;
+                vectors[i + 1] = candidate;
+                if dot(candidate, candidate) > dot(dominant, dominant) {
+                    dominant = candidate;
                 }
             }
+            let direction = dominant / max(length(dominant), 1.0);
+            var sum = vec2f(0);
+            var weight_sum = 0.0;
+            for (var i = 0; i < 5; i++) {
+                let v = vectors[i];
+                let parallel = dot(v, direction);
+                let weight = smoothstep(0.68, 0.94, abs(parallel) / max(length(v), 1.0));
+                // Exposure is symmetric, so opposite vectors can share a direction.
+                sum += select(-v, v, parallel >= 0.0) * weight;
+                weight_sum += weight;
+            }
+            displacement = coverage * sum / max(weight_sum, 1.0);
         }
     }
     if dot(displacement, displacement) < 0.75 {
