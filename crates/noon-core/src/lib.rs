@@ -385,29 +385,63 @@ impl SketchStroke {
 /// advance in either direction across a period boundary. The renderer alone
 /// reduces it modulo the period. No clock or geometry is owned by this value.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "StrokeFlowFields", into = "StrokeFlowFields")]
 pub struct StrokeFlow {
+    // A valid positive dash never has zero bits. Use that niche so None does
+    // not add a discriminant to every ordinary style, including saved history.
+    dash: std::num::NonZeroU32,
+    gap: f32,
+    phase: f32,
+}
+
+// Keep the external representation as physical floating-point values.
+#[derive(Serialize, Deserialize)]
+struct StrokeFlowFields {
     dash: f32,
     gap: f32,
     phase: f32,
 }
 
+impl From<StrokeFlow> for StrokeFlowFields {
+    fn from(flow: StrokeFlow) -> Self {
+        Self {
+            dash: flow.dash(),
+            gap: flow.gap(),
+            phase: flow.phase(),
+        }
+    }
+}
+
+impl TryFrom<StrokeFlowFields> for StrokeFlow {
+    type Error = &'static str;
+
+    fn try_from(fields: StrokeFlowFields) -> Result<Self, Self::Error> {
+        Self::new(fields.dash, fields.gap, fields.phase).ok_or("invalid stroke flow")
+    }
+}
+
 impl StrokeFlow {
     pub fn new(dash: f32, gap: f32, phase: f32) -> Option<Self> {
-        let flow = Self { dash, gap, phase };
+        let flow = Self {
+            dash: std::num::NonZeroU32::new(dash.to_bits())?,
+            gap,
+            phase,
+        };
         flow.is_valid().then_some(flow)
     }
 
     pub fn is_valid(self) -> bool {
-        self.dash.is_finite()
-            && self.dash > 0.0
+        let dash = self.dash();
+        dash.is_finite()
+            && dash > 0.0
             && self.gap.is_finite()
             && self.gap > 0.0
-            && (self.dash + self.gap).is_finite()
+            && (dash + self.gap).is_finite()
             && self.phase.is_finite()
     }
 
     pub fn dash(self) -> f32 {
-        self.dash
+        f32::from_bits(self.dash.get())
     }
 
     pub fn gap(self) -> f32 {
@@ -614,6 +648,24 @@ impl GeometryRef {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn optional_stroke_flow_keeps_three_lossless_scalar_lanes() {
+        assert_eq!(
+            std::mem::size_of::<Option<StrokeFlow>>(),
+            3 * std::mem::size_of::<f32>()
+        );
+        let smallest_positive = f32::from_bits(1);
+        let flow = StrokeFlow::new(smallest_positive, 1.0, -2.0).unwrap();
+        assert_eq!(flow.dash().to_bits(), 1);
+        assert_eq!(flow.gap(), 1.0);
+        assert_eq!(flow.phase(), -2.0);
+        let fields = StrokeFlowFields::from(flow);
+        assert_eq!(StrokeFlow::try_from(fields), Ok(flow));
+        for dash in [0.0, -0.0, -1.0, f32::INFINITY, f32::NAN] {
+            assert!(StrokeFlow::new(dash, 1.0, 0.0).is_none());
+        }
+    }
+
     #[test]
     fn camera_and_execution_state_defaults_are_renderer_independent() {
         assert_eq!(Camera2DState::default().center, ORIGIN);
