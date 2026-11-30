@@ -451,3 +451,111 @@ fn native_capture_signal_trains_keep_rails_and_reproduce_pixels() {
         first[0]
     );
 }
+
+#[test]
+#[ignore = "requires software Vulkan; run by Native Host Smoke without DISPLAY"]
+fn native_capture_retained_stroke_flow_uses_physical_distance() {
+    use noon::integration::scene_execution;
+    use noon::{ManimGeometryOptions, StrokeFlow};
+    use noon_core::{Vec2, VectorPath};
+
+    const SIZE: u32 = 512;
+    let mut scene = Scene::new();
+    let path = VectorPath::new()
+        .move_to(Vec2::new(-2.0, -1.0))
+        .line_to(Vec2::new(0.0, -1.0))
+        .line_to(Vec2::new(0.0, 1.0));
+    let mut options = ManimGeometryOptions::path(path).unwrap();
+    options.disable_fill();
+    options.set_stroke_width_mode("scale_with_object").unwrap();
+    options.set_stroke_cap("butt").unwrap();
+    options.set_stroke_join("round").unwrap();
+    options.set_stroke_width(0.4).unwrap();
+    options.set_stroke(0.0, 0.0, 1.0, 1.0).unwrap();
+    let rail = scene.geometry(options.clone()).unwrap();
+    scene.add(&rail).unwrap();
+
+    options.set_stroke_width(0.2).unwrap();
+    options.set_stroke(1.0, 0.0, 0.0, 1.0).unwrap();
+    options.set_stroke_flow(Some(StrokeFlow::new(0.5, 0.5, -0.25).unwrap()));
+    let source = scene.geometry(options).unwrap();
+    scene.add(&source).unwrap();
+    let mut target = source.target_editor().unwrap();
+    target
+        .set_stroke_flow(Some(StrokeFlow::new(0.5, 0.5, 0.75).unwrap()))
+        .unwrap();
+
+    let mut session = scene_execution::lower(&scene).unwrap();
+    let segment = scene_execution::borrow_uninstalled(&scene, &mut session)
+        .declare_and_activate_transform_to(
+            &source,
+            &target,
+            AnimationOptions::new()
+                .run_time(1.0)
+                .rate_func(RateFunction::Linear),
+        )
+        .unwrap();
+    let mut capture = noon_export::SessionCapture::new(&session, software(SIZE, SIZE)).unwrap();
+
+    // Independent world-space probes: both straight segments have length two.
+    // Sample the centerline well inside ink or gap, away from caps and the bend.
+    // The default eight-unit camera gives 64 pixels per world unit.
+    let assert_pixels = |pixels: &[u8], time: f64| {
+        for step in 0..16 {
+            let distance = 0.125 + f64::from(step) * 0.25;
+            let (x, y) = if distance < 2.0 {
+                (-2.0 + distance, -1.0)
+            } else {
+                (0.0, -1.0 + distance - 2.0)
+            };
+            let phase = -0.25 + time;
+            let ink = (distance - phase).rem_euclid(1.0) < 0.5;
+            let expected = if ink {
+                [255, 0, 0, 255]
+            } else {
+                [0, 0, 255, 255]
+            };
+            let px = (256.0 + x * 64.0) as usize;
+            let py = (256.0 - y * 64.0) as usize;
+            let offset = (py * SIZE as usize + px) * 4;
+            assert_eq!(
+                &pixels[offset..offset + 4],
+                &expected,
+                "physical distance {distance}, signed phase {phase}, time {time}"
+            );
+        }
+    };
+
+    let mut samples = Vec::new();
+    for time in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        session.advance_segment_to(segment, time).unwrap();
+        let context = session.publication_context();
+        let frame = capture.capture(&mut session).unwrap();
+        assert_eq!(frame.receipt.published_time, time);
+        assert_pixels(frame.rgba, time);
+        let pixels = frame.rgba.to_vec();
+        proof(
+            &format!("retained-stroke-flow-{}", samples.len()),
+            &pixels,
+            SIZE as usize,
+            SIZE as usize,
+        );
+        assert_eq!(capture.capture(&mut session).unwrap().rgba, pixels);
+        assert_eq!(session.publication_context(), context);
+        samples.push(pixels);
+    }
+    assert_ne!(samples[0], samples[1], "the ink must visibly advance");
+    assert_eq!(samples[0], samples[4], "a full phase period must wrap");
+
+    for index in [2, 0, 3, 1, 4] {
+        let time = index as f64 * 0.25;
+        session.seek(time).unwrap();
+        let frame = capture.capture(&mut session).unwrap();
+        assert_eq!(frame.receipt.published_time, time);
+        assert_eq!(frame.rgba, samples[index], "retained seek at t={time}");
+    }
+    scene_execution::borrow_uninstalled(&scene, &mut session)
+        .complete_segment(segment)
+        .unwrap();
+    assert_eq!(capture.capture(&mut session).unwrap().rgba, samples[4]);
+}
