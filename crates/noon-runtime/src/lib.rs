@@ -2775,6 +2775,14 @@ fn apply_group_to_row(
         Some((track, track_progress(track, time)))
     };
     let Some((track, progress)) = selected else {
+        // A parent composition can start before its first mapped morph does.
+        // Keep its source geometry just as we do before an unmapped track.
+        if let Some(first) = tracks.first().filter(|track| {
+            group.channel.property == Property::Morph
+                && matches!(track.values, TrackValues::PreparedMorph { .. })
+        }) {
+            return apply_prestart_morph_track(&mut row, first);
+        }
         return false;
     };
     let preserve_render_frame =

@@ -455,7 +455,7 @@ impl SpatialGpuState {
                         )
                         .ok_or(SpatialPrepareError::InvalidCamera)?;
                         cameras.insert(index, camera);
-                    } else if object.draw_enabled && spatial.draw_kind.is_mesh() {
+                    } else if spatial.draw_kind.is_mesh() && frame.is_drawable(index) {
                         let Some(GeometryRef::External(id)) = object.content.geometry() else {
                             return Err(SpatialPrepareError::MissingMesh(index));
                         };
