@@ -18,7 +18,7 @@ const REVIEW_CANVAS_VIEWPORT = { width: 960, height: 540 };
 
 // First execution and replay are distinct engine capabilities. Keep both results,
 // but do not count a successful first pass as a replacement for failed replay.
-export function assertFirstPass(entry, observed, expectedBackend, naturalCapture = null) {
+export function assertFirstPass(entry, observed, expectedBackend, naturalCapture = null, completion = null) {
   assert.equal(observed.selectedExampleId, entry.id, "wrong first-pass lesson");
   assert.equal(observed.patchState, "applied", "first-pass source did not finish successfully");
   assert.equal(observed.runInFlight, false, "first-pass source is still running");
@@ -54,6 +54,12 @@ export function assertFirstPass(entry, observed, expectedBackend, naturalCapture
     assert.ok(Number.isFinite(observedTime) && observedTime >= naturalCapture.holdStart &&
       observedTime <= naturalCapture.authoredDuration + 8 * Number.EPSILON * Math.max(1, entry.duration),
     "first-pass Rust observation is outside the declared terminal hold");
+  } else if (completion?.disposition === "looped") {
+    assert.ok(completion.loopCount >= 1 && completion.context?.exampleId === entry.id,
+      "first-pass loop has no matching completion");
+    assert.equal(observed.controls?.playing, "false", "ordinary loop sample must be paused");
+    assert.ok(Number.isFinite(observed.publishedTime) && observed.publishedTime >= 0 &&
+      observed.publishedTime < entry.duration, "ordinary loop has no published sample in range");
   } else {
     const elapsed = Number(observed.controls?.elapsedSeconds);
     const roundoff = 8 * Number.EPSILON * Math.max(1, entry.duration);
@@ -150,6 +156,7 @@ export async function observeNaturalFirstPassWrap({ duration, holdStart, example
     captureDiagnostics.disposition = { disposition, observedAtEpochMs };
     return true;
   }
+  if (holdStart === null) return false;
   const heldEvidence = (state, receipt) => {
     const held = state?.heldPresentation;
     if (!held || state.loopCount !== 0 || held.publication?.session !== receipt?.session ||
@@ -388,10 +395,10 @@ export async function runOrdinaryGallery(page, deadlineMs = 360000, entry = null
         `Run did not synchronously accept a fresh generation: ${JSON.stringify(kickoff)}`);
         const roundoff = 8 * Number.EPSILON * Math.max(1, entry?.duration ?? 1);
         const terminalHold = entry?.still_intervals?.find(([, end]) => Math.abs(end - entry.duration) <= roundoff);
-        if (entry && terminalHold !== undefined) {
+        if (entry && (terminalHold !== undefined || entry.loop === true)) {
           observerPromise = waitForBrowserObservation(page, observeNaturalFirstPassWrap, {
             duration: entry.duration,
-            holdStart: terminalHold[0],
+            holdStart: terminalHold?.[0] ?? null,
             exampleId: entry.id,
             runGeneration: acceptedRunGeneration,
             rendererReadbackEnabled: rendererReadback !== null,
@@ -438,7 +445,7 @@ export async function runOrdinaryGallery(page, deadlineMs = 360000, entry = null
         // Preparation completion can precede the natural playback endpoint.
         // Non-audio prepared Runs already autoplay; preserve that first pass.
         if (audio) await page.getByRole("button", { name: "Play animation", exact: true }).click();
-        if (!audio && run.result.preparedPlayback === true && terminalHold !== undefined) {
+        if (!audio && observerPromise) {
           await observerPromise;
           const observed = await page.evaluate(() => {
             const capture = window.__showcaseLiveReviewFirstPass ?? null;
@@ -447,8 +454,33 @@ export async function runOrdinaryGallery(page, deadlineMs = 360000, entry = null
               generationDiagnostics: window.__noonExampleGallery.generationDiagnostics,
               selectedExampleId: window.__noonExampleGallery.selectedExampleId };
           });
-          const disposition = observed.diagnostics?.events?.find((event) => event.stage === "disposition")?.disposition;
-          if (disposition === "looped") {
+          const disposition = observed.diagnostics?.events?.find((event) => event.stage === "disposition");
+          if (disposition?.disposition === "looped") {
+            assert.equal(observed.selectedExampleId, entry.id, "loop belongs to a different gallery selection");
+            assert.equal(observed.generationDiagnostics?.runGeneration, acceptedRunGeneration,
+              "loop belongs to a superseded Run generation");
+            assert.equal(observed.diagnostics.context?.runGeneration, acceptedRunGeneration,
+              "loop belongs to a different source context");
+            assert.ok(disposition.loopCount >= 1, "ordinary playback did not complete a loop");
+            firstPassCompletion = {
+              disposition: "looped",
+              loopCount: disposition.loopCount,
+              interpreterGeneration: observed.diagnostics.interpreterGeneration,
+              runRequestId: observed.diagnostics.runRequestId,
+              context: observed.diagnostics.context,
+            };
+            if (terminalHold === undefined) {
+              // The loop has no terminal hold. Take a stable natural sample after
+              // its wrap through the viewer's Pause control, before any seek.
+              await page.getByRole("button", { name: "Pause animation", exact: true }).click();
+              await waitForBrowserObservation(page, ({ requireStopped }) => {
+                const patch = document.querySelector("#patch-status");
+                if (patch?.dataset.state === "error") throw new Error(patch.value || "Gallery playback failed");
+                const controls = document.querySelector(".playback-controls")?.dataset;
+                return requireStopped && controls?.playing === "false" && controls.busy === "false";
+              }, { requireStopped: true }, { timeout: Math.max(1, deadlineMs - (performance.now() - started)) });
+              return;
+            }
             let capture = observed.capture;
             let readback = null;
             if (capture === null && rendererReadback !== null) {
@@ -481,9 +513,6 @@ export async function runOrdinaryGallery(page, deadlineMs = 360000, entry = null
               "terminal capture source context differs from its accepted Run generation");
             assert.deepEqual(capture.context, observed.diagnostics.context,
               "terminal capture belongs to a different gallery run context");
-            assert.ok(observed.diagnostics.events.some((event) =>
-              event.stage === "disposition" && event.disposition === "looped" && event.loopCount >= 1),
-            "ordinary first traversal did not complete before the first wrap");
             assert.ok(capture.attached?.publication, "terminal capture has no attached publication identity");
             assert.equal(capture.rendererReceipt?.session, capture.attached.publication.session,
               "terminal picture receipt belongs to a different renderer session than attachment");
@@ -511,14 +540,6 @@ export async function runOrdinaryGallery(page, deadlineMs = 360000, entry = null
             }
             firstPassCapture = capture;
             firstPassCapture.runResolvedAtEpochMs = runResolvedAtEpochMs;
-            firstPassCompletion = {
-              disposition: "looped",
-              loopCount: observed.diagnostics.events.find((event) =>
-                event.stage === "disposition" && event.disposition === "looped")?.loopCount,
-              interpreterGeneration: observed.diagnostics.interpreterGeneration,
-              runRequestId: observed.diagnostics.runRequestId,
-              context: observed.diagnostics.context,
-            };
             return;
           }
           // Some explicitly finite prepared hosts complete instead of looping.
@@ -747,7 +768,10 @@ async function main() {
         // Check execution before viewport convergence so a runtime panic is not
         // obscured by the renderer's consequently unchanged backing dimensions.
         result.firstPass = await readLiveState(page);
-        assertFirstPass(entry, result.firstPass, expectedBackend, firstPassRun.firstPassCapture);
+        assertFirstPass(entry, result.firstPass, expectedBackend, firstPassRun.firstPassCapture,
+          firstPassRun.firstPassCompletion);
+        const unheldLoop = firstPassRun.firstPassCapture === null &&
+          firstPassRun.firstPassCompletion?.disposition === "looped";
         if (firstPassRun.firstPassCapture !== null) {
           result.firstPassPostWrap = {
             objectCount: result.firstPass.objectCount,
@@ -831,6 +855,15 @@ async function main() {
         result.stage = "replay capability admission";
         result.replayOutcome = "fail";
         assertReplayAvailable(result.firstPass);
+        if (unheldLoop) {
+          result.stage = "replay natural loop sample";
+          const time = await seekPausedGallery(page, entry.duration, result.firstPass.publishedTime);
+          await waitForPublishedGalleryFrame(page, time, entry.duration);
+          assertLivePixels(firstPass, PNG.sync.read(await canvas.screenshot({
+            path: path.join(output, `${entry.id}-natural-loop-replay.png`),
+          })));
+          result.naturalLoopSampleMatchesReplay = true;
+        }
         result.stage = "replay seek to resolved endpoint";
         const requestedTime = await seekPausedGallery(page, entry.duration);
         const metrics = await waitForPublishedGalleryFrame(page, requestedTime, entry.duration);
@@ -853,8 +886,10 @@ async function main() {
         }));
         result.endpointPixelSha256 = hash(endpoint.data);
         assert.ok(endpoint.width >= 320 && endpoint.height >= 180, "live canvas is too small");
-        assertLivePixels(firstPass, endpoint);
-        result.endpointMatchesFirstPass = true;
+        if (!unheldLoop) {
+          assertLivePixels(firstPass, endpoint);
+          result.endpointMatchesFirstPass = true;
+        }
         result.stage = "restart and recover endpoint";
         await page.getByRole("button", { name: "Restart animation from the beginning", exact: true }).click();
         const replayTime = await seekPausedGallery(page, entry.duration);
@@ -864,8 +899,8 @@ async function main() {
           path: path.join(output, `${entry.id}-restart.png`),
         }));
         result.restartPixelSha256 = hash(replay.data);
-        assertLivePixels(firstPass, replay);
-        result.restartMatchesFirstPass = true;
+        assertLivePixels(unheldLoop ? endpoint : firstPass, replay);
+        if (!unheldLoop) result.restartMatchesFirstPass = true;
         assert.deepEqual(result.pageErrors, []);
         result.restartRestoresEndpoint = true;
         result.stage = "independent intermediate replay qualification";

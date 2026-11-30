@@ -17,6 +17,39 @@ const BACKGROUND: [u8; 4] = [24, 48, 64, 255];
 
 #[cfg(feature = "wgsl-effects")]
 #[test]
+#[ignore = "requires native GPU; retained clip source membership"]
+fn geometric_clip_releases_coverage_when_its_source_is_replaced() {
+    let mut scene = Scene::new();
+    let mut subject = scene.square(4.0).unwrap();
+    subject.set_fill(1.0, 1.0, 1.0, 1.0).unwrap();
+    subject.disable_stroke().unwrap();
+    let mut window = scene.circle(1.0).unwrap();
+    window.disable_stroke().unwrap();
+    let mut replacement = scene.circle(1.0).unwrap();
+    replacement.disable_stroke().unwrap();
+    scene.add(&subject).unwrap();
+    scene.add(&window).unwrap();
+    let clip = noon::effects::geometry_clip(&subject, &window, false).unwrap();
+    scene.add_effect(&subject, clip, "window").unwrap();
+
+    let mut scene = scene.into_execution().unwrap();
+    let mut capture = SessionCapture::new(scene.session(), options(128, 72)).unwrap();
+    let center = (36 * 128 + 64) * 4;
+    let frame = capture.capture(scene.session_mut()).unwrap();
+    assert_eq!(&frame.rgba[center..center + 4], &[255; 4]);
+
+    scene.scene_mut().remove(&window).unwrap();
+    scene.scene_mut().add(&replacement).unwrap();
+    let frame = capture.capture(scene.session_mut()).unwrap();
+    assert_eq!(&frame.rgba[center..center + 4], &BACKGROUND);
+
+    scene.scene_mut().add(&window).unwrap();
+    let frame = capture.capture(scene.session_mut()).unwrap();
+    assert_eq!(&frame.rgba[center..center + 4], &[255; 4]);
+}
+
+#[cfg(feature = "wgsl-effects")]
+#[test]
 #[ignore = "requires native GPU; staged shader publication through the actual export host"]
 fn shader_bearing_insertion_exports_the_same_exact_time_frames_as_cold_authoring() {
     let capture =

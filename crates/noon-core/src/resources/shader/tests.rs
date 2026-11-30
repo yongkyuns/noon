@@ -1,5 +1,28 @@
 use super::*;
 
+#[test]
+fn geometry_clips_share_a_builtin_program_and_keep_the_source_identity() {
+    let source = SemanticNodeId::new(9, 3);
+    let window = ShaderEffect::geometry_clip(source, false).unwrap();
+    let hole = ShaderEffect::geometry_clip(SemanticNodeId::new(10, 1), true).unwrap();
+    assert_eq!(window.program(), hole.program());
+    assert_eq!(window.clip_source(), Some(source));
+    let center = hole.program().parameter("center").unwrap();
+    assert!(hole
+        .with_parameter(&center, ShaderValue::Vector2([1.0, 0.0]))
+        .is_err());
+    let restored = ShaderEffect::from_values(
+        window.program().clone(),
+        Arc::clone(window.shared_values()),
+        0,
+    )
+    .unwrap()
+    .with_clip_source(source)
+    .unwrap();
+    assert_eq!(window, restored);
+    assert_eq!(window.sample_geometry_clip(None), window);
+}
+
 const SCAN: &str = "
 fn shade(input: NoonShaderInput, p: NoonShaderParameters) -> vec4<f32> {
     let coverage = select(0.0, 1.0, abs(input.position.x - p.phase) <= p.width * 0.5);

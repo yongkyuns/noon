@@ -57,6 +57,10 @@ noonHatchPaint = _native.HatchPaint
 noonShaderParameter = _native.ShaderParameter
 noonShaderSchema = _native.ShaderSchema
 noonShaderEffect = _native.EffectDefinition.shader
+def noonGeometryClip(target, source, inverted, family):
+    factory = (_native.EffectDefinition.familyGeometryClip if family
+               else _native.EffectDefinition.geometryClip)
+    return factory(target, source, inverted)
 noonEffectUpdate = _native.EffectUpdate
 noonGlow = _native.EffectDefinition.glow
 noonBlur = _native.EffectDefinition.blur

@@ -160,6 +160,7 @@ pub enum AuthoringError {
         owner: noon_core::SemanticNodeId,
     },
     EffectParameter(noon_core::EffectParameterError),
+    GeometryClip(noon_core::ShaderProgramError),
     EffectNotFound {
         owner: noon_core::SemanticNodeId,
         name: String,
@@ -377,6 +378,7 @@ impl std::fmt::Display for AuthoringError {
             Self::AudioClip(error) => error.fmt(f),
             Self::VideoTiming(error) => error.fmt(f),
             Self::EffectParameter(error) => error.fmt(f),
+            Self::GeometryClip(error) => error.fmt(f),
             Self::EffectCaptureMismatch { owner } => write!(f, "effect capture for {owner:?} requires the exact published attachment generations"),
             Self::EffectNotFound { owner, name } => write!(f, "object {owner:?} has no effect named {name:?}"),
             Self::EffectOwnerMismatch { effect, owner } => write!(f, "effect {effect:?} does not belong to object {owner:?}"),
@@ -543,6 +545,7 @@ impl std::error::Error for AuthoringError {
             Self::AudioClip(error) => Some(error),
             Self::VideoTiming(error) => Some(error),
             Self::EffectParameter(error) => Some(error),
+            Self::GeometryClip(error) => Some(error),
             Self::ImageResource(error) => Some(error),
             Self::FamilyPairing(error) => Some(error),
             Self::Semantic(error) => Some(error),

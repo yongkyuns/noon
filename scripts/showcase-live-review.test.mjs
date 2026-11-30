@@ -367,8 +367,8 @@ function preparedAudioPage({ run, runDelayMs = 0, priorRunInFlight = false,
       evaluate,
       getByRole(role, options) {
         assert.equal(role, "button");
-        assert.deepEqual(options, { name: "Play animation", exact: true });
-        return { async click() { calls.push("trusted Play"); } };
+        assert.ok(["Play animation", "Pause animation"].includes(options.name) && options.exact);
+        return { async click() { calls.push(options.name === "Play animation" ? "trusted Play" : "trusted Pause"); } };
       },
       async waitForTimeout(milliseconds) {
         assert.equal(milliseconds, 25);
@@ -415,6 +415,28 @@ test("natural finite playback accepts a declared terminal hold and retains its r
   const observed = await readLiveState(page);
   assert.equal(observed.controls.elapsedSeconds, "30");
   assert.equal(observed.publishedTime, publication);
+});
+
+test("a continuous loop first wraps naturally and pauses a published sample for exact replay", async () => {
+  const lesson = { ...entry, loop: true, still_intervals: [] };
+  const { page, calls } = preparedAudioPage({
+    run: { stale: false, result: { hasAudio: false, preparedPlayback: true,
+      time: 0, playing: true, durationSeconds: 8 } },
+    observations: [
+      { elapsed: 7.5, publishedTime: 7.5, controls: { playing: "true" } },
+      { elapsed: 0.1, publishedTime: 0.1, controls: { playing: "true" }, looped: true },
+      { elapsed: 0.3, publishedTime: 0.3, looped: true },
+    ],
+  });
+  const { firstPassCapture, firstPassCompletion } = await runOrdinaryGallery(page, 100, lesson);
+  assert.equal(firstPassCapture, null);
+  assert.equal(firstPassCompletion.disposition, "looped");
+  assert.equal(firstPassCompletion.loopCount, 1);
+  assert.deepEqual(calls, ["run", "published endpoint", "trusted Pause"]);
+  const sample = await readLiveState(page);
+  assert.equal(sample.publishedTime, 0.3);
+  assertFirstPass(lesson, sample, "WebGL2", firstPassCapture, firstPassCompletion);
+  assert.throws(() => assertFirstPass(lesson, sample, "WebGL2"), /authored endpoint/);
 });
 
 test("looping first pass captures one unseeked terminal hold before wrap with its run identity", async () => {

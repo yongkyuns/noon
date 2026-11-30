@@ -119,6 +119,96 @@ fn reference(
 }
 
 #[test]
+#[ignore = "requires a real native raster adapter"]
+fn geometry_clip_premultiplies_coverage_and_resolves_the_pose_without_recompiling() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    assert_ne!(adapter.get_info().backend, wgpu::Backend::Noop);
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let texture = source(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let input = [96u8, 48, 24, 128];
+    queue.write_texture(
+        texture.as_image_copy(),
+        &input.repeat((SIZE[0] * SIZE[1]) as usize),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(SIZE[0] * 4),
+            rows_per_image: None,
+        },
+        texture.size(),
+    );
+    let context = ShaderSampleContext {
+        local_from_capture: None,
+        scene_from_capture: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        output_origin: [0.0, 0.0],
+        authored_time: 0.0,
+    };
+    let mut filter = SampleFilter::default();
+    let mut scope = SampleScope::default();
+    let source = noon_core::SemanticNodeId::new(3, 0);
+    let mask = ShaderEffect::geometry_clip(source, false).unwrap();
+    let (_program, compiled) =
+        pollster::block_on(filter.prepare_shader_program(&device, mask.program())).unwrap();
+    assert_eq!(compiled.pipeline_compiles, 1);
+    use noon_core::{GeometryRef, Transform2D, Vec2};
+    for (center_x, geometry, rotation, inverted, alpha) in [
+        (
+            7.5,
+            Some(GeometryRef::circle(3.0)),
+            0.0,
+            false,
+            [128, 64, 0],
+        ),
+        (7.5, Some(GeometryRef::circle(3.0)), 0.0, true, [0, 64, 128]),
+        (
+            15.5,
+            Some(GeometryRef::circle(3.0)),
+            0.0,
+            false,
+            [0, 0, 128],
+        ),
+        (
+            7.5,
+            Some(GeometryRef::rectangle(2.0, 9.0)),
+            std::f32::consts::FRAC_PI_2,
+            false,
+            [128, 128, 0],
+        ),
+        (7.5, None, 0.0, false, [0, 0, 0]),
+        (7.5, None, 0.0, true, [128, 128, 128]),
+        (
+            7.5,
+            Some(GeometryRef::circle(3.0)),
+            0.0,
+            false,
+            [128, 64, 0],
+        ),
+    ] {
+        let mut p = parameters(0.0);
+        let transform = Transform2D {
+            translation: Vec2::new(center_x, 9.5),
+            rotation,
+            ..Transform2D::IDENTITY
+        };
+        p.definition = ShaderEffect::geometry_clip(source, inverted)
+            .unwrap()
+            .sample_geometry_clip(geometry.as_ref().map(|geometry| (geometry, transform)))
+            .into();
+        p.shader = Some(&context);
+        let stats = prepare(&mut filter, &mut scope, &device, &queue, &texture, p).unwrap();
+        assert_eq!(stats.pipeline_compiles, 0);
+        let actual = read(&device, &queue, scope.output().unwrap());
+        for (x, a) in [7, 10, 15].into_iter().zip(alpha) {
+            let start = ((9 * SIZE[0] + x) * 4) as usize;
+            for (got, original) in actual[start..start + 4].iter().zip(input) {
+                let expected = (u16::from(original) * a / 128) as u8;
+                assert!(got.abs_diff(expected) <= 1);
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires a real native raster adapter; custom WGSL operator oracle"]
 fn typed_shader_pixels_coordinates_time_alpha_and_program_lifetime() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());

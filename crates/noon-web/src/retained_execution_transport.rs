@@ -26,7 +26,7 @@ use composed::PublishedComposedSource;
 pub const RETAINED_EXECUTION_TRANSPORT_CHANNEL: &str = "noon.execution.retained";
 // V31 carries checked WGSL programs and authored HDR/Bloom view metadata.
 // Older envelopes reject; native and direct Rust/WASM remain typed in process.
-pub const RETAINED_EXECUTION_TRANSPORT_VERSION: u32 = 31;
+pub const RETAINED_EXECUTION_TRANSPORT_VERSION: u32 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -69,6 +69,8 @@ pub enum TransportEffectDefinition {
         program: crate::TransportShaderProgramHandle,
         values: Arc<[noon_core::ShaderValue]>,
         seed: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip_source: Option<noon_core::SemanticNodeId>,
     },
     Bloom {
         radius: EffectRadius,
@@ -162,10 +164,19 @@ impl TransportEffectState {
                 program,
                 values,
                 seed,
+                clip_source,
             } => {
-                noon_core::ShaderEffect::from_values(programs.get(&program)?.clone(), values, seed)
-                    .ok()?
-                    .into()
+                let effect = noon_core::ShaderEffect::from_values(
+                    programs.get(&program)?.clone(),
+                    values,
+                    seed,
+                )
+                .ok()?;
+                match clip_source {
+                    Some(source) => effect.with_clip_source(source).ok()?,
+                    None => effect,
+                }
+                .into()
             }
             TransportEffectDefinition::Bloom {
                 radius,
@@ -2357,6 +2368,7 @@ fn transport_object(
                                 },
                                 values: Arc::clone(shader.shared_values()),
                                 seed: shader.seed(),
+                                clip_source: shader.clip_source(),
                             },
                         }),
                         _ => TransportEffectState::try_from(&effect),

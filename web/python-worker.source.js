@@ -278,6 +278,9 @@ async function initializePyodide() {
   self.noonShaderParameter = WasmShaderParameter;
   self.noonShaderSchema = (...args) => new WasmShaderSchema(...args);
   self.noonShaderEffect = (program, update) => WasmEffectDefinition.shader(program, update);
+  self.noonGeometryClip = (target, source, inverted, family) => family
+    ? WasmEffectDefinition.familyGeometryClip(target, source, inverted)
+    : WasmEffectDefinition.geometryClip(target, source, inverted);
   self.noonLinearGradient = (...args) => new WasmLinearGradient(...args);
   self.noonRadialGradient = (...args) => new WasmRadialGradient(...args);
   self.noonNoisePaint = (...args) => new WasmNoisePaint(...args);

@@ -84,6 +84,28 @@ impl BackdropInputs {
             .get(&index)
             .is_some_and(|owners| !owners.is_empty())
     }
+
+    pub(super) fn invalidate_input_pixels(
+        &mut self,
+        inputs: &BTreeSet<usize>,
+        dirty: &mut BTreeSet<usize>,
+    ) -> Result<(), EffectPrepareError> {
+        let owners = inputs
+            .iter()
+            .filter_map(|index| self.reverse.get(index))
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        for owner in owners {
+            let input = self.entries.get_mut(&owner).expect("indexed backdrop");
+            input.source_revision = input
+                .source_revision
+                .checked_add(1)
+                .ok_or(EffectPrepareError::RevisionExhausted)?;
+            dirty.insert(owner);
+        }
+        Ok(())
+    }
     fn raw_bounds(publication: &RendererPublication<'_>, index: usize) -> Option<Rect> {
         publication.indexed_object_bounds(index)
     }

@@ -61,7 +61,8 @@ class ShowcaseSourceContract(unittest.TestCase):
                 self.assertEqual(len(scenes), 1)
                 is_surface = entry["id"] == "showcase-spatial-scene"
                 is_axes = entry["id"] == "showcase-three-d-axes"
-                is_spatial = is_surface or is_axes or entry["id"] in {"showcase-channel-flow", "showcase-miura-ori"}
+                is_spatial = is_surface or is_axes or entry["id"] in {"showcase-channel-flow", "showcase-miura-ori",
+                                                                    "showcase-pocket-light"}
                 is_linear = entry["id"] == "showcase-linear-algebra"
                 is_camera = entry["id"] == "showcase-camera-follows-path"
                 scene_bases = {base.id for base in scenes[0].bases if isinstance(base, ast.Name)}
@@ -89,7 +90,7 @@ class ShowcaseSourceContract(unittest.TestCase):
                 plays = [node for node in calls if isinstance(node.func, ast.Attribute)
                          and isinstance(node.func.value, ast.Name) and node.func.value.id == "self"
                          and node.func.attr in progression]
-                if entry["id"] == "showcase-miura-ori":
+                if entry["id"] in {"showcase-miura-ori", "showcase-night-tide"}:
                     self.assertEqual(len(plays), 1)
                     self.assertTrue(any(isinstance(node, ast.For) and plays[0] in list(ast.walk(node))
                                         for node in ast.walk(scenes[0])))
@@ -122,7 +123,8 @@ class ShowcaseSourceContract(unittest.TestCase):
                         "teach an entrance or ordinary target animation")
                 # These ports preserve the original final beat through motion or an entrance.
                 if entry["id"] not in {"showcase-vector-cutout", "showcase-miura-ori",
-                                       "showcase-drip-fill-gauge", "showcase-brand-value-race"}:
+                                       "showcase-drip-fill-gauge", "showcase-brand-value-race",
+                                       "showcase-night-tide"}:
                     self.assertTrue(any(isinstance(node.func, ast.Attribute) and node.func.attr == "wait"
                                         for node in calls), "hold a readable state")
     def _assert_finite_audio_lesson(self, entry, tree):

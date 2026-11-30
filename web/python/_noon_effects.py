@@ -455,13 +455,15 @@ def set_glow(value, *, color=None, radius=None, intensity=None, source=None, sco
 
 def add_effect(value, definition, *, name, scope=None):
     """Attach an effect; explicit async live source awaits shader additions."""
-    from _noon_shaders import ShaderEffect
-    if not isinstance(definition, (Glow, Blur, BackdropBlur, Shadow, NoiseDissolve, Pixelate, ShaderEffect)):
+    from _noon_shaders import Clip, ShaderEffect
+    if not isinstance(definition, (Glow, Blur, BackdropBlur, Shadow, NoiseDissolve, Pixelate, ShaderEffect, Clip)):
         raise TypeError("expected a supported immutable Noon effect definition")
     if not isinstance(name, str):
         raise TypeError("effect name must be a string")
-    if isinstance(definition, ShaderEffect):
+    if isinstance(definition, (ShaderEffect, Clip)):
         handle, context, family = _target(value, scope)
+        native_definition = (definition._for_target(handle, family)
+                             if isinstance(definition, Clip) else definition._definition)
         if context is not None and engine_call(context.requiresLiveMutationRouting):
             from _manim_reactive import _current_authoring_scene
             from _manim_scene import (
@@ -477,7 +479,7 @@ def add_effect(value, definition, *, name, scope=None):
 
             def prepare():
                 method = context.prepareFamilyEffectAddition if family else context.prepareEffectAddition
-                staged = engine_call(method, handle, definition._definition, name)
+                staged = engine_call(method, handle, native_definition, name)
                 return noonPrepareSemanticEffects(context, staged)
 
             async def publish():
@@ -489,7 +491,9 @@ def add_effect(value, definition, *, name, scope=None):
             from _noon_host import wait_sync as run_sync
             engine_call(run_sync, prepare(), operation="add_effect")
             return value
-    _call(value, "addEffect", definition._definition, name, scope=scope)
+    else:
+        native_definition = definition._definition
+    _call(value, "addEffect", native_definition, name, scope=scope)
     return value
 
 
