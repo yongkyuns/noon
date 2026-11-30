@@ -158,7 +158,7 @@ pub struct Scene {
     root: SemanticNodeId,
     cursor: f64,
     sections: Vec<SceneSection>,
-    playback_motion_blur: bool,
+    playback_motion_blur: f32,
     execution: Option<ExecutionSession>,
     // Source generations advance even when declarations are unchanged. Keep
     // the watermark with the scene owner so replacing a reconciler cannot
@@ -192,7 +192,7 @@ impl Scene {
             root: *root,
             cursor: 0.0,
             sections: Vec::new(),
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
             execution: None,
             source_generation: None,
         }
@@ -254,10 +254,18 @@ impl Scene {
     /// Choose the scene's interactive SDR motion blur before the first play or wait.
     /// The setting follows this scene into native and browser playback.
     pub fn set_motion_blur(&mut self, enabled: bool) -> Result<(), &'static str> {
+        self.set_motion_blur_strength(if enabled { 1.0 } else { 0.0 })
+    }
+
+    /// Set the preview trail length as a fraction of full strength. Zero disables it.
+    pub fn set_motion_blur_strength(&mut self, strength: f64) -> Result<(), &'static str> {
+        if !(0.0..=1.0).contains(&strength) {
+            return Err("motion blur strength must be between 0 and 1");
+        }
         if self.execution.is_some() || self.time() > 0.0 {
             return Err("set motion blur before starting scene playback");
         }
-        self.playback_motion_blur = enabled;
+        self.playback_motion_blur = strength as f32;
         Ok(())
     }
 

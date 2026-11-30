@@ -174,7 +174,7 @@ pub mod host_execution {
             root,
             cursor: 0.0,
             sections: Vec::new(),
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
             execution: None,
             source_generation: None,
         })

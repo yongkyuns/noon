@@ -56,7 +56,7 @@ fn family_delta(retained: RetainedExecutionDeltaEnvelope) -> RetainedFamilyExecu
         transient_presentations: Vec::new(),
         selection_overlay: None,
         pointer_view: None,
-        playback_motion_blur: false,
+        playback_motion_blur: 0.0,
     }
 }
 
@@ -103,7 +103,7 @@ fn stale_family_delta_does_not_advance_resident_mesh_history() {
         transient_presentations: Vec::new(),
         selection_overlay: None,
         pointer_view: None,
-        playback_motion_blur: false,
+        playback_motion_blur: 0.0,
     };
     let mut resident_mesh_history = 7;
     let admission = crate::retained_execution_canvas::apply_family_then_resident_preparation(
@@ -243,7 +243,7 @@ fn image_addition_is_rolled_back_after_late_family_or_base_publication_failure()
             transient_presentations: vec![],
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
         };
         let mut invalid = valid.clone();
         if failure == "family" {
@@ -304,7 +304,7 @@ fn stale_image_additions_are_dropped_without_retaining_pixels() {
         transient_presentations: vec![],
         selection_overlay: None,
         pointer_view: None,
-        playback_motion_blur: false,
+        playback_motion_blur: 0.0,
     };
     let (outcome, _) = mirror.apply_family(stale).unwrap();
     assert_eq!(outcome, RetainedTransportApplyOutcome::DroppedStale);
@@ -328,7 +328,7 @@ fn mixed_resource_churn_reclaims_retired_entries_without_dropping_shared_text_de
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
         })
         .unwrap();
     let initial_image = image_handle(&initial);
@@ -375,7 +375,7 @@ fn mixed_resource_churn_reclaims_retired_entries_without_dropping_shared_text_de
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
         })
         .unwrap();
     assert_eq!(mirror.resources().image_count(), 0);
@@ -425,7 +425,7 @@ fn mixed_resource_churn_reclaims_retired_entries_without_dropping_shared_text_de
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
         })
         .unwrap();
 
@@ -476,7 +476,7 @@ fn mixed_resource_churn_reclaims_retired_entries_without_dropping_shared_text_de
                 transient_presentations: Vec::new(),
                 selection_overlay: None,
                 pointer_view: None,
-                playback_motion_blur: false,
+                playback_motion_blur: 0.0,
             })
             .unwrap();
         assert_eq!(mirror.resources().image_count(), 1);
@@ -514,7 +514,7 @@ fn live_image_retirement_is_rejected_before_mutating_the_mirror() {
         transient_presentations: Vec::new(),
         selection_overlay: None,
         pointer_view: None,
-        playback_motion_blur: false,
+        playback_motion_blur: 0.0,
     });
     assert!(result.is_err());
     assert_eq!(mirror.frame().unwrap(), &before);
@@ -552,7 +552,7 @@ fn snapshot_retirement_replaces_the_root_index() {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
         })
         .unwrap();
     assert_eq!(mirror.resources().image_count(), 1);
@@ -601,7 +601,7 @@ fn shared_image_survives_retirement_of_only_one_snapshot_row() {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
         })
         .is_err());
     assert_eq!(mirror.frame().unwrap(), &before);
@@ -629,7 +629,7 @@ fn stale_retirement_is_dropped_without_releasing_the_resource() {
         transient_presentations: Vec::new(),
         selection_overlay: None,
         pointer_view: None,
-        playback_motion_blur: false,
+        playback_motion_blur: 0.0,
     };
     assert_eq!(
         mirror.apply_family(stale).unwrap().0,

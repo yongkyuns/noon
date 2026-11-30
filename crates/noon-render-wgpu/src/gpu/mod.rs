@@ -689,9 +689,16 @@ impl GpuRenderer {
         queue: &wgpu::Queue,
         now_ms: Option<f64>,
         authored_time: f64,
+        strength: f32,
     ) {
-        self.presentation
-            .prepare_motion_blur(device, queue, now_ms, authored_time, self.camera);
+        self.presentation.prepare_motion_blur(
+            device,
+            queue,
+            now_ms,
+            authored_time,
+            self.camera,
+            strength,
+        );
     }
 
     pub fn reset_playback_motion_blur(&mut self) {

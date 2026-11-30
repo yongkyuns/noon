@@ -7398,11 +7398,11 @@ mod wasm {
         }
 
         #[wasm_bindgen(js_name = setMotionBlur)]
-        pub fn set_motion_blur(&mut self, enabled: bool) -> Result<(), JsValue> {
+        pub fn set_motion_blur(&mut self, strength: f64) -> Result<(), JsValue> {
             self.inner
                 .local_authoring_scene()
                 .map_err(typed_js_error)?
-                .set_motion_blur(enabled)
+                .set_motion_blur_strength(strength)
                 .map_err(|message| JsValue::from_str(message))
         }
 

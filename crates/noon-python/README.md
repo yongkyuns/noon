@@ -76,10 +76,12 @@ Rust can set `OutputOptions::motion_blur` on finite native file export.
 
 ### Motion blur in playback
 
-Set `self.set_motion_blur(True)` in `construct()` before the first `play()`
-or `wait()`. Rust scenes use `scene.set_motion_blur(true)?`. Both the
-browser gallery and native viewer use that scene setting. To run Night
-Freight in a native window:
+Set `self.set_motion_blur(strength=0.6)` in `construct()` before the first
+`play()` or `wait()`. Zero disables the effect, and 1.0 gives the longest
+trails. `self.set_motion_blur(True)` enables full strength. Rust scenes
+use `scene.set_motion_blur_strength(0.6)?`. Both the browser gallery and
+native viewer use that scene setting. To run Night Freight in a native
+window:
 
 ```bash
 noon web/python/examples/showcase_night_freight.py

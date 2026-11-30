@@ -262,7 +262,7 @@ mod wasm {
         effect_program_task: EffectProgramTask,
         text_gpu: RetainedTextGpuState,
         selection_overlay: Option<AnalyticOverlay>,
-        motion_blur: bool,
+        motion_blur: f32,
         pointer_view: Option<crate::PointerPresentationView>,
         selection_overlay_gpu: OverlayGpuState,
         camera_center: Vec2,
@@ -445,7 +445,7 @@ mod wasm {
                 effect_program_task: EffectProgramTask::default(),
                 text_gpu,
                 selection_overlay: None,
-                motion_blur: false,
+                motion_blur: 0.0,
                 pointer_view: None,
                 selection_overlay_gpu: OverlayGpuState::default(),
                 camera_center: camera.center,
@@ -796,8 +796,8 @@ mod wasm {
                             self.renderer.reset_retained_effect_publication();
                         }
                     }
-                    if let Some(enabled) = motion_blur {
-                        self.motion_blur = enabled;
+                    if let Some(strength) = motion_blur {
+                        self.motion_blur = strength;
                     }
                     if resets_motion {
                         self.renderer.reset_playback_motion_blur();
@@ -1004,7 +1004,7 @@ mod wasm {
 
         #[wasm_bindgen(js_name = playbackMotionBlurEnabled)]
         pub fn playback_motion_blur_enabled(&self) -> bool {
-            self.motion_blur
+            self.motion_blur > 0.0
         }
 
         #[wasm_bindgen(js_name = resetPlaybackMotionBlur)]
@@ -1323,8 +1323,9 @@ mod wasm {
             self.renderer.prepare_playback_motion_blur(
                 &self.device,
                 &self.queue,
-                self.motion_blur.then(performance_now_ms),
+                (self.motion_blur > 0.0).then(performance_now_ms),
                 authored_time,
+                self.motion_blur,
             );
             let no_overlay = OverlayGpuState::default();
             let draw = self

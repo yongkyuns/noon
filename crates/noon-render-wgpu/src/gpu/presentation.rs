@@ -135,12 +135,15 @@ impl PresentationBridge {
         now_ms: Option<f64>,
         authored_time: f64,
         camera: Camera2D,
+        strength: f32,
     ) {
         let Some(now_ms) = now_ms.filter(|_| {
             matches!(
                 self.scene_format,
                 wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
-            ) && PlaybackMotionBlur::supports_extent(self.viewport_size)
+            ) && strength > 0.0
+                && strength <= 1.0
+                && PlaybackMotionBlur::supports_extent(self.viewport_size)
         }) else {
             self.motion_blur = None;
             return;
@@ -159,7 +162,7 @@ impl PresentationBridge {
             ));
         }
         if let Some(blur) = &mut self.motion_blur {
-            blur.begin_frame(queue, now_ms, authored_time, camera);
+            blur.begin_frame(queue, now_ms, authored_time, camera, strength);
         }
     }
 

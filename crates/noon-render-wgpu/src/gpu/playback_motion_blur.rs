@@ -11,12 +11,22 @@ const MAX_CAMERA_HISTORY_SHIFT: f32 = 64.0;
 const MAX_ZOOM_STEP: f32 = 0.16;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct MotionBlurUniform {
+    camera: [f32; 4],
+    strength: f32,
+    _pad: [f32; 3],
+}
+
+const UNIFORM_SIZE: u64 = size_of::<MotionBlurUniform>() as u64;
+
 #[derive(Debug)]
 pub(super) struct PlaybackMotionBlur {
     size: [u32; 2],
     sharp: [wgpu::TextureView; 2],
     flow: wgpu::TextureView,
-    camera_motion: wgpu::Buffer,
+    parameters: wgpu::Buffer,
     flow_program: wgpu::RenderPipeline,
     blur_program: wgpu::RenderPipeline,
     copy_program: wgpu::RenderPipeline,
@@ -51,9 +61,9 @@ impl PlaybackMotionBlur {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let camera_motion = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Noon camera motion in pixel space"),
-            size: 16,
+        let parameters = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Noon playback shutter parameters"),
+            size: UNIFORM_SIZE,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -68,26 +78,23 @@ impl PlaybackMotionBlur {
                 count: None,
             },
         ];
+        let parameter_layout = wgpu::BindGroupLayoutEntry {
+            binding: 4,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(UNIFORM_SIZE),
+            },
+            count: None,
+        };
         let flow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Noon motion estimation inputs"),
-            entries: &[
-                textures[0],
-                textures[1],
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(16),
-                    },
-                    count: None,
-                },
-            ],
+            entries: &[textures[0], textures[1], parameter_layout],
         });
         let blur_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Noon motion exposure inputs"),
-            entries: &[textures[0], textures[2], textures[3]],
+            entries: &[textures[0], textures[2], textures[3], parameter_layout],
         });
         let shader = device.create_shader_module(wgpu::include_wgsl!("playback_motion_blur.wgsl"));
         let flow_program = program(device, &shader, &flow_layout, "estimate", FORMAT);
@@ -113,6 +120,10 @@ impl PlaybackMotionBlur {
             },
             target_format,
         );
+        let parameter_binding = wgpu::BindGroupEntry {
+            binding: 4,
+            resource: parameters.as_entire_binding(),
+        };
         let flow_bindings = std::array::from_fn(|i| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Noon sharp picture pair"),
@@ -120,10 +131,7 @@ impl PlaybackMotionBlur {
                 entries: &[
                     binding(0, &sharp[i]),
                     binding(1, &sharp[1 - i]),
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: camera_motion.as_entire_binding(),
-                    },
+                    parameter_binding.clone(),
                 ],
             })
         });
@@ -138,6 +146,7 @@ impl PlaybackMotionBlur {
                         binding: 3,
                         resource: wgpu::BindingResource::Sampler(&sampler),
                     },
+                    parameter_binding.clone(),
                 ],
             })
         });
@@ -145,7 +154,7 @@ impl PlaybackMotionBlur {
             size,
             sharp,
             flow,
-            camera_motion,
+            parameters,
             flow_program,
             blur_program,
             copy_program,
@@ -172,6 +181,7 @@ impl PlaybackMotionBlur {
         now_ms: f64,
         authored_time: f64,
         camera: Camera2D,
+        strength: f32,
     ) {
         self.current = 1 - self.current;
         self.use_history = false;
@@ -204,7 +214,12 @@ impl PlaybackMotionBlur {
             return;
         }
         self.use_history = true;
-        queue.write_buffer(&self.camera_motion, 0, bytemuck::bytes_of(&motion));
+        let parameters = MotionBlurUniform {
+            camera: motion,
+            strength,
+            _pad: [0.0; 3],
+        };
+        queue.write_buffer(&self.parameters, 0, bytemuck::bytes_of(&parameters));
     }
 
     pub(super) fn scene_view(&self) -> &wgpu::TextureView {
@@ -363,26 +378,27 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let render_with_camera = |blur: &mut PlaybackMotionBlur, ms, time, left, camera| {
-            blur.begin_frame(&queue, ms, time, camera);
-            let texture = blur.scene_view().texture();
-            queue.write_texture(
-                texture.as_image_copy(),
-                &picture(left),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4 * size[0]),
-                    rows_per_image: Some(size[1]),
-                },
-                texture.size(),
-            );
-            let mut encoder = device.create_command_encoder(&Default::default());
-            blur.encode(&mut encoder, &view);
-            queue.submit([encoder.finish()]);
-            crate::gpu::test_read_hdr(&device, &queue, view.texture())
-        };
+        let render_with_camera =
+            |blur: &mut PlaybackMotionBlur, ms, time, left, camera, strength| {
+                blur.begin_frame(&queue, ms, time, camera, strength);
+                let texture = blur.scene_view().texture();
+                queue.write_texture(
+                    texture.as_image_copy(),
+                    &picture(left),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(4 * size[0]),
+                        rows_per_image: Some(size[1]),
+                    },
+                    texture.size(),
+                );
+                let mut encoder = device.create_command_encoder(&Default::default());
+                blur.encode(&mut encoder, &view);
+                queue.submit([encoder.finish()]);
+                crate::gpu::test_read_hdr(&device, &queue, view.texture())
+            };
         let render = |blur: &mut PlaybackMotionBlur, ms, left| {
-            render_with_camera(blur, ms, ms / 1000.0, left, Camera2D::DEFAULT)
+            render_with_camera(blur, ms, ms / 1000.0, left, Camera2D::DEFAULT, 1.0)
         };
         assert_eq!(render(&mut blur, 0.0, 30), picture(30));
         let moving = render(&mut blur, 16.0, 41);
@@ -407,7 +423,7 @@ mod tests {
             Camera2D::DEFAULT.world_size,
         )
         .unwrap();
-        let camera_motion = render_with_camera(&mut blur, 216.0, 0.216, 47, pan);
+        let camera_motion = render_with_camera(&mut blur, 216.0, 0.216, 47, pan, 1.0);
         let row_start = (36 * size[0]) as usize;
         let row = &camera_motion.as_chunks::<4>().0[row_start..row_start + size[0] as usize];
         assert!(
@@ -415,15 +431,29 @@ mod tests {
             "effective camera motion must blur beyond the local search range"
         );
 
+        // Render the identical movement at half strength and compare the
+        // length of the illuminated tail outside the sharp edge.
+        blur.reset();
+        render_with_camera(&mut blur, 200.0, 0.2, 25, Camera2D::DEFAULT, 0.5);
+        let half = render_with_camera(&mut blur, 216.0, 0.216, 47, pan, 0.5);
+        let half_row = &half.as_chunks::<4>().0[row_start..row_start + size[0] as usize];
+        let tail = |row: &[[u8; 4]]| row[..47].iter().filter(|pixel| pixel[0] > 8).count();
+        assert!(
+            tail(row) >= 10 && tail(row) >= tail(half_row) + 4,
+            "full strength must give a visibly longer trail: full {}, half {}",
+            tail(row),
+            tail(half_row)
+        );
+
         let inspected = Camera2D::new(pan.center, pan.world_size * 0.90).unwrap();
         assert_eq!(
-            render_with_camera(&mut blur, 225.0, 0.216, 55, inspected),
+            render_with_camera(&mut blur, 225.0, 0.216, 55, inspected, 1.0),
             picture(55),
             "zooming a still authored frame copies the sharp picture"
         );
         let jump = Camera2D::new(pan.center, pan.world_size * 0.16).unwrap();
         assert_eq!(
-            render_with_camera(&mut blur, 241.0, 0.241, 21, jump),
+            render_with_camera(&mut blur, 241.0, 0.241, 21, jump, 1.0),
             picture(21),
             "a large zoom discontinues the history even during authored playback"
         );

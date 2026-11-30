@@ -102,7 +102,7 @@ impl NativeApp {
     }
 
     fn reset_playback_motion_blur(&mut self) {
-        if self.execution.session().playback_motion_blur() {
+        if self.execution.session().playback_motion_blur() > 0.0 {
             if let Some(gpu) = &mut self.gpu {
                 gpu.renderer.reset_playback_motion_blur();
             }

@@ -848,10 +848,17 @@ def _canonical_scene_time(scene: _base.Scene) -> float:
     return float(_context(scene).authoredDuration())
 
 
-def _canonical_set_motion_blur(scene: _base.Scene, enabled: bool) -> _base.Scene:
+def _canonical_set_motion_blur(
+    scene: _base.Scene, enabled: bool, strength: float
+) -> _base.Scene:
     if not isinstance(enabled, bool):
         raise TypeError("motion blur must be a boolean")
-    engine_call(_context(scene).setMotionBlur, enabled, operation="Scene.set_motion_blur")
+    if isinstance(strength, bool) or not isinstance(strength, (int, float)):
+        raise TypeError("motion blur strength must be a number")
+    if not 0.0 <= strength <= 1.0:
+        raise ValueError("motion blur strength must be between 0 and 1")
+    engine_call(_context(scene).setMotionBlur, float(strength) if enabled else 0.0,
+                operation="Scene.set_motion_blur")
     return scene
 
 

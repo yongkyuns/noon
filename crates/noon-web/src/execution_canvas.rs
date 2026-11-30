@@ -593,7 +593,7 @@ mod wasm {
 
         // Only live source variants have an authored session. A prepared reader
         // never exposes or borrows the producer through canvas audio/control APIs.
-        fn playback_motion_blur(&self) -> bool {
+        fn playback_motion_blur(&self) -> f32 {
             match &self.authority {
                 DirectSourceAuthority::Session { session, .. } => {
                     session.session().playback_motion_blur()
@@ -1742,7 +1742,7 @@ mod wasm {
                 ));
             }
             self.source.seek(time)?;
-            let motion_blur = self.source.playback_motion_blur();
+            let motion_blur = self.source.playback_motion_blur() > 0.0;
             if motion_blur {
                 self.renderer.reset_playback_motion_blur();
                 self.surface_frame_pending = true;
@@ -1830,7 +1830,7 @@ mod wasm {
                 self.stop_audio();
                 return Err(error);
             }
-            let motion_blur = self.source.playback_motion_blur();
+            let motion_blur = self.source.playback_motion_blur() > 0.0;
             if motion_blur {
                 self.renderer.reset_playback_motion_blur();
                 self.surface_frame_pending = true;
@@ -3387,7 +3387,8 @@ mod wasm {
                 let profiler = self.timestamp_profiler.as_ref();
                 let query_set =
                     timestamp_slot.map(|slot| profiler.expect("reserved profiler").query_set(slot));
-                let motion_time = publication.playback_motion_blur().then(|| {
+                let strength = publication.playback_motion_blur();
+                let motion_time = (strength > 0.0).then(|| {
                     web_sys::window()
                         .and_then(|window| window.performance())
                         .map_or_else(js_sys::Date::now, |clock| clock.now())
@@ -3397,6 +3398,7 @@ mod wasm {
                     &self.queue,
                     motion_time,
                     publication.frame().time,
+                    strength,
                 );
                 let draw = self
                     .renderer

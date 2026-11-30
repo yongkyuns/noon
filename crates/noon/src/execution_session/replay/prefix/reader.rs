@@ -279,7 +279,7 @@ impl PrefixReader {
             .with_viewer_renderer_publication(samples, spatial_camera, previous, draw)
     }
 
-    pub fn playback_motion_blur(&self) -> bool {
+    pub fn playback_motion_blur(&self) -> f32 {
         self.session.playback_motion_blur()
     }
 

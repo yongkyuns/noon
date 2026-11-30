@@ -4,7 +4,11 @@
 @group(0) @binding(1) var prior: texture_2d<f32>;
 @group(0) @binding(2) var flow: texture_2d<f32>;
 @group(0) @binding(3) var linear_sampler: sampler;
-@group(0) @binding(4) var<uniform> camera_motion: vec4f;
+struct MotionBlurUniform {
+    camera: vec4f,
+    strength: f32,
+}
+@group(0) @binding(4) var<uniform> parameters: MotionBlurUniform;
 
 @vertex
 fn fullscreen(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec4f {
@@ -44,7 +48,7 @@ fn estimate(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         // consistent vector on thin lines and repeating patterns. Independent
         // movement still uses the same bounded image search below.
         let centered = vec2f(p) - 0.5 * vec2f(limit + vec2i(1));
-        let hint = camera_motion.xy + centered * camera_motion.zw;
+        let hint = parameters.camera.xy + centered * parameters.camera.zw;
         if all(abs(hint) <= vec2f(64.0)) && dot(hint, hint) >= 1.0 {
             let prior_center = vec2f(p) + hint;
             if any(prior_center < vec2f(3.0)) || any(prior_center > vec2f(limit) - 3.0) {
@@ -96,18 +100,21 @@ fn exposed(pos: vec2f, linear_store: bool) -> vec4f {
     }
     var rgb = to_linear(pixel.rgb);
     var alpha = pixel.a;
-    // Bound the footprint and keep tap spacing close to a source pixel,
-    // including on the fastest pans, so narrow glyphs form a continuous trail.
-    let spacing = displacement * min(0.085, 1.4 / max(abs(displacement.x), abs(displacement.y)));
-    for (var i = 1; i <= 5; i++) {
-        let tap = spacing * f32(i) / size;
+    // Scale the bounded exposure after estimating motion, so strength
+    // has the same meaning on a fast pan as on a moving object.
+    let axis_motion = max(abs(displacement.x), abs(displacement.y));
+    let radius = displacement * min(0.84, 14.0 / axis_motion) * parameters.strength;
+    let half_taps = clamp(i32(ceil(max(abs(radius.x), abs(radius.y)) / 1.75)), 1, 8);
+    for (var i = 1; i <= half_taps; i++) {
+        let tap = radius * (f32(i) / f32(half_taps)) / size;
         let a = textureSampleLevel(sharp, linear_sampler, pos / size + tap, 0);
         let b = textureSampleLevel(sharp, linear_sampler, pos / size - tap, 0);
         rgb += to_linear(a.rgb) + to_linear(b.rgb);
         alpha += a.a + b.a;
     }
-    rgb /= 11.0;
-    return vec4f(select(to_encoded(rgb), rgb, linear_store), alpha / 11.0);
+    let samples = f32(half_taps * 2 + 1);
+    rgb /= samples;
+    return vec4f(select(to_encoded(rgb), rgb, linear_store), alpha / samples);
 }
 
 @fragment

@@ -897,7 +897,7 @@ pub struct ExecutionSession {
     signal_timeline: SignalTimelineSchedule,
     runtime: SceneInstance,
     camera_object: Option<ObjectId>,
-    playback_motion_blur: bool,
+    playback_motion_blur: f32,
     next_activation_track_id: Option<u64>,
     last_native_event_sequence: Option<u64>,
     pointer_input: input::PointerInputState,
@@ -1156,7 +1156,7 @@ impl ExecutionSession {
             signal_timeline,
             runtime,
             camera_object,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
             next_activation_track_id,
             last_native_event_sequence: None,
             pointer_input: input::PointerInputState::default(),
@@ -1679,12 +1679,12 @@ impl ExecutionSession {
         self.runtime.painter_order()
     }
 
-    pub(crate) fn with_playback_motion_blur(mut self, enabled: bool) -> Self {
-        self.playback_motion_blur = enabled;
+    pub(crate) fn with_playback_motion_blur(mut self, strength: f32) -> Self {
+        self.playback_motion_blur = strength;
         self
     }
 
-    pub const fn playback_motion_blur(&self) -> bool {
+    pub const fn playback_motion_blur(&self) -> f32 {
         self.playback_motion_blur
     }
 

@@ -3917,9 +3917,11 @@ impl Context {
         self.require_active()
     }
     #[pyo3(name = "setMotionBlur")]
-    fn set_motion_blur(&mut self, enabled: bool) -> PyResult<()> {
+    fn set_motion_blur(&mut self, strength: f64) -> PyResult<()> {
         self.available()?;
-        self.scene.set_motion_blur(enabled).map_err(engine_error)
+        self.scene
+            .set_motion_blur_strength(strength)
+            .map_err(engine_error)
     }
 
     #[pyo3(name = "nextSection")]

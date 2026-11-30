@@ -211,9 +211,13 @@ impl RetainedFamilyExecutionObjectState {
 pub struct RetainedFamilyExecutionDeltaEnvelope {
     #[serde(flatten)]
     pub retained: RetainedExecutionDeltaEnvelope,
-    /// Scene-authored playback setting. Full snapshots carry it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub playback_motion_blur: bool,
+    /// Scene-authored trail length from zero to full strength. Full snapshots carry it.
+    #[serde(
+        default,
+        skip_serializing_if = "motion_blur_off",
+        deserialize_with = "read_motion_blur"
+    )]
+    pub playback_motion_blur: f32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub family_states: Vec<RetainedFamilyExecutionObjectState>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -232,6 +236,23 @@ pub struct RetainedFamilyExecutionDeltaEnvelope {
     /// no pointer presentation authority.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer_view: Option<crate::PointerPresentationView>,
+}
+
+fn motion_blur_off(strength: &f32) -> bool {
+    *strength == 0.0
+}
+
+fn read_motion_blur<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum AuthoredBlur {
+        Strength(f32),
+        Toggle(bool),
+    }
+    Ok(match AuthoredBlur::deserialize(deserializer)? {
+        AuthoredBlur::Strength(strength) => strength,
+        AuthoredBlur::Toggle(enabled) => f32::from(u8::from(enabled)),
+    })
 }
 
 impl RetainedFamilyExecutionDeltaEnvelope {
@@ -255,7 +276,7 @@ impl RetainedFamilyExecutionDeltaEnvelope {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
             retained,
         };
         envelope.validate()?;
@@ -292,7 +313,7 @@ impl RetainedFamilyExecutionDeltaEnvelope {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
             retained,
         };
         envelope.validate()?;
@@ -319,7 +340,7 @@ impl RetainedFamilyExecutionDeltaEnvelope {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
             retained,
         };
         envelope.validate()?;
@@ -359,7 +380,7 @@ impl RetainedFamilyExecutionDeltaEnvelope {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
             retained,
         };
         envelope.validate()?;
@@ -367,6 +388,9 @@ impl RetainedFamilyExecutionDeltaEnvelope {
     }
 
     pub fn validate(&self) -> Result<(), RetainedFamilyExecutionTransportError> {
+        if !(0.0..=1.0).contains(&self.playback_motion_blur) {
+            return Err(RetainedFamilyExecutionTransportError::InvalidMotionBlur);
+        }
         if !self.retained.object_patches.is_empty()
             && (self.retained.snapshot
                 || self.retained.painter_order.is_some()
@@ -775,6 +799,7 @@ pub enum RetainedFamilyExecutionTransportError {
     UnsupportedTransientContent(u32),
     InvalidSelectionOverlay,
     InvalidPointerView,
+    InvalidMotionBlur,
     UnknownTransientAnchor(ObjectId),
     UnknownObject(ObjectId),
     StateWithoutPlan(ObjectId),
@@ -838,6 +863,7 @@ impl std::fmt::Display for RetainedFamilyExecutionTransportError {
                 formatter,
                 "transient presentation occurrence {occurrence} requires unsupported retained text content"
             ),
+            Self::InvalidMotionBlur => formatter.write_str("playback motion blur strength must be between 0 and 1"),
             Self::InvalidPointerView => formatter.write_str("pointer presentation view requires finite positive dimensions and a safe revision"),
             Self::InvalidSelectionOverlay => formatter.write_str(
                 "selection overlay requires finite, nondegenerate analytic geometry and transform",
@@ -1286,7 +1312,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
         };
         let mut installed = InstalledRetainedFamilyExecutionState::default();
         installed
@@ -1313,7 +1339,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
         };
         assert_eq!(
             installed
@@ -1349,7 +1375,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
         };
         installed
             .apply(&appended, &retained_frame, &TextResourceArena::new())
@@ -1389,7 +1415,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
         };
         let index_lookups = Cell::new(0);
         let object_lookups = Cell::new(0);
@@ -1451,7 +1477,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
         };
 
         assert!(installed
@@ -1482,7 +1508,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
         };
         let mut installed = InstalledRetainedFamilyExecutionState::default();
         installed
@@ -1496,7 +1522,7 @@ mod tests {
                     transient_presentations: Vec::new(),
                     selection_overlay: None,
                     pointer_view: None,
-                    playback_motion_blur: false,
+                    playback_motion_blur: 0.0,
                 },
                 &frame(),
                 &TextResourceArena::new(),
@@ -1535,7 +1561,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
-            playback_motion_blur: false,
+            playback_motion_blur: 0.0,
         };
         assert_eq!(
             installed
