@@ -3413,7 +3413,9 @@ fn style_is_finite(style: Style) -> bool {
     color_is_finite(style.fill)
         && color_is_finite(style.stroke)
         && style.stroke_width.is_finite()
-        && style.stroke_flow.is_none_or(noon_core::StrokeFlow::is_valid)
+        && style
+            .stroke_flow
+            .is_none_or(noon_core::StrokeFlow::is_valid)
         && style.opacity.is_finite()
 }
 

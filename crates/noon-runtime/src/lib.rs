@@ -1606,7 +1606,8 @@ impl SceneInstance {
                     self.frame.objects[object_index].style.emission = object.base_style.emission
                 }
                 Property::StrokeFlow => {
-                    self.frame.objects[object_index].style.stroke_flow = object.base_style.stroke_flow
+                    self.frame.objects[object_index].style.stroke_flow =
+                        object.base_style.stroke_flow
                 }
                 Property::Opacity => {
                     self.frame.objects[object_index].style.opacity = object.base_style.opacity
