@@ -68,6 +68,8 @@ export function createAuthoringRenderController(host) {
   let sharedReader = null;
   let transferableReceiver = null;
   let renderer = null;
+  let playbackMotionBlur = false;
+  let motionResetPublication = null;
   // Opaque owned GPU leases only; semantic publication stays in the author worker.
   let effectPreparation = null;
   let resourceBytes = null;
@@ -178,6 +180,15 @@ export function createAuthoringRenderController(host) {
         case "resize":
           resize(message);
           return;
+        case "playback_motion_blur": {
+          if (typeof message.enabled !== "boolean") throw new TypeError("invalid playback motion blur setting");
+          const wasEnabled = playbackMotionBlur;
+          playbackMotionBlur = message.enabled;
+          renderer?.setPlaybackMotionBlur(playbackMotionBlur);
+          if (wasEnabled !== playbackMotionBlur && renderer !== null) refreshSharpPlayback();
+          respond(message.requestId, { type: "playback_motion_blur" });
+          return;
+        }
         case "capture_export_frame": {
           if (renderer === null || needsPresent ||
               !samePublication(lastPresentedPublication, message.publication ?? null)) {
@@ -509,6 +520,7 @@ export function createAuthoringRenderController(host) {
     pendingPresentationPublication = null;
     pendingPublicationStageSample = null;
     lastPresentedPublication = null;
+    motionResetPublication = null;
     latestPresentationSample = null;
     lastPointerReceipt = null;
     pendingRendererObservationRequest = null;
@@ -590,6 +602,17 @@ export function createAuthoringRenderController(host) {
     }
     if (message.type === "shared_delta") {
       drainTransport();
+      return;
+    }
+    if (message.type === "reset_playback_motion") {
+      if (playbackMotionBlur) {
+        motionResetPublication = message.publication;
+        if (motionResetPublication === null ||
+            samePublication(motionResetPublication, lastPresentedPublication)) {
+          motionResetPublication = null;
+          refreshSharpPlayback();
+        }
+      }
       return;
     }
     if (message.type === "renderer_observation_request") {
@@ -724,7 +747,7 @@ export function createAuthoringRenderController(host) {
     const stageSample = publicationStageProfiling && publication !== null
       ? { session: publication.session, sequence: publication.sequence, receivedAtMs: performance.now() }
       : null;
-    const applied = applyRendererDelta(json);
+    const applied = applyRendererDelta(json, publication);
     if (!applied) {
       acknowledgeAlreadyPresented(publication);
       return true;
@@ -766,6 +789,7 @@ export function createAuthoringRenderController(host) {
     pendingPresentationPublication = null;
     pendingPublicationStageSample = null;
     lastPresentedPublication = null;
+    motionResetPublication = null;
     latestPresentationSample = null;
     lastPointerReceipt = null;
     pendingRendererObservationPublication = null;
@@ -801,11 +825,12 @@ export function createAuthoringRenderController(host) {
         return;
       }
       renderer = createdRenderer;
+      if (playbackMotionBlur) renderer.setPlaybackMotionBlur(true);
       if (video !== null) renderer.setVideoFrameProvider((...args) => video.request(...args));
       lastDeltaApplyMs = null;
       lastRendererCallMs = null;
       resourceBytes = null;
-      const applied = applyRendererDelta(initial);
+      const applied = applyRendererDelta(initial, publication);
       if (!applied) {
         throw new Error("retained authoring renderer must begin from an applied snapshot");
       }
@@ -995,7 +1020,21 @@ export function createAuthoringRenderController(host) {
     return drainGpuDiagnostics();
   }
 
-  function applyRendererDelta(json) {
+  function refreshSharpPlayback() {
+    if (!renderer || !running) return;
+    renderer.resetPlaybackMotionBlur();
+    if (!needsPresent) {
+      renderer.requestPlaybackRepaint();
+      needsPresent = true;
+    }
+    scheduleFrame();
+  }
+
+  function applyRendererDelta(json, publication) {
+    if (motionResetPublication !== null && samePublication(motionResetPublication, publication)) {
+      renderer.resetPlaybackMotionBlur();
+      motionResetPublication = null;
+    }
     const startedAtMs = performance.now();
     const applied = renderer.applyDeltaTransportJson(json);
     if (applied) lastDeltaApplyMs = Math.max(0, performance.now() - startedAtMs);
@@ -1061,7 +1100,7 @@ export function createAuthoringRenderController(host) {
     }
     while (!needsPresent && bootstrapQueue.length > 0) {
       const { json, publication } = bootstrapQueue.shift();
-      const applied = applyRendererDelta(json);
+      const applied = applyRendererDelta(json, publication);
       if (!applied) {
         acknowledgeAlreadyPresented(publication);
         continue;

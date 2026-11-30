@@ -1630,3 +1630,29 @@ test("owned effect jobs drop late results and retain modules until source acknow
   assert.equal(freed, 2);
   assert.equal(harness.nextPort.messages.at(-1).type, "effect_programs_prepared");
 });
+
+test("playback shutter resets on the selected seek publication", async () => {
+  const initial = { session: 11, sequence: 0 };
+  const harness = createWorkerHarness([true], initial);
+  const calls = [];
+  Object.assign(harness.createdRenderer, {
+    setPlaybackMotionBlur(enabled) { calls.push(enabled); },
+    resetPlaybackMotionBlur() { calls.push("reset"); },
+    requestPlaybackRepaint() { calls.push("repaint"); },
+    applyDeltaTransportJson(json) { calls.push(json); return true; },
+  });
+  harness.creation.resolve(harness.createdRenderer);
+  await flushTasks();
+  await vm.runInContext(`handleMainMessage({
+    channel: "noon.render", protocolVersion: 1,
+    type: "playback_motion_blur", requestId: 8, enabled: true,
+  })`, harness.context);
+  assert.deepEqual(calls.splice(0), ["initial", true, "reset", "repaint"]);
+  vm.runInContext(`
+    tryPresent();
+    handleEngineMessage({type: "reset_playback_motion", publication: {session: 11, sequence: 2}});
+    consumeDelta("in-flight", {session: 11, sequence: 1});
+    consumeDelta("seek", {session: 11, sequence: 2});
+  `, harness.context);
+  assert.deepEqual(calls, ["in-flight", "reset", "seek"]);
+});

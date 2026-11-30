@@ -262,6 +262,7 @@ mod wasm {
         effect_program_task: EffectProgramTask,
         text_gpu: RetainedTextGpuState,
         selection_overlay: Option<AnalyticOverlay>,
+        motion_blur: bool,
         pointer_view: Option<crate::PointerPresentationView>,
         selection_overlay_gpu: OverlayGpuState,
         camera_center: Vec2,
@@ -444,6 +445,7 @@ mod wasm {
                 effect_program_task: EffectProgramTask::default(),
                 text_gpu,
                 selection_overlay: None,
+                motion_blur: false,
                 pointer_view: None,
                 selection_overlay_gpu: OverlayGpuState::default(),
                 camera_center: camera.center,
@@ -703,6 +705,7 @@ mod wasm {
                             .is_some_and(|row| row.content.composed_source().is_some())
                 });
             let pointer_view = delta.pointer_view;
+            let resets_motion = delta.retained.snapshot || delta.retained.time < self.time();
             let mirror = &mut self.mirror;
             let preparer = &mut self.preparer;
             let renderer = &mut self.renderer;
@@ -788,6 +791,9 @@ mod wasm {
                             self.preparer.reset_publication_context();
                             self.renderer.reset_retained_effect_publication();
                         }
+                    }
+                    if resets_motion {
+                        self.renderer.reset_playback_motion_blur();
                     }
                     self.selection_overlay = overlay;
                     let view_changed = self.pointer_view != pointer_view;
@@ -989,10 +995,27 @@ mod wasm {
             self.video_frame_provider = Some(provider);
         }
 
+        #[wasm_bindgen(js_name = setPlaybackMotionBlur)]
+        pub fn set_playback_motion_blur(&mut self, enabled: bool) {
+            self.motion_blur = enabled;
+            self.renderer.reset_playback_motion_blur();
+        }
+
+        #[wasm_bindgen(js_name = resetPlaybackMotionBlur)]
+        pub fn reset_playback_motion_blur(&mut self) {
+            self.renderer.reset_playback_motion_blur();
+        }
+
+        #[wasm_bindgen(js_name = requestPlaybackRepaint)]
+        pub fn request_playback_repaint(&mut self) {
+            self.pending_frame = true;
+        }
+
         /// Repaint the selected publication for explicit export readback.
         #[wasm_bindgen(js_name = renderExportFrame)]
         pub fn render_export_frame(&mut self) -> Result<bool, JsValue> {
             self.pending_frame = true;
+            self.reset_playback_motion_blur();
             self.render()
         }
 
@@ -1290,6 +1313,11 @@ mod wasm {
                     )
                     .map_err(js_error)?;
             }
+            self.renderer.prepare_playback_motion_blur(
+                &self.device,
+                &self.queue,
+                self.motion_blur.then(performance_now_ms),
+            );
             let no_overlay = OverlayGpuState::default();
             let draw = self
                 .renderer

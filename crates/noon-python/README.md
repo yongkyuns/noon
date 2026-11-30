@@ -55,12 +55,12 @@ window playback with audio, build with `python scripts/build-native-python.py
 
 ### Motion blur in native export
 
-Render [Night Freight](examples/shutter_study.py) with a shutter angle and a
+Render [Night Freight](../../web/python/examples/showcase_night_freight.py) with a shutter angle and a
 sample count. The train first moves past a fixed camera, then the camera pans
 while the train holds, and finally the camera tracks the train.
 
 ```bash
-noon crates/noon-python/examples/shutter_study.py --mp4 night-freight.mp4 \
+noon web/python/examples/showcase_night_freight.py --mp4 night-freight.mp4 \
   --fps 24 --shutter-angle 240 --motion-blur-samples 24
 ```
 
@@ -73,8 +73,20 @@ frames, and active shutters take 2–32 samples per output frame.
 
 Use `shutter_angle` and `motion_blur_samples` on `view.export_mp4` in Python.
 Rust can set `OutputOptions::motion_blur` on finite native file export.
-The shutter setting applies to the offline export. Interactive preview uses
-ordinary sharp frames.
+
+### Motion blur in playback
+
+Open Night Freight in the browser gallery or use
+`noon web/python/examples/showcase_night_freight.py --motion-blur` in the
+native window. Python can set `motion_blur=True` on `view.show`. The
+browser gallery accepts `?motionBlur=on` or `?motionBlur=off` alongside
+the example ID.
+
+The shared GPU renderer estimates screen motion from consecutive sharp SDR
+pictures. It displays a sharp picture after a seek or a break in frame
+delivery. Playback uses bounded scratch and can fall back to sharp pictures
+for HDR or oversized views. Offline export samples scene time for more precise
+blur where moving edges uncover the background.
 
 ### Native video objects
 

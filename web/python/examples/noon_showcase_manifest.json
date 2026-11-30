@@ -98,6 +98,25 @@
       "playback_capability": "deterministic-retained-replay"
     },
     {
+      "id": "showcase-night-freight",
+      "title": "Night Freight",
+      "lesson": "Watch a train streak past the platform, then see the station blur as the camera pans. When the camera matches the train, the carriage stays sharp.",
+      "primary_feature": "playback-motion-blur",
+      "category": "Motion design",
+      "path": "python/examples/showcase_night_freight.py",
+      "features": ["motion blur", "moving camera", "camera tracking"],
+      "duration": 5.65, "thumbnail_time": 1.8, "loop": false, "motion_blur": true,
+      "thumbnail": "thumbnails/showcase/showcase-night-freight.png",
+      "thumbnail_alt": "An amber train behind a foreground pillar at a dark teal station",
+      "still_intervals": [[0, 0.75], [1.4, 2.2], [2.85, 3.6], [4.45, 5.65]],
+      "beats": [
+        {"time": 1.05, "label": "Train passes the fixed camera"},
+        {"time": 2.52, "label": "Camera pans across the station"},
+        {"time": 4.02, "label": "Camera matches the train"}
+      ],
+      "playback_capability": "deterministic-retained-replay"
+    },
+    {
       "id": "showcase-background-music", "title": "Double the input",
       "lesson": "Follow positive, negative, and zero inputs on two number lines, accompanied by the original score A Small Discovery.",
       "primary_feature": "finite-background-music", "category": "Audio and timing",

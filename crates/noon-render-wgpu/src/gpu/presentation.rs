@@ -1,4 +1,6 @@
 use super::encoded_display::EncodedDisplayPresenter;
+use super::playback_motion_blur::PlaybackMotionBlur;
+use super::Camera2D;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OutputTransfer {
@@ -37,6 +39,8 @@ impl OutputTransfer {
 pub(crate) struct PresentationBridge {
     transfer: OutputTransfer,
     scene_format: wgpu::TextureFormat,
+    surface_format: wgpu::TextureFormat,
+    motion_blur: Option<PlaybackMotionBlur>,
     viewport_size: [u32; 2],
     texture: Option<wgpu::Texture>,
     view: Option<wgpu::TextureView>,
@@ -65,6 +69,8 @@ impl PresentationBridge {
         let mut result = Self {
             transfer,
             scene_format,
+            surface_format,
+            motion_blur: None,
             viewport_size: [viewport_size[0].max(1), viewport_size[1].max(1)],
             texture: None,
             view: None,
@@ -99,6 +105,9 @@ impl PresentationBridge {
         &'a self,
         surface_view: &'a wgpu::TextureView,
     ) -> &'a wgpu::TextureView {
+        if let Some(blur) = &self.motion_blur {
+            return blur.scene_view();
+        }
         self.view.as_ref().unwrap_or(surface_view)
     }
 
@@ -112,8 +121,50 @@ impl PresentationBridge {
         encoder: &mut wgpu::CommandEncoder,
         surface_view: &wgpu::TextureView,
     ) {
-        if let Some(presenter) = &self.presenter {
+        if let Some(blur) = &self.motion_blur {
+            blur.encode(encoder, surface_view);
+        } else if let Some(presenter) = &self.presenter {
             presenter.encode_view(encoder, surface_view);
+        }
+    }
+
+    pub(crate) fn prepare_motion_blur(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        now_ms: Option<f64>,
+        camera: Camera2D,
+    ) {
+        let Some(now_ms) = now_ms.filter(|_| {
+            matches!(
+                self.scene_format,
+                wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+            ) && PlaybackMotionBlur::supports_extent(self.viewport_size)
+        }) else {
+            self.motion_blur = None;
+            return;
+        };
+        if self
+            .motion_blur
+            .as_ref()
+            .is_none_or(|blur| blur.size() != self.viewport_size)
+        {
+            self.motion_blur = Some(PlaybackMotionBlur::new(
+                device,
+                self.viewport_size,
+                self.scene_format,
+                self.surface_format,
+                self.transfer == OutputTransfer::SrgbStore,
+            ));
+        }
+        if let Some(blur) = &mut self.motion_blur {
+            blur.begin_frame(queue, now_ms, camera);
+        }
+    }
+
+    pub(crate) fn reset_motion_blur(&mut self) {
+        if let Some(blur) = &mut self.motion_blur {
+            blur.reset();
         }
     }
 

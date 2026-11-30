@@ -1,4 +1,4 @@
-"""Night Freight, an original motion study for Noon's native shutter export."""
+"""Night Freight, an original motion study for Noon's playback and export shutters."""
 
 from noon import *
 

@@ -115,6 +115,8 @@ pub struct NativeViewportConfig {
     /// Opt in to session-owned cursor-anchored inspection zoom. Authored camera
     /// values and time remain unchanged; ordinary native viewports default off.
     pub inspection_zoom: bool,
+    /// Use the shared GPU shutter filter on consecutive SDR pictures.
+    pub motion_blur: bool,
     /// Enable native keyboard playback and viewer-audio controls for a complete
     /// finite replayable session. Authored scene buttons use the same commands.
     /// Space toggles playback, arrows seek five seconds or adjust volume,
@@ -132,6 +134,7 @@ impl Default for NativeViewportConfig {
             width: 960,
             height: 540,
             inspection_zoom: false,
+            motion_blur: false,
             playback_controls: false,
             section_navigation: noon::SceneSectionNavigation::default(),
         }
@@ -1086,6 +1089,15 @@ impl NativeApp {
                             noon_render_wgpu::DEFAULT_EFFECT_TEXTURE_BUDGET,
                         )
                         .map_err(|error| NativeHostError::Gpu(error.to_string()))?;
+                    gpu.renderer.prepare_playback_motion_blur(
+                        &gpu.device,
+                        &gpu.queue,
+                        self.config.motion_blur.then(|| {
+                            now.saturating_duration_since(self.interaction_wall_origin)
+                                .as_secs_f64()
+                                * 1000.0
+                        }),
+                    );
                     let _draw = gpu
                         .renderer
                         .encode_retained_with_transient_presentations_and_overlay(

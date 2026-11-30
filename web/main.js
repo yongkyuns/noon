@@ -517,9 +517,12 @@ function setRunPatchStatus(runToken, message, state) {
   patchStatus.dataset.runGeneration = String(runToken.runGeneration);
 }
 
-async function applyViewerInteraction(target = player) {
+async function applyViewerInteraction(target = player, motionBlur = false) {
   if (target === null) return;
   await target.enableViewerInspection();
+  if (motionBlur !== (target.playbackMotionBlur === true)) {
+    await target.setPlaybackMotionBlur(motionBlur);
+  }
   status.dataset.interaction = "viewer";
 }
 
@@ -1191,6 +1194,11 @@ async function runScene(sourceSnapshot, exampleIdSnapshot, selectionGenerationSn
   const exampleId = exampleIdSnapshot ?? selectedExampleId;
   const example = SCENE_EXAMPLES.find((candidate) => candidate.id === exampleId) ?? null;
   if (!example) return null;
+  const motionBlurOverride = window.location?.search
+    ? new URLSearchParams(window.location.search).get("motionBlur")
+    : null;
+  const motionBlur = motionBlurOverride === "on" ||
+    (motionBlurOverride !== "off" && example.motionBlur === true);
 
   resetPresentationRate();
   const runToken = generations.beginRun(
@@ -1365,7 +1373,7 @@ async function runScene(sourceSnapshot, exampleIdSnapshot, selectionGenerationSn
             if (result.preparedPlayback === true || result.sourcePlaybackControllable === true) {
               // Only startup owns this busy ticket. Source demand can remain
               // suspended indefinitely while controls and gallery stay usable.
-              await applyViewerInteraction(attachedPlayer);
+              await applyViewerInteraction(attachedPlayer, motionBlur);
               interactionConfigured = true;
               if (!isCurrentRun(runToken)) {
                 throw new Error("prepared source was superseded during interaction setup");
@@ -1497,7 +1505,7 @@ async function runScene(sourceSnapshot, exampleIdSnapshot, selectionGenerationSn
       playbackDurationSeconds = authored.duration;
 
       if (result.replaySupported === false) playbackControls?.setUnavailable(result.replayUnavailable);
-      if (!interactionConfigured) await applyViewerInteraction();
+      if (!interactionConfigured) await applyViewerInteraction(player, motionBlur);
       if (!isCurrentRun(runToken)) return recordStale(runToken, "after-interaction-config");
       rendererBackend = player.rendererBackend;
       status.dataset.rendererBackend = rendererBackend;

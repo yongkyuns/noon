@@ -1212,6 +1212,7 @@ mod wasm {
         gpu_diagnostics: GpuDiagnosticMailbox,
         webgl_context_lifecycle: crate::webgl_context_lifecycle::WebGlContextLifecycle,
         surface_frame_pending: bool,
+        motion_blur: bool,
         pointer_presentation: DirectPointerPresentation,
         selection_overlay: OverlayGpuState,
         last_selection_presentation: Option<PointerSelectionPresentation>,
@@ -1718,6 +1719,13 @@ mod wasm {
             Ok(self.source.publication_context().scene_revision().get())
         }
 
+        #[wasm_bindgen(js_name = setPlaybackMotionBlur)]
+        pub fn set_playback_motion_blur(&mut self, enabled: bool) {
+            self.motion_blur = enabled;
+            self.renderer.reset_playback_motion_blur();
+            self.surface_frame_pending = true;
+        }
+
         /// Seek a direct Rust/WASM execution session and publish its renderer-facing changes.
         #[wasm_bindgen(js_name = seekDirect)]
         pub fn seek(&mut self, time: f64) -> Result<bool, JsValue> {
@@ -1731,6 +1739,10 @@ mod wasm {
                 ));
             }
             self.source.seek(time)?;
+            if self.motion_blur {
+                self.renderer.reset_playback_motion_blur();
+                self.surface_frame_pending = true;
+            }
             let pending = self.source.frame_pending();
             let camera = self.source.inspection_camera().map_err(js_error);
             self.pending_scene_control = None;
@@ -1752,7 +1764,9 @@ mod wasm {
                     return Err(error);
                 }
             }
-            Ok(pending || self.selection_pending())
+            Ok(pending
+                || (self.motion_blur && self.surface_frame_pending)
+                || self.selection_pending())
         }
 
         /// Unlock browser audio from a user gesture without advancing the scene.
@@ -1814,7 +1828,11 @@ mod wasm {
                 self.stop_audio();
                 return Err(error);
             }
-            Ok(self.source.frame_pending())
+            if self.motion_blur {
+                self.renderer.reset_playback_motion_blur();
+                self.surface_frame_pending = true;
+            }
+            Ok(self.source.frame_pending() || (self.motion_blur && self.surface_frame_pending))
         }
 
         /// Resume at the next accepted browser wake using the existing direct
@@ -3022,6 +3040,7 @@ mod wasm {
                 gpu_diagnostics,
                 webgl_context_lifecycle,
                 surface_frame_pending: false,
+                motion_blur: false,
                 pointer_presentation: DirectPointerPresentation::default(),
                 selection_overlay: OverlayGpuState::default(),
                 last_selection_presentation: None,
@@ -3366,6 +3385,13 @@ mod wasm {
                 let profiler = self.timestamp_profiler.as_ref();
                 let query_set =
                     timestamp_slot.map(|slot| profiler.expect("reserved profiler").query_set(slot));
+                let motion_time = self.motion_blur.then(|| {
+                    web_sys::window()
+                        .and_then(|window| window.performance())
+                        .map_or_else(js_sys::Date::now, |clock| clock.now())
+                });
+                self.renderer
+                    .prepare_playback_motion_blur(&self.device, &self.queue, motion_time);
                 let draw = self
                     .renderer
                     .encode_retained_with_transient_presentations_and_overlay(

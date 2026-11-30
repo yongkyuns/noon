@@ -102,8 +102,8 @@ impl PreparedScene {
     }
 
     #[cfg(feature = "window")]
-    #[pyo3(signature = (*, title="Noon", width=960, height=540))]
-    fn show(&mut self, title: &str, width: u32, height: u32) -> PyResult<()> {
+    #[pyo3(signature = (*, title="Noon", width=960, height=540, motion_blur=false))]
+    fn show(&mut self, title: &str, width: u32, height: u32, motion_blur: bool) -> PyResult<()> {
         if width == 0 || height == 0 {
             return Err(engine_error("window dimensions must be positive"));
         }
@@ -133,6 +133,7 @@ impl PreparedScene {
                 height,
                 playback_controls,
                 inspection_zoom: true,
+                motion_blur,
                 ..Default::default()
             },
         )

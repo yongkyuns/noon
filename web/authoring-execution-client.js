@@ -40,6 +40,7 @@ export class AuthoringExecutionClient {
   #viewerInspection = false;
   #viewerPointerMotion = true;
   #spatialInspection = false;
+  #playbackMotionBlur = false;
   #spatialInput = null;
   #pointerViewport = null;
   #transition = null;
@@ -304,6 +305,16 @@ export class AuthoringExecutionClient {
     return this.#withInputPlayer((player) => player.resume(activation));
   }
 
+  get playbackMotionBlur() {
+    return this.#playbackMotionBlur;
+  }
+
+  async setPlaybackMotionBlur(enabled) {
+    if (typeof enabled !== "boolean") throw new TypeError("motion blur must be a boolean");
+    await this.#withStablePlayer(player => player.setPlaybackMotionBlur(enabled));
+    this.#playbackMotionBlur = enabled;
+  }
+
   async seek(timeSeconds) {
     return this.#withStablePlayer((player) => player.seek(timeSeconds));
   }
@@ -473,6 +484,7 @@ export class AuthoringExecutionClient {
     }
     this.#player = null;
     this.#preparedPlayback = false;
+    this.#playbackMotionBlur = false;
     this.#mode = null;
     this.#rendererBackend = "";
     this.#transportMode = null;

@@ -240,8 +240,11 @@ export async function attachSemanticEngine(
   };
   const writable = () => typeof transport.canSend === "function"
     ? transport.canSend() : transport.inFlight() < MAX_IN_FLIGHT_RENDER_PUBLICATIONS;
-  const send = (json, timing = null, workerCarrier = false) => {
-    if (json == null) return null;
+  const send = (json, timing = null, workerCarrier = false, resetMotion = false) => {
+    if (json == null) {
+      if (resetMotion) renderPort.postMessage({ type: "reset_playback_motion", publication: null });
+      return null;
+    }
     try {
       const metadataStartedAtMs = timing === null ? 0 : performance.now();
       const carrier = workerCarrier ? prepareExecutionDeltaTransportForSend(json) : null;
@@ -252,6 +255,12 @@ export async function attachSemanticEngine(
       if (carrier !== null) json = carrier.packet;
       if (timing !== null) timing.deltaMetadataMs += performance.now() - metadataStartedAtMs;
       const transportStartedAtMs = timing === null ? 0 : performance.now();
+      if (resetMotion) {
+        renderPort.postMessage({
+          type: "reset_playback_motion",
+          publication: { session: metadata.session, sequence: metadata.sequence },
+        });
+      }
       if (!transport.send(json, metadata)) {
         throw new Error("semantic transport became backpressured after admission");
       }
@@ -1125,12 +1134,12 @@ export async function attachSemanticEngine(
     }
   }
 
-  function drainAndSendDelta(timing = null) {
+  function drainAndSendDelta(timing = null, resetMotion = false) {
     try {
       const drainStartedAtMs = timing === null ? 0 : performance.now();
       const packet = player.drainDeltaTransportJson();
       if (timing !== null) timing.deltaDrainMs += performance.now() - drainStartedAtMs;
-      return send(packet, timing, true);
+      return send(packet, timing, true, resetMotion);
     } catch (error) {
       if (prepared !== null) failedPreparedPublication = error;
       throw error;
@@ -1329,7 +1338,7 @@ export async function attachSemanticEngine(
               else player.pausePreparedAt(performance.now());
               observePreparedWaiting("pause", mutationStartedAtEpochMs);
               const acceptedEpochMs = performance.timeOrigin + performance.now();
-              const publication = drainAndSendDelta();
+              const publication = drainAndSendDelta(null, true);
               presentationReceipt = await settlePreparedControlPresentation(
                 publication, player.preparedTime(),
               );
@@ -1353,7 +1362,7 @@ export async function attachSemanticEngine(
             }
             player.pause();
             const acceptedEpochMs = performance.timeOrigin + performance.now();
-            const evidence = captureCommandPresentation(drainAndSendDelta());
+            const evidence = captureCommandPresentation(drainAndSendDelta(null, true));
             if (evidence !== null) {
               commandPublication = evidence.identity;
               if (evidence.receipt !== null) {
@@ -1449,7 +1458,7 @@ export async function attachSemanticEngine(
             if (prepared !== null) observePreparedWaiting("seek", seekStartedAtEpochMs);
             const acceptedEpochMs = performance.timeOrigin + performance.now();
             sendVideoDemands();
-            const publication = send(delta);
+            const publication = send(delta, null, false, true);
             const evidence = prepared === null ? captureCommandPresentation(publication) : null;
             if (evidence !== null) commandPublication = evidence.identity;
             commandTiming = { acceptedEpochMs };
