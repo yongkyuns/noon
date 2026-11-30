@@ -353,21 +353,51 @@ impl StrokeCap {
 
 /// Seeded foreground stroke geometry, in local scene units.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "SketchStrokeFields", into = "SketchStrokeFields")]
 pub struct SketchStroke {
+    // The valid roughness interval excludes u32::MAX as a float bit pattern.
+    // Offset by one to preserve every valid float (including signed zero)
+    // while allowing Option to use a niche rather than a separate tag.
+    roughness: std::num::NonZeroU32,
+    seed: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SketchStrokeFields {
     roughness: f32,
     seed: u32,
 }
 
+impl From<SketchStroke> for SketchStrokeFields {
+    fn from(sketch: SketchStroke) -> Self {
+        Self {
+            roughness: sketch.roughness(),
+            seed: sketch.seed(),
+        }
+    }
+}
+
+impl TryFrom<SketchStrokeFields> for SketchStroke {
+    type Error = &'static str;
+
+    fn try_from(fields: SketchStrokeFields) -> Result<Self, Self::Error> {
+        Self::new(f64::from(fields.roughness), fields.seed).ok_or("invalid sketch stroke")
+    }
+}
+
 impl SketchStroke {
     pub fn new(roughness: f64, seed: u32) -> Option<Self> {
-        (0.0..=2.0).contains(&roughness).then_some(Self {
-            roughness: roughness as f32,
+        if !(0.0..=2.0).contains(&roughness) {
+            return None;
+        }
+        Some(Self {
+            roughness: std::num::NonZeroU32::new((roughness as f32).to_bits().checked_add(1)?)?,
             seed,
         })
     }
 
     pub fn roughness(self) -> f32 {
-        self.roughness
+        f32::from_bits(self.roughness.get() - 1)
     }
 
     pub fn seed(self) -> u32 {
@@ -375,7 +405,7 @@ impl SketchStroke {
     }
 
     pub fn is_valid(self) -> bool {
-        (0.0..=2.0).contains(&self.roughness)
+        (0.0..=2.0).contains(&self.roughness())
     }
 }
 
@@ -648,6 +678,27 @@ impl GeometryRef {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn optional_sketch_stroke_keeps_two_lossless_scalar_lanes() {
+        assert_eq!(
+            std::mem::size_of::<Option<SketchStroke>>(),
+            2 * std::mem::size_of::<u32>()
+        );
+        for roughness in [-0.0_f32, 0.0, f32::from_bits(1), 0.5, 2.0] {
+            let sketch = SketchStroke::new(f64::from(roughness), u32::MAX).unwrap();
+            assert_eq!(sketch.roughness().to_bits(), roughness.to_bits());
+            assert_eq!(sketch.seed(), u32::MAX);
+            assert!(sketch.is_valid());
+            let fields = SketchStrokeFields::from(sketch);
+            let decoded = SketchStroke::try_from(fields).unwrap();
+            assert_eq!(decoded.roughness().to_bits(), roughness.to_bits());
+            assert_eq!(decoded.seed(), u32::MAX);
+        }
+        for roughness in [-1.0, 3.0, f64::INFINITY, f64::NAN] {
+            assert!(SketchStroke::new(roughness, 0).is_none());
+        }
+    }
+
     #[test]
     fn optional_stroke_flow_keeps_three_lossless_scalar_lanes() {
         assert_eq!(
