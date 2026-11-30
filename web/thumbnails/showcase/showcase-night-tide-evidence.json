@@ -1,43 +1,43 @@
 {
   "schema": 1,
   "publication": "captured-preview",
-  "captureRevision": "340d5cb5a2da4b2304010ce0c3dbd22c6fe86133",
+  "captureRevision": "dd904ba6b49a1d060ffdecf17764bc71cb9edce2",
   "backend": "webgpu",
   "runtimeBuildIdentity": {
     "schema": 1,
-    "sourceRevision": "340d5cb5a2da4b2304010ce0c3dbd22c6fe86133",
+    "sourceRevision": "dd904ba6b49a1d060ffdecf17764bc71cb9edce2",
     "files": {
       "worker": {
         "path": "./python-worker.js",
-        "sha256": "e905ff9525a7cc5f8db6362d4460ab20b02c7f96f001964645838b9c563284fe"
+        "sha256": "09a9c2b156f5900cc469290ba844abda97a346dbcdd2bc3d8bd0d81bd2c37267"
       },
       "wasm": {
         "path": "./pkg/noon_web_bg.wasm",
-        "sha256": "39b368b94c6451cd80f7c87201d8ffc2fe9201cb8f6fa7c10d2d5e799a4fb7ed"
+        "sha256": "87f326de52f6235b337a82366194b2dd0027734db712ccdbd1a80ecbf21b2a52"
       },
       "glue": {
         "path": "./pkg/noon_web.js",
-        "sha256": "cf6cf2a906642cb95b9c3fbcabb2d0b52bbe194926201d252740b5071f864d38"
+        "sha256": "17a68657efa72da6e418c86942ae70d3cf10bdd4acb678bd7db85a67e3a2d0ff"
       },
       "verifier": {
         "path": "./runtime-build-verifier.js",
         "sha256": "47fe51ed36b24c81e11a6508130e0964f89a20c7d9ad3b9522e495afe63fbb4d"
       }
     },
-    "buildId": "68ffb4384e611560baa360a0e677371e2058682d9010a49216ff1f888111a260"
+    "buildId": "d4e252a806e6a00485d6d6d952901947757ed04b35e4bab31e8344eb14a8c06d"
   },
   "posters": [
     {
       "id": "showcase-night-tide",
-      "captureBuildId": "68ffb4384e611560baa360a0e677371e2058682d9010a49216ff1f888111a260",
-      "sourceSha256": "6bbe31e55b2a99126d6cf68a812d480450ed868b8166709cc37c08caf0ce2f00",
+      "captureBuildId": "d4e252a806e6a00485d6d6d952901947757ed04b35e4bab31e8344eb14a8c06d",
+      "sourceSha256": "1393528c6728b554b5ffae029039f94b12ec38080ebded6c5f92e32f1ff07f3d",
       "thumbnailTime": 1.5,
       "image": {
         "width": 960,
         "height": 540,
         "foregroundPixels": 179090,
-        "pngSha256": "41545858aca85c0d682742655e3f3b1900ef4ea75c8a0ffe798905e78c8b82b9",
-        "pixelSha256": "1c2feb3188d570bd36ead125f9408db9b8beeaeb22a1e13efb0ff05ebf75352c"
+        "pngSha256": "96039c5a07ba08fc65a93419b2e062de3e275db9b6ca56e684558edf66e89f62",
+        "pixelSha256": "01243d1ec51f288f05528065799924ff73a148e486b82093f96dcd8384be8fc4"
       },
       "sample": {
         "requestedTime": 1.5,
