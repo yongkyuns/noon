@@ -213,6 +213,24 @@ Transform semantics are authored in Rust and lowered into renderer-independent e
 
 `node scripts/manim-typst-authoring-smoke.mjs` qualifies native Text, multiline text, Rust-owned layout, Typst/MathTypst font scaling, and mixed painter order through shared execution and actual glyph rendering. Its optional `NOON_TEXT_AUTHORING_REPORT` contains read-only runtime observations; the harness does not export an authored scene document.
 
+## Geometric clipping
+
+Attach `Clip(source)` to an object or use `scope="composed"` to clip a group
+as a unit. A mounted circle or rectangle supplies the coverage independently
+of its fill and stroke. Set `inverted=True` to cut a hole.
+
+```python
+moon = Circle(radius=0.8, stroke_width=0).shift(LEFT)
+bands = VGroup(waves)
+self.add(bands, moon)
+bands.add_effect(Clip(moon, inverted=True), name="hole", scope="composed")
+self.play(moon.animate.shift(2 * RIGHT))
+```
+
+Ordinary object animation drives the clip on the retained timeline. Nest
+group scopes to apply multiple clips. See
+[Night Tide](python/examples/showcase_night_tide.py) for a complete scene.
+
 ## Video objects
 
 Choose **Video file** in the playground, paste

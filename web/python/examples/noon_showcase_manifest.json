@@ -59,6 +59,45 @@
       "beats": [{"time": 0.25, "label": "See both samples"}, {"time": 1, "label": "Slide and tilt the callout"}, {"time": 2.5, "label": "Rotate and scale around one pivot"}]
     },
     {
+      "id": "showcase-pocket-light",
+      "title": "VALE Pocket Light",
+      "lesson": "A product film follows an edge highlight to the dial, then pulls back to reveal the lamp and its warm light.",
+      "primary_feature": "cinematic-product-reveal",
+      "category": "Motion design",
+      "path": "python/examples/showcase_pocket_light.py",
+      "features": ["3D meshes", "animated point lighting", "perspective camera", "screen-space typography"],
+      "duration": 14.0, "thumbnail_time": 12.0, "loop": false,
+      "thumbnail": "thumbnails/showcase/showcase-pocket-light.png",
+      "thumbnail_alt": "Warm light rings the machined olive case of a compact lamp beside the VALE wordmark",
+      "still_intervals": [[11.0, 14.0]],
+      "beats": [
+        {"time": 1.25, "label": "Rim highlight"},
+        {"time": 4.9, "label": "Dial turns"},
+        {"time": 6.25, "label": "Light reveal"},
+        {"time": 12.0, "label": "Product and wordmark"}
+      ],
+      "playback_capability": "deterministic-retained-replay"
+    },
+    {
+      "id": "showcase-night-tide",
+      "title": "Night Tide",
+      "lesson": "Bands of color drift inside a circular window as a moving cutout reveals the ink-blue sky beneath.",
+      "primary_feature": "animated-geometric-clipping",
+      "category": "Motion design",
+      "path": "python/examples/showcase_night_tide.py",
+      "features": ["object-driven clipping", "subtractive compositing", "editable vector paths", "seamless loop"],
+      "duration": 6.0, "thumbnail_time": 1.5,
+      "still_intervals": [],
+      "thumbnail": "thumbnails/showcase/showcase-night-tide.png",
+      "thumbnail_alt": "Coral and turquoise tides crossed by a dark circular cutout, inside an ink-blue window on ivory paper",
+      "beats": [
+        {"time": 1.5, "label": "The cutout crosses the coral tide"},
+        {"time": 3.25, "label": "The waves shift against one another"},
+        {"time": 5.5, "label": "The orbit closes the loop"}
+      ],
+      "playback_capability": "deterministic-retained-replay"
+    },
+    {
       "id": "showcase-background-music", "title": "Double the input",
       "lesson": "Follow positive, negative, and zero inputs on two number lines, accompanied by the original score A Small Discovery.",
       "primary_feature": "finite-background-music", "category": "Audio and timing",

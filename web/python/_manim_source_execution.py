@@ -59,7 +59,7 @@ always_redraw
 # not a generally pure function and is admitted only as a direct awaited call.
 _SOURCE_RESOURCE_PREPARATIONS = frozenset({"prepare_latex"})
 _SOURCE_CONTROLLED_TEXT_COMPILERS = frozenset({"MathTex", "Tex", "Variable"})
-_SOURCE_SHADER_CONSTRUCTORS = frozenset({"WgslEffectProgram", "ShaderParameter", "ShaderEffect"})
+_SOURCE_SHADER_CONSTRUCTORS = frozenset({"WgslEffectProgram", "ShaderParameter", "ShaderEffect", "Clip"})
 _SOURCE_TYPED_PAINT_CONSTRUCTORS = frozenset({"LinearGradient"})
 _SOURCE_CONSTANTS = frozenset("""
 BLACK WHITE BLUE BLUE_A BLUE_B BLUE_C BLUE_D BLUE_E GREEN GREEN_A GREEN_B GREEN_C
@@ -1716,8 +1716,15 @@ class _SceneOnlySource(ast.NodeVisitor):
             if (not origin or origin[0] not in {"keys", "key"} or not origin[1]
                     or programs is not None and any(identity not in program_ids
                                                     for identity, _ in origin[1])
-                    or not self._shader_numeric_value(value)):
+                    or not (self._shader_numeric_value(value) or self._shader_vector2_value(value))):
                 raise _OpaqueSource(key, "unproven_shader_key")
+
+    def _shader_vector2_value(self, node):
+        if not isinstance(node, (ast.Tuple, ast.List)) or len(node.elts) != 2:
+            return False
+        return all(self._shader_numeric_value(value)
+                   or self._closed_scalar(value, self.numpy_scalar_names[-1])
+                   for value in node.elts)
 
     def _linear_gradient(self, node):
         if (not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name)
@@ -2998,6 +3005,13 @@ class _SceneOnlySource(ast.NodeVisitor):
                 schema = self._shader_program_spec(node)
             self.admitted_shader_loads.add(id(node.func))
             self.shader_call_values[id(node)] = ("program", ((id(node), schema),))
+        elif isinstance(node.func, ast.Name) and node.func.id == "Clip":
+            if (not self._shader_role_unshadowed(node.func.id) or len(node.args) != 1
+                    or isinstance(node.args[0], ast.Starred) or len(node.keywords) > 1
+                    or any(keyword.arg != "inverted" or not isinstance(keyword.value, ast.Constant)
+                           or type(keyword.value.value) is not bool for keyword in node.keywords)):
+                raise _OpaqueSource(node, "unproven_geometry_clip")
+            self.admitted_shader_loads.add(id(node.func))
         elif isinstance(node.func, ast.Name) and node.func.id in self.shader_helper_specs:
             if (node.func.id in self.module_bindings
                     and self.module_binding_counts.get(node.func.id) != 1

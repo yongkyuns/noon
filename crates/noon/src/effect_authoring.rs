@@ -48,6 +48,41 @@ impl<'a> From<&'a EffectHandle> for EffectSelector<'a> {
     }
 }
 
+/// Clip the target's painted output to a scene object's geometric coverage.
+/// Circles and rectangles may move, rotate, and scale on ordinary tracks.
+/// Inversion keeps the area outside the source. The source's own paint is independent.
+pub fn geometry_clip<'a>(
+    target: impl Into<MobjectTarget<'a>>,
+    source: &Mobject,
+    inverted: bool,
+) -> Result<EffectDefinition, AuthoringError> {
+    let target = target.into();
+    target.validate()?;
+    if !Rc::ptr_eq(target.integration_store(), source.integration_store()) {
+        return Err(AuthoringError::ForeignStore);
+    }
+    let state = source.state()?;
+    if target.node_id() == source.node_id()
+        || state.spatial_properties().is_some()
+        || !matches!(
+            state.content.geometry(),
+            Some(
+                noon_core::StoredGeometry::Circle { .. }
+                    | noon_core::StoredGeometry::Rectangle { .. }
+            )
+        )
+    {
+        return Err(AuthoringError::GeometryClip(
+            noon_core::ShaderProgramError::Schema(
+                "clip source must be a separate planar circle or rectangle",
+            ),
+        ));
+    }
+    noon_core::ShaderEffect::geometry_clip(source.node_id(), inverted)
+        .map(Into::into)
+        .map_err(AuthoringError::GeometryClip)
+}
+
 fn lookup(
     object: MobjectTarget<'_>,
     selector: EffectSelector<'_>,

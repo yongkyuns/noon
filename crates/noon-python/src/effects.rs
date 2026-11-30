@@ -166,6 +166,30 @@ impl EffectDefinition {
 #[pymethods]
 impl EffectDefinition {
     #[staticmethod]
+    #[pyo3(name = "geometryClip")]
+    fn geometry_clip(
+        target: &crate::mobject::MobjectHandle,
+        source: &crate::mobject::MobjectHandle,
+        inverted: bool,
+    ) -> PyResult<Self> {
+        noon::effects::geometry_clip(&target.handle, &source.handle, inverted)
+            .map(|value| Self { value })
+            .map_err(engine_error)
+    }
+
+    #[staticmethod]
+    #[pyo3(name = "familyGeometryClip")]
+    fn family_geometry_clip(
+        target: &crate::family::FamilyHandle,
+        source: &crate::mobject::MobjectHandle,
+        inverted: bool,
+    ) -> PyResult<Self> {
+        noon::effects::geometry_clip(&target.family, &source.handle, inverted)
+            .map(|value| Self { value })
+            .map_err(engine_error)
+    }
+
+    #[staticmethod]
     fn shader(program: &crate::shaders::ShaderProgram, update: &EffectUpdate) -> PyResult<Self> {
         update
             .value

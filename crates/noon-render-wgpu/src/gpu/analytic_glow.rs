@@ -1359,6 +1359,18 @@ impl GpuRenderer {
         }
     }
 
+    pub(super) fn invalidate_effect_source_pixels(&mut self, object: ObjectId) {
+        if let Some(captures) = self.effect_captures.as_deref_mut() {
+            if let Some(scope) = captures
+                .owners
+                .get(&object)
+                .and_then(|key| captures.scopes.get_mut(key))
+            {
+                scope.invalidated = true;
+            }
+        }
+    }
+
     pub(super) fn has_effect_captures(&self) -> bool {
         self.effect_captures
             .as_deref()

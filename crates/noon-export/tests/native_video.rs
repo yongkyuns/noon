@@ -148,6 +148,51 @@ fn native_video_seek_and_export_preserve_pts_and_soundtrack() {
     }
 }
 
+#[cfg(feature = "wgsl-effects")]
+#[test]
+#[ignore = "requires FFmpeg and a native raster adapter"]
+fn geometry_clip_refreshes_video_pixels_with_an_unchanged_pose() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("mask.mp4");
+    generate_fixture(&path);
+    let asset = Arc::new(NativeVideoAsset::open(&path).unwrap());
+
+    let mut scene = Scene::new();
+    let mut video = scene.video(asset, 0.1, 0.125..1.25, 4.0).unwrap();
+    let mut options = noon::ManimGeometryOptions::circle(0.85).unwrap();
+    options.set_stroke_width(0.0).unwrap();
+    let window = scene.geometry(options).unwrap();
+    scene.add(&window).unwrap();
+    let clip = noon::effects::geometry_clip(&video, &window, false).unwrap();
+    video.add_effect(clip, "window").unwrap();
+    let mut scene = scene.into_execution().unwrap();
+    let mut capture = SessionCapture::new(scene.session(), CaptureOptions::new(128, 72)).unwrap();
+    let center = (36 * 128 + 64) * 4;
+    let outside = (36 * 128 + 48) * 4;
+
+    scene.seek(0.2).unwrap();
+    let before = capture.capture(scene.session_mut()).unwrap().rgba.to_vec();
+    scene.session_mut().advance_to(0.26).unwrap();
+    let after = capture.capture(scene.session_mut()).unwrap();
+    assert_ne!(&before[center..center + 4], &after.rgba[center..center + 4]);
+    assert_eq!(&after.rgba[outside..outside + 4], &[0, 0, 0, 255]);
+    assert!(after.rgba[center..center + 3]
+        .iter()
+        .all(|value| (245..=255).contains(value)));
+
+    scene.seek(0.2).unwrap();
+    assert_eq!(capture.capture(scene.session_mut()).unwrap().rgba, before);
+    scene.seek(0.0).unwrap();
+    assert!(capture
+        .capture(scene.session_mut())
+        .unwrap()
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|pixel| *pixel == [0, 0, 0, 255]));
+}
+
 #[cfg(feature = "prepared-prefix")]
 #[test]
 #[ignore = "requires the native renderer and FFmpeg media tools"]

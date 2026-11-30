@@ -290,6 +290,9 @@ impl From<AuthoringError> for AuthoringFailure {
             AuthoringError::EffectParameter(_) => {
                 Self::new("invalid_input", "effect.invalid_parameter", message)
             }
+            AuthoringError::GeometryClip(_) => {
+                Self::new("invalid_input", "effect.invalid_geometry_clip", message)
+            }
             AuthoringError::PaintTransition(_) => {
                 Self::new("invalid_input", "paint.invalid_transition", message)
             }

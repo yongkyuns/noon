@@ -200,3 +200,29 @@ class ShaderEffect(_Immutable):
         if kind == "boolean":
             return bool(value)
         return int(value) if kind == "unsigned" else float(value)
+
+
+class Clip:
+    """Take geometric coverage from a circle or rectangle in the same scene.
+
+    The source follows ordinary pose animation. Its own fill and stroke are
+    independent of the mask. Set inverted=True to keep the outside.
+    """
+    __slots__ = ("_source", "_inverted")
+
+    def __init__(self, source, *, inverted=False):
+        from noon import Mobject
+        if not isinstance(source, Mobject):
+            raise TypeError("clip source must be a mobject")
+        if not isinstance(inverted, bool):
+            raise TypeError("clip inversion requires a boolean")
+        self._source = source
+        self._inverted = inverted
+
+    def _for_target(self, target, family):
+        from _manim_semantic_handles import _handle_for
+        from _noon_host import noonGeometryClip
+        source = _handle_for(self._source)
+        if source is None:
+            raise ValueError("clip source requires a current shared Rust object")
+        return engine_call(noonGeometryClip, target, source, self._inverted, family)

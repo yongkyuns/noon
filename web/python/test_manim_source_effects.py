@@ -1130,6 +1130,23 @@ class Example(Scene):
         self.assertFalse(external_image["admitted"])
         self.assertEqual(external_image["reason"]["code"], "unproven_image_paint_source")
 
+    def test_clip_tracks_an_ordinary_retained_object(self):
+        source = """from noon import *
+class MaskedBands(Scene):
+    def construct(self):
+        bands = VGroup(Square(), Rectangle())
+        window = Circle()
+        self.add(bands, window)
+        bands.add_effect(Clip(window, inverted=True), name="hole", scope="composed")
+        self.play(window.animate.shift(RIGHT))
+"""
+        self.assertEqual(source_execution_proof(source), {"admitted": True, "reason": None})
+        for bad_call in ("Clip(*objects)", "Clip(window, inverted=0)", "Clip(window, mode='alpha')"):
+            with self.subTest(call=bad_call):
+                result = source_execution_proof(source.replace("Clip(window, inverted=True)", bad_call))
+                self.assertFalse(result["admitted"])
+                self.assertEqual(result["reason"]["code"], "unproven_geometry_clip")
+
     def test_shader_showcases_use_closed_wgsl_schemas_and_bound_parameter_keys(self):
         examples = Path(__file__).with_name("examples")
         for filename in ("showcase_shader_material.py", "showcase_wave_interference.py"):
