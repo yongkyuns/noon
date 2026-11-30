@@ -3568,6 +3568,11 @@ fn interpolate_style(from: Style, to: Style, progress: f32) -> Style {
         } else {
             from.sketch_stroke
         },
+        stroke_flow: match (from.stroke_flow, to.stroke_flow) {
+            (Some(source), Some(target)) => Some(source.interpolate(target, progress)),
+            (_, target) if progress >= 1.0 => target,
+            (source, _) => source,
+        },
         opacity: lerp(from.opacity, to.opacity, progress),
         emission: from
             .emission
@@ -3886,6 +3891,64 @@ mod tests {
             time_map: CompositionTimeMap::identity(),
         });
         CompiledScene::compile_objects(objects, &tracks).expect("scene must compile")
+    }
+
+    #[test]
+    fn stroke_flow_phase_uses_authored_transform_time_and_survives_seeks() {
+        let object = ObjectId::new(0);
+        let geometry = GeometryRef::path(
+            VectorPath::new()
+                .move_to(Vec2::ZERO)
+                .line_to(Vec2::new(3.0, 0.0))
+                .line_to(Vec2::new(3.0, 2.0)),
+        );
+        let mut from = TransformTrackEndpoint::new(geometry.clone());
+        from.style.fill = None;
+        from.style.stroke = Some(noon_core::Color::WHITE);
+        from.style.stroke_flow = noon_core::StrokeFlow::new(0.25, 0.75, -0.5);
+        let mut to = from.clone();
+        to.style.stroke_flow = noon_core::StrokeFlow::new(0.25, 0.75, 1.5);
+        let track = TrackDefinition {
+            id: TrackId::new(0),
+            object,
+            property: Property::Transform,
+            values: TrackValues::Object {
+                from,
+                to: to.clone(),
+            },
+            timing: TrackTiming::new(0.25, 0.5, RateFunction::Linear),
+            time_map: CompositionTimeMap::identity(),
+        };
+        let compiled = CompiledScene::compile_objects(
+            vec![CompiledObject::new(
+                object,
+                geometry.clone(),
+                to.transform,
+                to.style,
+            )],
+            &[track],
+        )
+        .unwrap();
+        let mut instance = SceneInstance::new(compiled);
+        for (time, phase) in [
+            (0.0, -0.5),
+            (0.25, -0.5),
+            (0.375, 0.0),
+            (0.5, 0.5),
+            (0.75, 1.5),
+            (1.0, 1.5),
+            (0.375, 0.0),
+            (0.375, 0.0),
+        ] {
+            let frame = instance.seek(time).unwrap();
+            assert_eq!(frame.objects[0].id, object);
+            assert_eq!(frame.objects[0].geometry(), Some(&geometry));
+            assert_eq!(
+                frame.objects[0].style.stroke_flow.unwrap().phase(),
+                phase
+            );
+            assert_eq!(frame.morph(0), 0.0);
+        }
     }
 
     #[test]

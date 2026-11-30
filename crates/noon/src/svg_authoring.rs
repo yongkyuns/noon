@@ -844,6 +844,7 @@ fn prepare_style(path: &usvg::Path) -> Result<SemanticStyle, SvgAuthoringError> 
         stroke_join,
         stroke_cap,
         sketch_stroke: None,
+        stroke_flow: None,
         object_opacity: 1.0,
         emission: noon_core::Emission::NONE,
     })

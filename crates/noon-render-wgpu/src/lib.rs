@@ -150,6 +150,8 @@ pub struct PathInstance {
     pub path_params: [f32; 2],
     /// Solid paint used by the separately tessellated background stroke.
     pub background_stroke: [f32; 4],
+    /// Dash length, period, wrapped phase, reserved. Zero period disables flow.
+    pub stroke_flow: [f32; 4],
 }
 
 impl PathInstance {
@@ -170,6 +172,8 @@ pub struct PathVertex {
     /// Low bit distinguishes fill from stroke; the next 24 bits are normalized
     /// path progress, and bit 31 marks the background stroke channel.
     pub surface: u32,
+    /// Independent physical distance bits; negative for unsupported morph meshes.
+    pub distance_bits: u32,
     /// Source/target pairs for polygon vertices B, C, and D. Vertex A is held
     /// in `position` and `target_position`; ordinary path vertices leave this
     /// zeroed.
@@ -2913,6 +2917,7 @@ fn pack_path(
         transform: packed_path_transform(object.style, render_transform),
         style: pack_style(object),
         path_params: [reveal.clamp(0.0, 1.0), morph.clamp(0.0, 1.0)],
+        stroke_flow: pack_stroke_flow(object.style),
         background_stroke: object
             .style
             .background_stroke
@@ -2920,6 +2925,20 @@ fn pack_path(
             .map(|color| [color.red, color.green, color.blue, color.alpha])
             .unwrap_or_default(),
     }
+}
+
+/// Phase is reduced once per dirty instance, not per vertex or animation tick
+/// on the geometry cache. Screen-space strokes bake transforms into geometry
+/// and require a separate metric policy before they can use this lane.
+fn pack_stroke_flow(style: Style) -> [f32; 4] {
+    if style.stroke_width_mode != StrokeWidthMode::ScaleWithObject || style.sketch_stroke.is_some() {
+        return [0.0; 4];
+    }
+    let Some(flow) = style.stroke_flow.filter(|flow| flow.is_valid()) else {
+        return [0.0; 4];
+    };
+    let period = flow.dash() + flow.gap();
+    [flow.dash(), period, flow.phase().rem_euclid(period), 0.0]
 }
 
 const POLYGON_COVERAGE_FLAG: u32 = 1 << 25;
@@ -3012,6 +3031,7 @@ pub(crate) fn pack_path_mesh(mesh: &TessellatedPath) -> (Vec<PathVertex>, Vec<u3
                             0
                         }
                         | (u32::try_from(corner).expect("quad corner") << POLYGON_CORNER_SHIFT),
+                    distance_bits: 0,
                     polygon: [polygon[1], polygon[2], polygon[3]],
                 })
                 .collect(),
@@ -3028,6 +3048,11 @@ pub(crate) fn pack_path_mesh(mesh: &TessellatedPath) -> (Vec<PathVertex>, Vec<u3
                 position: [vertex.position.x, vertex.position.y],
                 target_position: [vertex.target_position.x, vertex.target_position.y],
                 surface: pack_path_surface(vertex.surface, vertex.path_progress),
+                distance_bits: if mesh.morphing {
+                    (-1.0_f32).to_bits()
+                } else {
+                    vertex.path_distance.to_bits()
+                },
                 polygon: [[[0.0; 2]; 2]; 3],
             })
             .collect(),
@@ -3970,9 +3995,9 @@ mod tests {
         assert_eq!(std::mem::size_of::<CircleInstance>(), 88);
         assert_eq!(std::mem::size_of::<RectangleInstance>(), 88);
         assert_eq!(std::mem::size_of::<LineInstance>(), 88);
-        assert_eq!(std::mem::size_of::<PathInstance>(), 96);
+        assert_eq!(std::mem::size_of::<PathInstance>(), 112);
         assert_eq!(std::mem::offset_of!(PathInstance, background_stroke), 80);
-        assert_eq!(std::mem::size_of::<PathVertex>(), 68);
+        assert_eq!(std::mem::size_of::<PathVertex>(), 72);
     }
 
     fn curved_path() -> VectorPath {
@@ -4194,6 +4219,36 @@ mod tests {
         assert_eq!(advanced.line_dirty_ranges.len(), 1);
         assert_eq!(advanced.line_dirty_ranges[0], 0..1);
         assert!(!advanced.path_geometry_dirty);
+    }
+
+    #[test]
+    fn stroke_flow_phase_reuses_cached_path_and_changes_one_instance() {
+        let mut first = object(1, GeometryRef::path(curved_path()));
+        first.style.fill = None;
+        first.style.stroke = Some(Color::WHITE);
+        first.style.stroke_width = 0.15;
+        first.style.stroke_flow = noon_core::StrokeFlow::new(0.2, 0.3, -0.125);
+        let mut second = first.clone();
+        second.id = ObjectId::new(2);
+        let mut frame = frame(vec![first, second]);
+        let mut preparer = FramePreparer::new();
+        let initial = preparer.prepare(&frame).unwrap();
+        let vertices = initial.path_vertices.to_vec();
+        assert_eq!(initial.paths[0].stroke_flow, [0.2, 0.5, 0.375, 0.0]);
+        assert!(vertices
+            .iter()
+            .any(|v| f32::from_bits(v.distance_bits) > 1.0));
+        frame.objects[0].style.stroke_flow = noon_core::StrokeFlow::new(0.2, 0.3, 0.125);
+        let advanced = preparer
+            .prepare_incremental(&frame, &FrameChanges::objects(vec![0]))
+            .unwrap();
+        assert_eq!(advanced.paths[0].stroke_flow, [0.2, 0.5, 0.125, 0.0]);
+        assert_eq!(advanced.paths[1].stroke_flow, [0.2, 0.5, 0.375, 0.0]);
+        assert_eq!(advanced.path_vertices, vertices.as_slice());
+        assert!(!advanced.path_geometry_dirty);
+        assert_eq!(advanced.stats.geometry_cache_misses, 0);
+        assert_eq!(advanced.path_dirty_ranges.len(), 1);
+        assert_eq!(advanced.path_dirty_ranges[0], 0..1);
     }
 
     #[test]

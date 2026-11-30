@@ -18,7 +18,7 @@ const PATH_BACKGROUND_STROKE_FLAG: u32 = 2147483648u;
 struct PathVertexInput {
     @location(0) local: vec2<f32>,
     @location(1) target_local: vec2<f32>,
-    @location(2) surface_and_progress: u32,
+    @location(2) surface_and_progress: vec2<u32>,
     @location(3) translation: vec2<f32>,
     @location(4) scale: vec2<f32>,
     @location(5) rotation: f32,
@@ -31,6 +31,7 @@ struct PathVertexInput {
     @location(12) polygon_c: vec4<f32>,
     @location(13) polygon_d: vec4<f32>,
     @location(14) background_stroke: vec4<f32>,
+    @location(15) stroke_flow: vec4<f32>,
 };
 
 struct PathVertexOutput {
@@ -39,6 +40,8 @@ struct PathVertexOutput {
     @location(1) path_progress: f32,
     @location(2) reveal: f32,
     @location(3) is_stroke: f32,
+    @location(10) path_distance: f32,
+    @location(11) @interpolate(flat) stroke_flow: vec3<f32>,
     @location(4) @interpolate(flat) polygon_a: vec2<f32>,
     @location(5) @interpolate(flat) polygon_b: vec2<f32>,
     @location(6) @interpolate(flat) polygon_c: vec2<f32>,
@@ -49,7 +52,7 @@ struct PathVertexOutput {
 struct CompactPathVertexInput {
     @location(0) local: vec2<f32>,
     @location(1) target_local: vec2<f32>,
-    @location(2) surface_and_progress: u32,
+    @location(2) surface_and_progress: vec2<u32>,
     @location(3) translation: vec2<f32>,
     @location(4) scale: vec2<f32>,
     @location(5) rotation: f32,
@@ -59,6 +62,7 @@ struct CompactPathVertexInput {
     @location(9) flags: vec2<u32>,
     @location(10) path_params: vec2<f32>,
     @location(14) background_stroke: vec4<f32>,
+    @location(15) stroke_flow: vec4<f32>,
 };
 
 // Ordinary tessellated paths never use polygon coverage. Keep their stage
@@ -70,6 +74,8 @@ struct CompactPathVertexOutput {
     @location(1) path_progress: f32,
     @location(2) reveal: f32,
     @location(3) is_stroke: f32,
+    @location(10) path_distance: f32,
+    @location(11) @interpolate(flat) stroke_flow: vec3<f32>,
 };
 
 fn transform_path_point(local: vec2<f32>, input: PathVertexInput) -> vec2<f32> {
@@ -135,16 +141,24 @@ fn padded_stroke_corner(a: vec2<f32>, b: vec2<f32>, c: vec2<f32>, d: vec2<f32>, 
 }
 
 fn path_vertex(input: PathVertexInput) -> PathVertexOutput {
-    let is_stroke = (input.surface_and_progress & 1u) == 1u;
-    let encoded_progress = (input.surface_and_progress & PATH_PROGRESS_MASK) >> 1u;
+    let is_stroke = (input.surface_and_progress.x & 1u) == 1u;
+    let encoded_progress = (input.surface_and_progress.x & PATH_PROGRESS_MASK) >> 1u;
     let path_progress = f32(encoded_progress) / 16777215.0;
     let morph = clamp(input.path_params.y, 0.0, 1.0);
     let reveal = clamp(input.path_params.x, 0.0, 1.0);
     let local = mix(input.local, input.target_local, morph);
-    let packed_polygon = (input.surface_and_progress & POLYGON_COVERAGE_FLAG) != 0u;
+    let packed_polygon = (input.surface_and_progress.x & POLYGON_COVERAGE_FLAG) != 0u;
     // Partial stroke reveals retain the original tessellation and progress
     // interpolation. Fully revealed static strokes use area coverage.
-    let exact_polygon = packed_polygon && (!is_stroke || reveal >= 1.0);
+    let foreground = is_stroke && (input.surface_and_progress.x & PATH_BACKGROUND_STROKE_FLAG) == 0u
+        && (input.flags.y & 1u) != 0u;
+    let distance = bitcast<f32>(input.surface_and_progress.y);
+    let patterned = foreground && input.stroke_flow.y > 0.0 && distance >= 0.0;
+    // A padded coverage quad is not the original distance interpolation domain.
+    // For patterned foreground only, recover the original tessellation corners,
+    // just as the existing partial reveal does. Fill/rail/ordinary strokes retain
+    // their unchanged area coverage path.
+    let exact_polygon = packed_polygon && (!is_stroke || reveal >= 1.0) && !patterned;
 
     var output: PathVertexOutput;
     if exact_polygon {
@@ -152,10 +166,10 @@ fn path_vertex(input: PathVertexInput) -> PathVertexOutput {
         let b = world_to_pixel(transform_path_point(mix(input.polygon_b.xy, input.polygon_b.zw, morph), input));
         let c = world_to_pixel(transform_path_point(mix(input.polygon_c.xy, input.polygon_c.zw, morph), input));
         let d = world_to_pixel(transform_path_point(mix(input.polygon_d.xy, input.polygon_d.zw, morph), input));
-        let is_quad = (input.surface_and_progress & POLYGON_QUAD_FLAG) != 0u;
+        let is_quad = (input.surface_and_progress.x & POLYGON_QUAD_FLAG) != 0u;
         let minimum = min(a, min(b, min(c, d))) - vec2<f32>(1.0);
         let maximum = max(a, max(b, max(c, d))) + vec2<f32>(1.0);
-        let corner = (input.surface_and_progress >> POLYGON_CORNER_SHIFT) & 3u;
+        let corner = (input.surface_and_progress.x >> POLYGON_CORNER_SHIFT) & 3u;
         // Matches TRIANGLE_QUAD and TRIANGLE_QUAD_INDICES: lower-left,
         // lower-right, upper-right, upper-left.
         let quad_position = vec2<f32>(
@@ -163,7 +177,7 @@ fn path_vertex(input: PathVertexInput) -> PathVertexOutput {
             select(0.0, 1.0, corner >= 2u),
         );
         var pixel = mix(minimum, maximum, quad_position);
-        if (input.surface_and_progress & POLYGON_TIGHT_FLAG) != 0u {
+        if (input.surface_and_progress.x & POLYGON_TIGHT_FLAG) != 0u {
             pixel = padded_stroke_corner(a, b, c, d, corner);
         }
         output.position = vec4<f32>(pixel_to_clip(pixel), 0.0, 1.0);
@@ -175,7 +189,7 @@ fn path_vertex(input: PathVertexInput) -> PathVertexOutput {
     } else {
         var point = local;
         if packed_polygon && is_stroke {
-            let corner = (input.surface_and_progress >> POLYGON_CORNER_SHIFT) & 3u;
+            let corner = (input.surface_and_progress.x >> POLYGON_CORNER_SHIFT) & 3u;
             switch corner {
                 case 1u: { point = mix(input.polygon_b.xy, input.polygon_b.zw, morph); }
                 case 2u: { point = mix(input.polygon_c.xy, input.polygon_c.zw, morph); }
@@ -194,7 +208,7 @@ fn path_vertex(input: PathVertexInput) -> PathVertexOutput {
 
     let fill_enabled = (input.flags.x & 1u) != 0u;
     let stroke_enabled = (input.flags.y & 1u) != 0u;
-    let is_background_stroke = (input.surface_and_progress & PATH_BACKGROUND_STROKE_FLAG) != 0u;
+    let is_background_stroke = (input.surface_and_progress.x & PATH_BACKGROUND_STROKE_FLAG) != 0u;
     let derive_creation_stroke = reveal < 1.0 && fill_enabled && !stroke_enabled && !is_background_stroke;
     let authored_enabled = is_background_stroke || select(fill_enabled, stroke_enabled, is_stroke);
     let enabled = authored_enabled || (is_stroke && derive_creation_stroke);
@@ -216,13 +230,15 @@ fn path_vertex(input: PathVertexInput) -> PathVertexOutput {
     output.path_progress = path_progress;
     output.reveal = reveal;
     output.is_stroke = select(0.0, 1.0, is_stroke);
+    output.path_distance = distance;
+    output.stroke_flow = select(vec3<f32>(0.0), input.stroke_flow.xyz, patterned);
     return output;
 }
 
 @vertex
 fn vs_path_compact(input: CompactPathVertexInput) -> CompactPathVertexOutput {
-    let is_stroke = (input.surface_and_progress & 1u) == 1u;
-    let encoded_progress = (input.surface_and_progress & PATH_PROGRESS_MASK) >> 1u;
+    let is_stroke = (input.surface_and_progress.x & 1u) == 1u;
+    let encoded_progress = (input.surface_and_progress.x & PATH_PROGRESS_MASK) >> 1u;
     let path_progress = f32(encoded_progress) / 16777215.0;
     let reveal = clamp(input.path_params.x, 0.0, 1.0);
     let local = mix(input.local, input.target_local, clamp(input.path_params.y, 0.0, 1.0));
@@ -232,7 +248,7 @@ fn vs_path_compact(input: CompactPathVertexInput) -> CompactPathVertexOutput {
     let world = vec2<f32>(c * scaled.x - s * scaled.y, s * scaled.x + c * scaled.y) + input.translation;
     let fill_enabled = (input.flags.x & 1u) != 0u;
     let stroke_enabled = (input.flags.y & 1u) != 0u;
-    let is_background_stroke = (input.surface_and_progress & PATH_BACKGROUND_STROKE_FLAG) != 0u;
+    let is_background_stroke = (input.surface_and_progress.x & PATH_BACKGROUND_STROKE_FLAG) != 0u;
     let derive_creation_stroke = reveal < 1.0 && fill_enabled && !stroke_enabled && !is_background_stroke;
     let authored_enabled = is_background_stroke || select(fill_enabled, stroke_enabled, is_stroke);
     let enabled = authored_enabled || (is_stroke && derive_creation_stroke);
@@ -256,6 +272,9 @@ fn vs_path_compact(input: CompactPathVertexInput) -> CompactPathVertexOutput {
     output.path_progress = path_progress;
     output.reveal = reveal;
     output.is_stroke = select(0.0, 1.0, is_stroke);
+    output.path_distance = bitcast<f32>(input.surface_and_progress.y);
+    output.stroke_flow = select(vec3<f32>(0.0), input.stroke_flow.xyz,
+        is_stroke && !is_background_stroke && stroke_enabled && output.path_distance >= 0.0);
     return output;
 }
 
@@ -273,16 +292,37 @@ fn revealed_path_color(color: vec4<f32>, reveal: f32, is_stroke: f32, progress: 
     return color * (1.0 - smoothstep(reveal, reveal + edge, progress));
 }
 
+// Periodic box integration in the original physical-distance coordinate.
+// The derivative is evaluated uniformly by each fragment entry before branches.
+fn stroke_flow_coverage(distance: f32, flow: vec3<f32>, edge: f32) -> f32 {
+    let period = flow.y;
+    if period <= 0.0 {
+        return 1.0;
+    }
+    if edge >= period * 16.0 {
+        return flow.x / period;
+    }
+    let width = max(edge, 0.000001);
+    let start = fract((distance - flow.z - width * 0.5) / period) * period;
+    let end = start + width;
+    let full_periods = floor(end / period);
+    let remainder = end - full_periods * period;
+    let covered = full_periods * flow.x + min(remainder, flow.x) - min(start, flow.x);
+    return clamp(covered / width, 0.0, 1.0);
+}
+
 @fragment
 fn fs_path_compact(input: CompactPathVertexOutput) -> @location(0) vec4<f32> {
     let edge = max(fwidth(input.path_progress), 0.00001);
-    return revealed_path_color(input.color, input.reveal, input.is_stroke, input.path_progress, edge);
+    let pattern = stroke_flow_coverage(input.path_distance, input.stroke_flow, fwidth(input.path_distance));
+    return revealed_path_color(input.color, input.reveal, input.is_stroke, input.path_progress, edge) * pattern;
 }
 
 fn path_color(input: PathVertexOutput) -> vec4<f32> {
     // Fragment derivatives must execute in uniform control flow. `reveal` is an
     // interpolated input, so evaluate fwidth before any reveal-dependent branch.
     let edge = max(fwidth(input.path_progress), 0.00001);
+    let pattern = stroke_flow_coverage(input.path_distance, input.stroke_flow, fwidth(input.path_distance));
 
     if input.reveal <= 0.0 {
         return vec4<f32>(0.0);
@@ -297,9 +337,9 @@ fn path_color(input: PathVertexOutput) -> vec4<f32> {
         let c = input.polygon_c - pixel_minimum;
         let d = input.polygon_d - pixel_minimum;
         let coverage = polygon_pixel_coverage(a, b, c, d, input.polygon_count);
-        return revealed_path_color(input.color, input.reveal, input.is_stroke, input.path_progress, edge) * coverage;
+        return revealed_path_color(input.color, input.reveal, input.is_stroke, input.path_progress, edge) * pattern * coverage;
     }
-    return revealed_path_color(input.color, input.reveal, input.is_stroke, input.path_progress, edge);
+    return revealed_path_color(input.color, input.reveal, input.is_stroke, input.path_progress, edge) * pattern;
 }
 
 // Keep the bounded stroke integral in its own fragment entry. Ordinary curves
@@ -307,6 +347,7 @@ fn path_color(input: PathVertexOutput) -> vec4<f32> {
 // register footprint through a mixed covered-path batch.
 fn path_stroke_color(input: PathVertexOutput) -> vec4<f32> {
     let edge = max(fwidth(input.path_progress), 0.00001);
+    let pattern = stroke_flow_coverage(input.path_distance, input.stroke_flow, fwidth(input.path_distance));
     if input.reveal <= 0.0 {
         return vec4<f32>(0.0);
     }
@@ -321,7 +362,7 @@ fn path_stroke_color(input: PathVertexOutput) -> vec4<f32> {
             input.polygon_count,
         );
     }
-    return revealed_path_color(input.color, input.reveal, input.is_stroke, input.path_progress, edge) * coverage;
+    return revealed_path_color(input.color, input.reveal, input.is_stroke, input.path_progress, edge) * pattern * coverage;
 }
 
 @vertex

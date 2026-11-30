@@ -1556,6 +1556,7 @@ fn manim_style(color: Color) -> SemanticStyle {
         // Preserve Manim's public AUTO value; Cairo resolves its untouched default to butt.
         stroke_cap: StrokeCap::Auto,
         sketch_stroke: None,
+        stroke_flow: None,
         object_opacity: 1.0,
         emission: noon_core::Emission::NONE,
     }

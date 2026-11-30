@@ -1369,6 +1369,7 @@ pub(crate) fn lower_semantic_style_value(
         stroke_join: state.style.stroke_join,
         stroke_cap: state.style.stroke_cap,
         sketch_stroke: state.style.sketch_stroke,
+        stroke_flow: state.style.stroke_flow,
         opacity,
         emission: state.style.emission,
     })

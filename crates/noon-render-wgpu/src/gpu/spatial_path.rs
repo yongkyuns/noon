@@ -1480,6 +1480,7 @@ fn collect_text_paths<'a>(
                     stroke_join: noon_core::StrokeJoin::Round,
                     stroke_cap: noon_core::StrokeCap::Round,
                     sketch_stroke: None,
+                    stroke_flow: None,
                     opacity: 1.0,
                     emission: object_style.emission,
                 };

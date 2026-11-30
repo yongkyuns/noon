@@ -193,6 +193,7 @@ pub(crate) fn target_style_from_effective(
         stroke_join: effective.stroke_join,
         stroke_cap: effective.stroke_cap,
         sketch_stroke: effective.sketch_stroke,
+        stroke_flow: effective.stroke_flow,
         object_opacity: if authored.object_opacity as f32 == effective.opacity {
             authored.object_opacity
         } else {

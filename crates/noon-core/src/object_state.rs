@@ -128,6 +128,7 @@ pub fn validate_style(object: ObjectId, style: Style) -> Result<(), ObjectStateE
     let valid = style
         .sketch_stroke
         .is_none_or(crate::SketchStroke::is_valid)
+        && style.stroke_flow.is_none_or(crate::StrokeFlow::is_valid)
         && style.fill.is_none_or(color_is_finite)
         && style.stroke.is_none_or(color_is_finite)
         && style.background_stroke.is_none_or(color_is_finite)

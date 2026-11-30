@@ -379,6 +379,63 @@ impl SketchStroke {
     }
 }
 
+/// A periodic foreground stroke mask in local path-distance units.
+///
+/// Phase is signed and unwrapped so the ordinary authored style track can
+/// advance in either direction across a period boundary. The renderer alone
+/// reduces it modulo the period. No clock or geometry is owned by this value.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StrokeFlow {
+    dash: f32,
+    gap: f32,
+    phase: f32,
+}
+
+impl StrokeFlow {
+    pub fn new(dash: f32, gap: f32, phase: f32) -> Option<Self> {
+        let flow = Self { dash, gap, phase };
+        flow.is_valid().then_some(flow)
+    }
+
+    pub fn is_valid(self) -> bool {
+        self.dash.is_finite()
+            && self.dash > 0.0
+            && self.gap.is_finite()
+            && self.gap > 0.0
+            && (self.dash + self.gap).is_finite()
+            && self.phase.is_finite()
+    }
+
+    pub fn dash(self) -> f32 {
+        self.dash
+    }
+
+    pub fn gap(self) -> f32 {
+        self.gap
+    }
+
+    pub fn phase(self) -> f32 {
+        self.phase
+    }
+
+    /// Interpolate unwrapped phase for fixed pattern dimensions. A change of
+    /// pattern dimensions is discrete, matching the ordinary stroke-cap policy.
+    pub fn interpolate(self, target: Self, progress: f32) -> Self {
+        if progress >= 1.0 {
+            return target;
+        }
+        if progress <= 0.0 || self.dash != target.dash || self.gap != target.gap {
+            return self;
+        }
+        let alpha = f64::from(progress);
+        Self {
+            phase: (f64::from(self.phase) * (1.0 - alpha)
+                + f64::from(target.phase) * alpha) as f32,
+            ..self
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Style {
     pub fill: Option<Color>,
@@ -398,6 +455,8 @@ pub struct Style {
     pub stroke_cap: StrokeCap,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sketch_stroke: Option<SketchStroke>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_flow: Option<StrokeFlow>,
     pub opacity: f32,
     /// Checked material radiance; projected explicitly at the draw boundary.
     #[serde(default, skip_serializing_if = "Emission::is_neutral")]
@@ -432,6 +491,7 @@ impl Default for Style {
             stroke_join: StrokeJoin::Round,
             stroke_cap: StrokeCap::Round,
             sketch_stroke: None,
+            stroke_flow: None,
             opacity: 1.0,
             emission: Emission::NONE,
         }
