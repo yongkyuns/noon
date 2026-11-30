@@ -39,6 +39,16 @@ fn mesh_vertex(input: VertexInput) -> VertexOutput {
 @vertex fn vs_main(input: VertexInput) -> VertexOutput {
     return mesh_vertex(input);
 }
+@vertex fn vs_surface_reveal(input: VertexInput, @builtin(vertex_index) index: u32,
+                            @location(10) prior_position: vec3<f32>, @location(11) prior_normal: vec3<f32>) -> VertexOutput {
+    var vertex = input;
+    let frontier = input.normal2.w;
+    if f32(index / u32(input.normal1.w)) > frontier {
+        vertex.position = mix(prior_position, input.position, fract(frontier));
+        vertex.normal = mix(prior_normal, input.normal, fract(frontier));
+    }
+    return mesh_vertex(vertex);
+}
 @vertex fn vs_morph(input: VertexInput, @location(10) target_position: vec3<f32>, @location(11) target_normal: vec3<f32>) -> VertexOutput {
     var sample = input;
     sample.position = mix(input.position, target_position, input.normal2.w);

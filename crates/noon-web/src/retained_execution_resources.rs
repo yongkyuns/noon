@@ -1271,9 +1271,10 @@ mod tests {
             .objects
             .iter()
             .find(|object| {
-                object.spatial.as_deref().is_some_and(|spatial| {
-                    spatial.draw_kind == noon_compile::CompiledSpatialDrawKind::Mesh
-                })
+                object
+                    .spatial
+                    .as_deref()
+                    .is_some_and(|spatial| spatial.draw_kind.is_mesh())
             })
             .unwrap();
         let Some(GeometryRef::External(id)) = mesh.content.geometry() else {

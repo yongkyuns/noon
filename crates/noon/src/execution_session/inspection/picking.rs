@@ -18,6 +18,7 @@ struct PickMesh {
     group: Option<SemanticNodeId>,
     world: SemanticWorldTransform3D,
     mesh: MeshSample,
+    reveal: f32,
 }
 
 /// Derived spatial bounds updated from the same sparse changes as the renderer.
@@ -108,6 +109,7 @@ impl PartialEq for PickMesh {
         self.id == other.id
             && self.group == other.group
             && self.world == other.world
+            && self.reveal == other.reveal
             && self.mesh == other.mesh
     }
 }
@@ -182,12 +184,38 @@ impl PickNode<PickMesh> {
         if !ray.intersects_bounds(bounds.min, bounds.max, near, *best) {
             return;
         }
-        for indices in row.mesh.triangles() {
-            let [a, b, c] = indices.map(|i| row.mesh.position(i as usize));
-            if let Some(depth) = ray
-                .triangle(a, b, c)
-                .filter(|depth| *depth >= near && *depth <= *best)
-            {
+        let mut triangles = row.mesh.triangles();
+        let frontier = if row.reveal < 1.0 {
+            let MeshSample::Static(mesh) = &row.mesh else {
+                return;
+            };
+            let Some([u, v]) = mesh.grid_cells() else {
+                return;
+            };
+            let end = row.reveal * u as f32;
+            triangles = &triangles[..end.ceil() as usize * v as usize * 2];
+            Some((v + 1, end))
+        } else {
+            None
+        };
+        let position = |index| {
+            let p = row.mesh.position(index as usize);
+            if let Some((stride, end)) = frontier {
+                if (index / stride) as f32 > end {
+                    let from = row.mesh.position((index - stride) as usize);
+                    let t = f64::from(end.fract());
+                    return Vec3::new(
+                        from.x + (p.x - from.x) * t,
+                        from.y + (p.y - from.y) * t,
+                        from.z + (p.z - from.z) * t,
+                    );
+                }
+            }
+            p
+        };
+        for indices in triangles {
+            let [a, b, c] = indices.map(position);
+            if let Some(depth) = ray.triangle(a, b, c).filter(|d| *d >= near && *d <= *best) {
                 *best = depth;
                 *target = Some((row.id, row.group));
             }
@@ -219,7 +247,8 @@ impl SpatialPickCache {
             let row = frame.objects.get(index)?;
             let spatial = row.spatial.as_deref()?;
             if !frame.is_drawable(index)
-                || spatial.draw_kind != noon_compile::CompiledSpatialDrawKind::Mesh
+                || !spatial.draw_kind.is_mesh()
+                || frame.reveal(index) <= 0.0
                 || row.appearance <= 0.0
                 || row.style.opacity <= 0.0
                 || !row.style.fill.is_some_and(|fill| fill.alpha > 0.0)
@@ -235,6 +264,7 @@ impl SpatialPickCache {
                 group: publication.viewer_group(row.id),
                 world: spatial.world,
                 mesh,
+                reveal: frame.reveal(index),
             })
         };
         let changes = publication.changes();
@@ -404,6 +434,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn surface_pick_uses_the_interpolated_depth_at_the_reveal_edge() {
+        let mesh = noon_core::MeshResource::new(
+            vec![
+                Vec3::ZERO,
+                Vec3::new(0., 1., 0.),
+                Vec3::new(1., 0., 0.),
+                Vec3::new(1., 1., 1.),
+            ],
+            None,
+            vec![0, 2, 1, 2, 3, 1],
+        )
+        .unwrap()
+        .with_grid_cells([1, 1])
+        .unwrap();
+        let row = PickMesh {
+            id: ObjectId::new(5),
+            group: None,
+            world: SemanticWorldTransform3D::IDENTITY,
+            mesh: MeshSample::Static(Arc::new(mesh)),
+            reveal: 0.25,
+        };
+        let root = PickNode::update(None, 1, 0, Some(row)).unwrap();
+        let depth_at = |x| {
+            let ray = Ray {
+                origin: Vec3::new(x, 0.5, 2.),
+                direction: Vec3::new(0., 0., -1.),
+            };
+            let mut depth = f64::INFINITY;
+            root.pick(&ray, 0., &mut depth, &mut None);
+            depth
+        };
+        assert_eq!(depth_at(0.25), 2. - 0.125);
+        assert_eq!(depth_at(0.26), f64::INFINITY);
+    }
+
+    #[test]
     fn spatial_bounds_update_keeps_the_displayed_subtrees() {
         let mesh = Arc::new(
             noon_core::MeshResource::new(
@@ -425,6 +491,7 @@ mod tests {
                 ..SemanticWorldTransform3D::IDENTITY
             },
             mesh: MeshSample::Static(mesh.clone()),
+            reveal: 1.0,
         };
         let left = PickNode::update(None, 4, 0, Some(row(1, 0.0))).unwrap();
         let displayed = PickNode::update(Some(&left), 4, 3, Some(row(2, 7.0))).unwrap();

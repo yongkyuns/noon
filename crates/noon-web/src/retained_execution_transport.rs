@@ -409,10 +409,9 @@ impl TransportSpatialState {
                 })
             || (self.camera_projection.is_some() || self.point_light)
                 && self.composition_domain != Domain::World
-            || self.draw_kind == Draw::Mesh && self.composition_domain != Domain::World
-            || self.material == TransportSpatialMaterial::PointLit && self.draw_kind != Draw::Mesh
-            || self.material == TransportSpatialMaterial::CairoSurface
-                && self.draw_kind != Draw::Mesh
+            || self.draw_kind.is_mesh() && self.composition_domain != Domain::World
+            || self.material == TransportSpatialMaterial::PointLit && !self.draw_kind.is_mesh()
+            || self.material == TransportSpatialMaterial::CairoSurface && !self.draw_kind.is_mesh()
             || self.material == TransportSpatialMaterial::PointLit
                 && self.scale.into_iter().any(|component| component == 0.0)
             || self.camera_projection.is_some() && self.point_light

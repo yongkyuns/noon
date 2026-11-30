@@ -365,6 +365,10 @@ class SpatialGeometryAdapterTests(unittest.TestCase):
         self.assertIs(surface._semantic_handle, self.mesh._semantic_handle)
         self.assertEqual(semantic._family_member_handle(surface),
                          ("mobject", self.mesh._semantic_handle))
+        import _manim_scene as scene_ops
+        create = noon.Create(surface)
+        self.assertIsNone(scene_ops._canonical_family_reveal_animation(None, create))
+        self.assertIs(scene_ops._canonical_create_animation(None, create), surface)
         from _noon_spatial import _WorldMobject
         self.assertIs(spatial.Surface.__mro__[1], Mesh3D)
         self.assertIs(spatial.Surface.get_center, _WorldMobject.get_center)

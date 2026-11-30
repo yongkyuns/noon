@@ -135,13 +135,13 @@ fn same_world_spatial_owner(before: &CompiledObject, after: &CompiledObject) -> 
             })
 }
 
-fn world_path_reveal_owner(object: &CompiledObject) -> bool {
+fn world_reveal_owner(object: &CompiledObject) -> bool {
     world_spatial_owner(object)
         && object.content.geometry().is_some()
         && object
             .spatial
             .as_deref()
-            .is_some_and(crate::CompiledSpatialState::supports_path_reveal)
+            .is_some_and(crate::CompiledSpatialState::supports_reveal)
 }
 
 fn local_channel_for_objects(
@@ -153,7 +153,9 @@ fn local_channel_for_objects(
         Property::EffectThreshold => authored_bloom_owner(before) && authored_bloom_owner(after),
         Property::Reveal => {
             same_planar_owner(before, after)
-                || (world_path_reveal_owner(before) && world_path_reveal_owner(after))
+                || (same_world_spatial_owner(before, after)
+                    && world_reveal_owner(before)
+                    && world_reveal_owner(after))
         }
         Property::Morph => {
             same_planar_owner(before, after)
@@ -184,7 +186,7 @@ fn local_track_for_object(track: Option<&CompiledTrack>, object: Option<&Compile
         ) && object.is_some_and(|object| match track.property {
             Property::WorldTransform => spatial_history_owner(object),
             Property::CameraProfile => camera_owner(object),
-            Property::Reveal => world_path_reveal_owner(object),
+            Property::Reveal => world_reveal_owner(object),
             Property::Morph => object
                 .spatial
                 .as_deref()

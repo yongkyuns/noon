@@ -3523,7 +3523,7 @@ class _SceneOnlySource(ast.NodeVisitor):
                 return (self._trusted_noon_binding("Surface") and len(node.args) == 1
                         and self._closed_surface_function(node.args[0])
                         and set(values) <= {"u_range", "v_range", "resolution", "stroke_width",
-                                            "shade_in_3d", "fill_color", "stroke_color", "fill_opacity", "checkerboard_colors"}
+                                            "shade_in_3d", "point_lit", "fill_color", "stroke_color", "fill_opacity", "checkerboard_colors"}
                         and all(self._spatial_color(values[key]) for key in ("fill_color", "stroke_color") if key in values)
                         and all(self._finite_tuple(values[key], 2)
                                 for key in ("u_range", "v_range") if key in values)
@@ -3531,8 +3531,8 @@ class _SceneOnlySource(ast.NodeVisitor):
                              or self._finite_tuple(values["resolution"], 2, integers=True))
                         and all(self._finite_number(values[key])
                                 for key in ("stroke_width", "fill_opacity") if key in values)
-                        and ("shade_in_3d" not in values or isinstance(values["shade_in_3d"], ast.Constant)
-                             and type(values["shade_in_3d"].value) is bool)
+                        and all(isinstance(values[key], ast.Constant) and type(values[key].value) is bool
+                                for key in ("shade_in_3d", "point_lit") if key in values)
                         and ("checkerboard_colors" not in values or isinstance(values["checkerboard_colors"], ast.Constant)
                              and values["checkerboard_colors"].value is False))
             if node.func.id == "ThreeDAxes":

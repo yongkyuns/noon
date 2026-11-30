@@ -3159,6 +3159,119 @@ fn cairo_concave_planar_proxy_preserves_sloped_depth() {
     });
 }
 
+fn unit_grid() -> MeshResource {
+    MeshResource::new(
+        vec![
+            SemanticVec3::new(-1., -1., 0.),
+            SemanticVec3::new(-1., 1., 0.),
+            SemanticVec3::new(1., -1., 0.),
+            SemanticVec3::new(1., 1., 0.),
+        ],
+        None,
+        vec![0, 2, 1, 2, 3, 1],
+    )
+    .unwrap()
+    .with_grid_cells([1, 1])
+    .unwrap()
+}
+
+#[test]
+fn surface_reveal_interpolates_grid_rows_before_depth_and_rewinds_without_uploads() {
+    pollster::block_on(async {
+        let Ok(adapter) = wgpu::Instance::default()
+            .request_adapter(&Default::default())
+            .await
+        else {
+            return;
+        };
+        let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+        let target = Target::new(&device);
+        let mut renderer = GpuRenderer::new(&device, &queue, FORMAT);
+        renderer.set_viewport(&device, &queue, WIDTH, HEIGHT);
+        let mut preparer = FramePreparer::new();
+        let mut store = SemanticStore::new();
+        let mut camera = SemanticObjectState::new(StoredGeometry::Circle { radius: 0. });
+        camera.set_role(SemanticObjectRole::Camera3D);
+        camera
+            .set_camera_projection(Some(projection(true)))
+            .unwrap();
+        camera.transform.translation.z = 5.;
+        attach(&mut store, camera);
+
+        let grid = store.insert_geometry_mesh(unit_grid());
+        let mut background = SemanticObjectState::new(StoredGeometry::Resource(grid));
+        background.style = opaque_style(Color::RED);
+        attach(&mut store, background);
+        // The widening top edge distinguishes interpolation of the U rows
+        // from clipping the original triangles along their diagonal.
+        let quad = unit_grid();
+        let mut vertices = quad.positions().to_vec();
+        vertices[3].x = 3.;
+        let skewed = MeshResource::new(vertices, None, quad.indices().to_vec())
+            .unwrap()
+            .with_grid_cells([1, 1])
+            .unwrap();
+        let mut plane =
+            SemanticObjectState::new(StoredGeometry::Resource(store.insert_geometry_mesh(skewed)));
+        plane.style = opaque_style(Color::BLUE);
+        plane.transform.orientation = noon_core::SemanticOrientation::Spatial(
+            SemanticRotation3D::from_axis_angle(
+                SemanticVec3::new(1., 0., 0.),
+                std::f64::consts::FRAC_PI_4,
+            )
+            .unwrap(),
+        );
+        let surface = attach(&mut store, plane);
+        let mut index = SemanticExecutionIndex::new();
+        let (mut compiled, _) = lower_semantic_execution(&store, &mut index)
+            .unwrap()
+            .into_parts();
+        compiled
+            .apply_execution_patch(&ExecutionPatch::AddTrack(TrackDefinition {
+                id: TrackId::new(0),
+                object: index.execution_object_id(surface).unwrap(),
+                property: Property::Reveal,
+                values: TrackValues::Scalar { from: 0., to: 1. },
+                timing: TrackTiming::new(0., 1., RateFunction::Linear),
+                time_map: CompositionTimeMap::identity(),
+            }))
+            .unwrap();
+        let mut scene = SceneInstance::new(compiled);
+        let mut sample = |time| {
+            scene.seek(time).unwrap();
+            let (stats, pixels) = render(
+                &device,
+                &queue,
+                &mut renderer,
+                &mut preparer,
+                &mut scene,
+                &target,
+            )
+            .unwrap();
+            if time != 0. {
+                assert_eq!(stats.geometry_bytes, 0);
+            }
+            pixels
+        };
+        let start = sample(0.);
+        let red = pixel(&start, 55, 56);
+        let quarter = sample(0.25);
+        let blue = pixel(&quarter, 46, 56);
+        assert_ne!(blue, red);
+        assert_eq!(pixel(&quarter, 58, 56), blue);
+        assert_eq!(pixel(&quarter, 65, 56), red);
+        assert_eq!(pixel(&sample(0.4), 65, 56), blue);
+        let end = sample(1.);
+        assert_eq!(pixel(&end, 80, 56), blue);
+        assert_eq!(
+            pixel(&end, 55, 72),
+            red,
+            "the far half stays behind the red plane"
+        );
+        assert_eq!(sample(0.25), quarter);
+    });
+}
+
 #[test]
 fn mesh_texture_maps_surface_parameters_and_keeps_pixels_resident_across_pose_edits() {
     pollster::block_on(async {
@@ -3178,19 +3291,7 @@ fn mesh_texture_maps_surface_parameters_and_keeps_pixels_resident_across_pose_ed
                 cairo_boundary_test_store(false, false, false, true, None);
             store.detach_semantic_object(original).unwrap();
             // Unit U points to the right and unit V upwards. Image rows start at the top.
-            let mesh = MeshResource::new(
-                vec![
-                    SemanticVec3::new(-1., -1., 0.),
-                    SemanticVec3::new(-1., 1., 0.),
-                    SemanticVec3::new(1., -1., 0.),
-                    SemanticVec3::new(1., 1., 0.),
-                ],
-                None,
-                vec![0, 2, 1, 2, 3, 1],
-            )
-            .unwrap()
-            .with_grid_cells([1, 1])
-            .unwrap();
+            let mesh = unit_grid();
             let mesh = if explicit {
                 mesh.with_uvs(vec![[1., 0.], [1., 1.], [0., 0.], [0., 1.]])
                     .unwrap()

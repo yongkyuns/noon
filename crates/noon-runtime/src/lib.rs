@@ -1346,8 +1346,15 @@ impl SceneInstance {
                 // Compiler-owned Graph rows may specialize authored world-space
                 // geometry into a stable nondegenerate local basis. Publish the
                 // committed compiled value so prepared/runtime state cannot split.
-                self.frame.objects[index].content = self.compiled.objects()[index].content.clone();
-                self.frame.objects[index].text_bounds = self.compiled.objects()[index].text_bounds;
+                let compiled = &self.compiled.objects()[index];
+                let row = &mut self.frame.objects[index];
+                row.content = compiled.content.clone();
+                row.text_bounds = compiled.text_bounds;
+                if let Some((current, source)) =
+                    row.spatial.as_deref_mut().zip(compiled.spatial.as_deref())
+                {
+                    current.draw_kind = source.draw_kind;
+                }
                 // Host callbacks run after ordinary timeline/reactive evaluation for the frame.
                 // Clearing a transient render override makes authored content authoritative for
                 // this phase without rebuilding unrelated runtime slots.
