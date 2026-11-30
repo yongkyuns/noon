@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "publication": "captured-preview",
+  "captureRevision": "353e08f17a66397ebdb17e23d726874bfcc1150c",
+  "backend": "webgl",
+  "runtimeBuildIdentity": {
+    "schema": 1,
+    "sourceRevision": "353e08f17a66397ebdb17e23d726874bfcc1150c",
+    "files": {
+      "worker": {
+        "path": "./python-worker.js",
+        "sha256": "9d3a843d4f25f8361d726520d8c811f73ae7b2e35ff4b2e4544620b3e74eaec9"
+      },
+      "wasm": {
+        "path": "./pkg/noon_web_bg.wasm",
+        "sha256": "db652ed8514e8f1f1aab0f395221f33397dd5c301348aeba0f01b7ad7732a5dd"
+      },
+      "glue": {
+        "path": "./pkg/noon_web.js",
+        "sha256": "3bc3503870e838f5daddbbe0bcde6050dcab9b06c4eb0fc20fa3a3831ebd23ed"
+      },
+      "verifier": {
+        "path": "./runtime-build-verifier.js",
+        "sha256": "47fe51ed36b24c81e11a6508130e0964f89a20c7d9ad3b9522e495afe63fbb4d"
+      }
+    },
+    "buildId": "f7ca28d6effb0600b693442b3d82002c554e06ef25dd48668fea6a70efe27e87"
+  },
+  "posters": [
+    {
+      "id": "showcase-night-freight",
+      "captureBuildId": "f7ca28d6effb0600b693442b3d82002c554e06ef25dd48668fea6a70efe27e87",
+      "sourceSha256": "3980aa83623b88636990af286b60b64992ce69de417be8ec9b73cc7a3a088dc3",
+      "thumbnailTime": 1.8,
+      "image": {
+        "width": 960,
+        "height": 540,
+        "foregroundPixels": 38941,
+        "pngSha256": "6e6c231be0f35c6d09e5d7382ffd036389f11f3c90ce52c569ec634db40499e7",
+        "pixelSha256": "e640c3f19f6017f1b1adea021b23a8a4906284f94b7bad8ac5374681fbcd9526"
+      },
+      "sample": {
+        "requestedTime": 1.8,
+        "publishedTime": 1.8,
+        "authoredDuration": null,
+        "completionProbe": false
+      }
+    }
+  ]
+}
