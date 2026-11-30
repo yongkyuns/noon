@@ -1282,27 +1282,6 @@ where
                 continue;
             }
             PreparedSemanticScheduledAnimationPayload::Create => {
-                if let Some(mesh) = super::super::projection::mesh_content(source, prepared.store())
-                {
-                    if mesh.grid_cells().is_none()
-                        || !matches!(source.style.fill, Some(noon_core::SemanticPaint::Solid(c)) if c.alpha == 1.0)
-                        || source.style.fill_opacity != 1.0
-                        || source.style.object_opacity != 1.0
-                        || (source.style.stroke.is_some() && source.style.stroke_width > 0.0)
-                        || !matches!(
-                            source.spatial_material(),
-                            noon_core::SemanticSpatialMaterial::Unlit
-                                | noon_core::SemanticSpatialMaterial::PointLit
-                        )
-                    {
-                        return Err(
-                            PreparedSemanticAnimationLoweringError::UnsupportedMeshReveal {
-                                animation: leaf.animation,
-                                target: leaf.target,
-                            },
-                        );
-                    }
-                }
                 if leaf.options.lag_ratio != 0.0 || leaf.options.path_arc != 0.0 {
                     return Err(
                         PreparedSemanticAnimationLoweringError::UnsupportedCreateOptions {
@@ -1322,14 +1301,58 @@ where
                 let remove = leaf.options.remover;
                 // Reversal controls reveal direction; removal independently controls membership.
                 let reverse = leaf.options.reverse_rate_function;
+                let (from, to) = if reverse { (1., 0.) } else { (0., 1.) };
+                let mut property = Property::Reveal;
+                let mut values = TrackValues::Scalar { from, to };
+                if let Some(mesh) = super::super::projection::mesh_content(source, prepared.store())
+                {
+                    let unsupported =
+                        || PreparedSemanticAnimationLoweringError::UnsupportedMeshReveal {
+                            animation: leaf.animation,
+                            target: leaf.target,
+                        };
+                    if !matches!(source.style.fill, Some(noon_core::SemanticPaint::Solid(c)) if c.alpha == 1.0)
+                        || source.style.fill_opacity != 1.0
+                        || source.style.object_opacity != 1.0
+                    {
+                        return Err(unsupported());
+                    }
+                    if source.surface_uv_cell().is_some()
+                        && source.spatial_material()
+                            == noon_core::SemanticSpatialMaterial::CairoSurface
+                    {
+                        let pair =
+                            noon_core::MeshMorph::surface_reveal(mesh).ok_or_else(unsupported)?;
+                        property = Property::Morph;
+                        values = TrackValues::PreparedMorph {
+                            from,
+                            to,
+                            geometry: noon_core::GeometryRef::MeshMorph(std::sync::Arc::new(pair)),
+                            render_frame: None,
+                            source_transform: noon_core::Transform2D::IDENTITY,
+                        };
+                    } else if mesh.grid_cells().is_none()
+                        || (source.style.stroke.is_some() && source.style.stroke_width > 0.0)
+                        || !matches!(
+                            source.spatial_material(),
+                            noon_core::SemanticSpatialMaterial::Unlit
+                                | noon_core::SemanticSpatialMaterial::PointLit
+                        )
+                    {
+                        return Err(unsupported());
+                    }
+                }
                 super::affine::LoweredAffineChannel {
-                    property: Property::Reveal,
+                    property,
                     conflict_property: SemanticObjectProperty::Presence,
-                    completion: SemanticAnimationCompletion::RevealLifecycle { remove },
-                    values: TrackValues::Scalar {
-                        from: if reverse { 1.0 } else { 0.0 },
-                        to: if reverse { 0.0 } else { 1.0 },
+                    // A fully opened cell is its authored mesh again; release the
+                    // presentation morph so subsequent edits use ordinary geometry.
+                    completion: if property == Property::Morph && !reverse && !remove {
+                        SemanticAnimationCompletion::Release
+                    } else {
+                        SemanticAnimationCompletion::RevealLifecycle { remove }
                     },
+                    values,
                 }
             }
             PreparedSemanticScheduledAnimationPayload::TextGlyph { .. } => {

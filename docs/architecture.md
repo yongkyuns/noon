@@ -1814,7 +1814,9 @@ texel per cell in the shared mesh material. For solid opaque grids without a bor
 `Create(surface)` samples the existing reveal track along U. It draws a prefix
 of the resident triangles. The advancing row interpolates corresponding vertices
 of adjacent U rows, matching the geometry of ManimGL’s U-axis reveal. Camera motion,
-seeking and export use the same depth-tested draw.
+seeking and export use the same depth-tested draw. A default Cairo surface schedules
+its sampled cells by U column. Each cell opens from its low-U edge using the existing
+mesh-morph perimeter for both checkerboard fill and border.
 `SurfaceMesh` samples an independent line grid
 on the surface triangles once. Each direction has its own line count and the
 grid has its own stroke and world pose. Surface borders derive immutable

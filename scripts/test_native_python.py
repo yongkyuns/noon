@@ -1663,6 +1663,42 @@ class Demo(Scene):
         finally:
             view.close()
 
+    def test_default_surface_create_reveals_checkerboard_and_border_together(self):
+        source = """from noon import *
+class Saddle(ThreeDScene):
+    def construct(self):
+        self.set_camera_orientation(phi=0, theta=-PI/2, zoom=2)
+        surface = Surface(lambda u, v: (u, v, 0.2*u*v), u_range=(-2, 2),
+                          v_range=(-1, 1), resolution=(4, 2))
+        self.play(Create(surface), run_time=1, rate_func=linear)
+"""
+        def sample(scene_source, times):
+            view = prepare_view(asyncio.run(run_source(scene_source, retain_history=True)))
+            try:
+                return [view.capture(time=t, width=160, height=96) for t in times]
+            finally:
+                view.close()
+
+        start, mid, end, rewind = sample(source, (0, 0.375, 1, 0.375))
+        self.assertEqual(start, bytes((0, 0, 0, 255)) * (160 * 96))
+        self.assertEqual(mid, rewind)
+        # At 3/8 the first U column is complete and the next is half open.
+        # Compare both checker colors to the finished scene on either side of the front.
+        def pixel(frame, x, y):
+            offset = 4 * (160 * y + x)
+            return frame[offset:offset + 3]
+
+        for y in (38, 58):
+            for x in (43, 60):
+                self.assertTrue(all(abs(a - b) <= 2 for a, b in zip(pixel(mid, x, y), pixel(end, x, y))))
+            self.assertNotEqual(pixel(mid, 43, y), pixel(mid, 60, y))
+            self.assertEqual(pixel(mid, 74, y), pixel(start, 74, y))
+            self.assertNotEqual(pixel(end, 74, y), pixel(start, 74, y))
+        # Isolate the default border at the advancing edge, including after a rewind.
+        bare, = sample(source.replace("resolution=(4, 2)", "resolution=(4, 2), stroke_width=0"), (0.375,))
+        self.assertTrue(any(pixel(mid, x, y) != pixel(bare, x, y)
+                            for x in range(66, 70) for y in range(34, 42)))
+
     def test_native_surface_samples_once_and_replays_world_light_motion(self):
         source = """from noon import *
 def sample(u, v):
