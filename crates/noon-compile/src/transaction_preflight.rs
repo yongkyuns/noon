@@ -97,7 +97,7 @@ enum ObjectOverlay {
         click_indicate_target: bool,
         index: u32,
         is_text: bool,
-        is_geometry: bool,
+        geometry: Option<crate::CompiledSpatialDrawKind>,
         continuous_fill: bool,
         spatial: Option<Box<crate::CompiledSpatialState>>,
     },
@@ -206,7 +206,11 @@ impl PreflightOverlay {
                     ),
                     index,
                     is_text: scene.objects[index as usize].text().is_some(),
-                    is_geometry: scene.objects[index as usize].content.geometry().is_some(),
+                    geometry: crate::CompiledSpatialDrawKind::for_geometry(
+                        &scene.objects[index as usize].content,
+                        &scene.resources,
+                        None,
+                    ),
                     continuous_fill: crate::continuous_fill_content_supported(
                         &scene.objects[index as usize].content,
                     ),
@@ -260,7 +264,11 @@ impl PreflightOverlay {
                     ),
                     index,
                     is_text: scene.objects[index as usize].text().is_some(),
-                    is_geometry: scene.objects[index as usize].content.geometry().is_some(),
+                    geometry: crate::CompiledSpatialDrawKind::for_geometry(
+                        &scene.objects[index as usize].content,
+                        &scene.resources,
+                        None,
+                    ),
                     continuous_fill: crate::continuous_fill_content_supported(
                         &scene.objects[index as usize].content,
                     ),
@@ -328,21 +336,30 @@ impl PreflightOverlay {
                     click_indicate_target: crate::is_click_indicate_target(&row.content),
                     index,
                     is_text: row.text().is_some(),
-                    is_geometry: row.content.geometry().is_some(),
+                    geometry: crate::CompiledSpatialDrawKind::for_geometry(
+                        &row.content,
+                        &scene.resources,
+                        None,
+                    ),
                     spatial: row.spatial.clone(),
                 },
             );
         }
     }
 
-    fn is_geometry(&self, scene: &CompiledScene, id: ObjectId) -> bool {
+    fn geometry(
+        &self,
+        scene: &CompiledScene,
+        id: ObjectId,
+    ) -> Option<crate::CompiledSpatialDrawKind> {
         match self.objects.get(&id) {
-            Some(ObjectOverlay::Present { is_geometry, .. }) => *is_geometry,
-            Some(ObjectOverlay::Removed { .. }) => false,
-            None => scene
-                .object_indices
-                .get(&id)
-                .is_some_and(|&index| scene.objects[index as usize].content.geometry().is_some()),
+            Some(ObjectOverlay::Present { geometry, .. }) => *geometry,
+            Some(ObjectOverlay::Removed { .. }) => None,
+            None => crate::CompiledSpatialDrawKind::for_geometry(
+                &scene.objects[*scene.object_indices.get(&id)? as usize].content,
+                &scene.resources,
+                None,
+            ),
         }
     }
 
@@ -548,7 +565,11 @@ pub(super) fn preflight_transaction_with_resources(
                         click_indicate_target: crate::is_click_indicate_target(&object.content),
                         index,
                         is_text: object.text().is_some(),
-                        is_geometry: object.content.geometry().is_some(),
+                        geometry: crate::CompiledSpatialDrawKind::for_geometry(
+                            &object.content,
+                            &scene.resources,
+                            Some(additions),
+                        ),
                         continuous_fill: crate::continuous_fill_content_supported(&object.content),
                         spatial: object.spatial.clone(),
                     },
@@ -598,11 +619,18 @@ pub(super) fn preflight_transaction_with_resources(
                     content,
                     *text_bounds,
                 )?;
-                let spatial = overlay.spatial(scene, *object);
+                let mut spatial = overlay.spatial(scene, *object);
+                let geometry = crate::CompiledSpatialDrawKind::for_geometry(
+                    content,
+                    &scene.resources,
+                    Some(additions),
+                );
                 let spatial_reveal = spatial
                     .as_ref()
-                    .is_some_and(crate::CompiledSpatialState::supports_path_reveal)
-                    && content.geometry().is_none();
+                    .is_some_and(|s| s.loses_reveal_on_replacement(geometry));
+                if let Some(s) = spatial.as_mut() {
+                    s.update_mesh_kind(geometry);
+                }
                 for property in [Property::Transform, Property::Morph]
                     .into_iter()
                     .chain(spatial_reveal.then_some(Property::Reveal))
@@ -636,7 +664,7 @@ pub(super) fn preflight_transaction_with_resources(
                         click_indicate_target: crate::is_click_indicate_target(content),
                         index,
                         is_text: matches!(content, ObjectContentRef::Text(_)),
-                        is_geometry: content.geometry().is_some(),
+                        geometry,
                         continuous_fill: crate::continuous_fill_content_supported(content),
                         spatial: spatial.map(Box::new),
                     },
@@ -703,10 +731,13 @@ pub(super) fn preflight_transaction_with_resources(
                         spatial.as_ref(),
                     ),
                 )?;
-                let object_is_mesh = scene.compiled_object_is_mesh(index as usize);
-                if spatial.as_ref().is_some_and(|spatial| {
-                    (spatial.draw_kind == crate::CompiledSpatialDrawKind::Mesh) != object_is_mesh
-                }) || (object_is_mesh && spatial.is_none())
+                let kind = overlay
+                    .geometry(scene, *object)
+                    .unwrap_or(crate::CompiledSpatialDrawKind::Planar);
+                if spatial
+                    .as_ref()
+                    .is_some_and(|spatial| spatial.draw_kind != kind)
+                    || (kind.is_mesh() && spatial.is_none())
                 {
                     return Err(CompilePatchError::InvalidObjectState {
                         object: *object,
@@ -739,7 +770,7 @@ pub(super) fn preflight_transaction_with_resources(
                                 track.property,
                                 &track.values,
                                 spatial.as_ref(),
-                                overlay.is_geometry(scene, *object),
+                                overlay.geometry(scene, *object).is_some(),
                             )
                         })
                 }) {
@@ -974,7 +1005,7 @@ pub(super) fn preflight_transaction_with_resources(
                 if !crate::valid_track_for_spatial(
                     track,
                     spatial.as_ref(),
-                    overlay.is_geometry(scene, track.object),
+                    overlay.geometry(scene, track.object).is_some(),
                 ) {
                     return Err(CompilePatchError::InvalidTrack(
                         noon_core::TimelineError::InvalidWorldTransformValues,
@@ -1040,7 +1071,7 @@ pub(super) fn preflight_transaction_with_resources(
                 if !crate::valid_track_for_spatial(
                     track,
                     spatial.as_ref(),
-                    overlay.is_geometry(scene, track.object),
+                    overlay.geometry(scene, track.object).is_some(),
                 ) {
                     return Err(CompilePatchError::InvalidTrack(
                         noon_core::TimelineError::InvalidWorldTransformValues,

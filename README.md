@@ -123,6 +123,9 @@ The [3D sketch path demo](web/python/examples/sketch_paths_3d.py) uses `Create`
 on world-space paths during a camera orbit. The stroke draws progressively
 while the fill eases in. Run the paired Rust demo with
 `cargo run -p noon-native --example spatial_sketch_paths`.
+The [surface Create demo](web/python/examples/surface_create.py) reveals a lit
+saddle along its `u` axis as the camera orbits a foreground panel. Run it with
+`cargo run -p noon-native --example surface_create`.
 The [cube sketch demo](web/python/examples/cube_sketch_wireframe.py) uses
 `Cube(stroke=SketchStroke(TEAL))` on all 12 edges with opaque, unlit faces.
 Use `fill_opacity=0` for a bare wireframe.

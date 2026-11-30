@@ -282,10 +282,33 @@ pub struct CompiledSpatialState {
 
 impl CompiledSpatialState {
     pub fn supports_mesh_morph(&self) -> bool {
-        self.draw_kind == CompiledSpatialDrawKind::Mesh
+        self.draw_kind.is_mesh()
             && self.composition_domain == noon_core::SemanticSpatialCompositionDomain::World
             && self.camera_projection.is_none()
             && !self.point_light
+    }
+
+    pub fn supports_reveal(&self) -> bool {
+        self.supports_path_reveal()
+            || (self.draw_kind == CompiledSpatialDrawKind::SurfaceGrid
+                && self.supports_mesh_morph()
+                && matches!(
+                    self.material,
+                    noon_core::SemanticSpatialMaterial::Unlit
+                        | noon_core::SemanticSpatialMaterial::PointLit
+                ))
+    }
+
+    fn update_mesh_kind(&mut self, geometry: Option<CompiledSpatialDrawKind>) {
+        if let Some(kind) = geometry.filter(|kind| self.draw_kind.is_mesh() && kind.is_mesh()) {
+            self.draw_kind = kind;
+        }
+    }
+
+    fn loses_reveal_on_replacement(&self, geometry: Option<CompiledSpatialDrawKind>) -> bool {
+        (self.supports_path_reveal() && geometry.is_none())
+            || (self.draw_kind == CompiledSpatialDrawKind::SurfaceGrid
+                && geometry != Some(self.draw_kind))
     }
 
     pub fn supports_path_reveal(&self) -> bool {
@@ -304,6 +327,40 @@ impl CompiledSpatialState {
 pub enum CompiledSpatialDrawKind {
     Mesh,
     Planar,
+    /// Triangles in the validated U-major lattice of a sampled parametric surface.
+    SurfaceGrid,
+}
+
+impl CompiledSpatialDrawKind {
+    pub fn is_mesh(self) -> bool {
+        matches!(self, Self::Mesh | Self::SurfaceGrid)
+    }
+
+    fn for_mesh(mesh: &noon_core::MeshResource) -> Self {
+        if mesh.grid_cells().is_some() {
+            Self::SurfaceGrid
+        } else {
+            Self::Mesh
+        }
+    }
+
+    fn for_geometry(
+        content: &ObjectContentRef,
+        resources: &CompiledResources,
+        additions: Option<&CompiledResources>,
+    ) -> Option<Self> {
+        if let GeometryRef::External(id) = content.geometry()? {
+            for table in additions.into_iter().chain([resources]) {
+                if let Some(GeometryResource::Mesh(mesh)) = table
+                    .current_handle(*id)
+                    .and_then(|h| GeometryResourceLookup::get(table, h))
+                {
+                    return Some(Self::for_mesh(mesh));
+                }
+            }
+        }
+        Some(Self::Planar)
+    }
 }
 
 /// One sparse tracker-to-effective-text execution declaration.
@@ -2093,20 +2150,6 @@ impl CompiledScene {
         object.live.then_some(object.id)
     }
 
-    pub(crate) fn compiled_object_is_mesh(&self, object_index: usize) -> bool {
-        let Some(GeometryRef::External(id)) = self
-            .objects
-            .get(object_index)
-            .and_then(|object| object.content.geometry())
-        else {
-            return false;
-        };
-        self.resources
-            .current_handle(*id)
-            .and_then(|handle| GeometryResourceLookup::get(&self.resources, handle))
-            .is_some_and(|resource| matches!(resource, GeometryResource::Mesh(_)))
-    }
-
     pub fn object_index_is_live(&self, object_index: u32) -> bool {
         self.objects
             .get(object_index as usize)
@@ -2671,11 +2714,12 @@ impl CompiledScene {
                         self.objects[index as usize].spatial.as_deref(),
                     ),
                 )?;
+                let geometry =
+                    CompiledSpatialDrawKind::for_geometry(content, &self.resources, None);
                 let spatial_reveal = self.objects[index as usize]
                     .spatial
                     .as_deref()
-                    .is_some_and(CompiledSpatialState::supports_path_reveal)
-                    && content.geometry().is_none();
+                    .is_some_and(|s| s.loses_reveal_on_replacement(geometry));
                 for property in [Property::Transform, Property::Morph]
                     .into_iter()
                     .chain(spatial_reveal.then_some(Property::Reveal))
@@ -2699,6 +2743,9 @@ impl CompiledScene {
                 } else {
                     self.graph_authored_content.remove(&index);
                     self.objects[index as usize].content = content.clone();
+                }
+                if let Some(spatial) = self.objects[index as usize].spatial.as_deref_mut() {
+                    spatial.update_mesh_kind(geometry);
                 }
                 self.objects[index as usize].text_bounds = *text_bounds;
                 self.refresh_cairo_path_control_points(index);
@@ -2773,10 +2820,16 @@ impl CompiledScene {
                         spatial.as_ref(),
                     ),
                 )?;
-                let object_is_mesh = self.compiled_object_is_mesh(index as usize);
-                if spatial.as_ref().is_some_and(|spatial| {
-                    (spatial.draw_kind == CompiledSpatialDrawKind::Mesh) != object_is_mesh
-                }) || (object_is_mesh && spatial.is_none())
+                let kind = CompiledSpatialDrawKind::for_geometry(
+                    &self.objects[index as usize].content,
+                    &self.resources,
+                    None,
+                )
+                .unwrap_or(CompiledSpatialDrawKind::Planar);
+                if spatial
+                    .as_ref()
+                    .is_some_and(|spatial| spatial.draw_kind != kind)
+                    || (kind.is_mesh() && spatial.is_none())
                 {
                     return Err(CompilePatchError::InvalidObjectState {
                         object: *object,
@@ -3274,7 +3327,7 @@ impl FillProfile {
         match spatial {
             None => Self::Continuous,
             Some(s)
-                if s.draw_kind == CompiledSpatialDrawKind::Mesh
+                if s.draw_kind.is_mesh()
                     && matches!(
                         s.material,
                         noon_core::SemanticSpatialMaterial::Unlit
@@ -3651,12 +3704,12 @@ pub(crate) fn valid_compiled_spatial(spatial: Option<&CompiledSpatialState>) -> 
         .is_some()
         && ((!spatial.point_light && spatial.camera_projection.is_none())
             || spatial.composition_domain == noon_core::SemanticSpatialCompositionDomain::World)
-        && (spatial.draw_kind != CompiledSpatialDrawKind::Mesh
+        && (!spatial.draw_kind.is_mesh()
             || spatial.composition_domain == noon_core::SemanticSpatialCompositionDomain::World)
         && (spatial.material != noon_core::SemanticSpatialMaterial::PointLit
-            || spatial.draw_kind == CompiledSpatialDrawKind::Mesh)
+            || spatial.draw_kind.is_mesh())
         && (spatial.material != noon_core::SemanticSpatialMaterial::CairoSurface
-            || spatial.draw_kind == CompiledSpatialDrawKind::Mesh)
+            || spatial.draw_kind.is_mesh())
         && (spatial.material != noon_core::SemanticSpatialMaterial::CairoPath
             || (spatial.draw_kind == CompiledSpatialDrawKind::Planar
                 && spatial.composition_domain
@@ -3820,7 +3873,7 @@ pub(crate) fn valid_compiled_track_for_spatial(
         return matches!(property, Property::Fill | Property::Opacity);
     }
     if property == Property::Reveal {
-        return is_geometry && spatial.supports_path_reveal();
+        return is_geometry && spatial.supports_reveal();
     }
     // Meshes require opaque color endpoints. Other planar style channels must
     // fail before activation rather than during drawing.

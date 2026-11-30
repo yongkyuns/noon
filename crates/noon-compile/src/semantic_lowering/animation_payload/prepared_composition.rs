@@ -146,6 +146,10 @@ pub enum PreparedSemanticAnimationLoweringError {
     UnsupportedFadeOptions {
         animation: SemanticTransactionNodeRef,
     },
+    UnsupportedMeshReveal {
+        animation: SemanticTransactionNodeRef,
+        target: SemanticTransactionNodeRef,
+    },
     UnsupportedCreateOptions {
         animation: SemanticTransactionNodeRef,
     },
@@ -1278,6 +1282,27 @@ where
                 continue;
             }
             PreparedSemanticScheduledAnimationPayload::Create => {
+                if let Some(mesh) = super::super::projection::mesh_content(source, prepared.store())
+                {
+                    if mesh.grid_cells().is_none()
+                        || !matches!(source.style.fill, Some(noon_core::SemanticPaint::Solid(c)) if c.alpha == 1.0)
+                        || source.style.fill_opacity != 1.0
+                        || source.style.object_opacity != 1.0
+                        || (source.style.stroke.is_some() && source.style.stroke_width > 0.0)
+                        || !matches!(
+                            source.spatial_material(),
+                            noon_core::SemanticSpatialMaterial::Unlit
+                                | noon_core::SemanticSpatialMaterial::PointLit
+                        )
+                    {
+                        return Err(
+                            PreparedSemanticAnimationLoweringError::UnsupportedMeshReveal {
+                                animation: leaf.animation,
+                                target: leaf.target,
+                            },
+                        );
+                    }
+                }
                 if leaf.options.lag_ratio != 0.0 || leaf.options.path_arc != 0.0 {
                     return Err(
                         PreparedSemanticAnimationLoweringError::UnsupportedCreateOptions {

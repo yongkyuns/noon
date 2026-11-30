@@ -1142,8 +1142,11 @@ result = Scene()
   assert.ok(spatialMeshAdapters.metrics.presentedFrames > 0);
   assert.ok(spatialMeshAdapters.metrics.drawCalls > 0,
     "mesh adapters must reach the real retained renderer");
-  const meshRows = spatialMeshAdapters.frame.objects.filter(object => object.spatial?.draw_kind === "mesh");
+  const meshRows = spatialMeshAdapters.frame.objects.filter(object =>
+    ["mesh", "surface_grid"].includes(object.spatial?.draw_kind));
   assert.equal(meshRows.length, 144);
+  assert.equal(meshRows.filter(object => object.spatial.draw_kind === "surface_grid").length, 3,
+    "compact parametric grids must retain their grid topology");
   const capRows = spatialMeshAdapters.frame.objects.filter(object =>
     object.spatial?.draw_kind === "planar" && !object.spatial.camera_projection);
   assert.equal(capRows.length, 3, "capped primitives must retain ordinary Circle leaves");
