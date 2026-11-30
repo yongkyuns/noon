@@ -2931,7 +2931,8 @@ fn pack_path(
 /// on the geometry cache. Screen-space strokes bake transforms into geometry
 /// and require a separate metric policy before they can use this lane.
 fn pack_stroke_flow(style: Style) -> [f32; 4] {
-    if style.stroke_width_mode != StrokeWidthMode::ScaleWithObject || style.sketch_stroke.is_some() {
+    if style.stroke_width_mode != StrokeWidthMode::ScaleWithObject || style.sketch_stroke.is_some()
+    {
         return [0.0; 4];
     }
     let Some(flow) = style.stroke_flow.filter(|flow| flow.is_valid()) else {

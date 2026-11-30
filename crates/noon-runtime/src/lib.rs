@@ -3943,10 +3943,7 @@ mod tests {
             let frame = instance.seek(time).unwrap();
             assert_eq!(frame.objects[0].id, object);
             assert_eq!(frame.objects[0].geometry(), Some(&geometry));
-            assert_eq!(
-                frame.objects[0].style.stroke_flow.unwrap().phase(),
-                phase
-            );
+            assert_eq!(frame.objects[0].style.stroke_flow.unwrap().phase(), phase);
             assert_eq!(frame.morph(0), 0.0);
         }
     }

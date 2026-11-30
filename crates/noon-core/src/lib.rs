@@ -429,8 +429,7 @@ impl StrokeFlow {
         }
         let alpha = f64::from(progress);
         Self {
-            phase: (f64::from(self.phase) * (1.0 - alpha)
-                + f64::from(target.phase) * alpha) as f32,
+            phase: (f64::from(self.phase) * (1.0 - alpha) + f64::from(target.phase) * alpha) as f32,
             ..self
         }
     }
