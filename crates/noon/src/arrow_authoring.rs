@@ -142,6 +142,11 @@ impl ManimArrowOptions {
         self.prototype.set_stroke_join(join)
     }
 
+    /// Pattern only the retained shaft, leaving both arrowheads solid.
+    pub fn set_stroke_flow(&mut self, flow: Option<noon_core::StrokeFlow>) {
+        self.prototype.set_stroke_flow(flow);
+    }
+
     pub fn set_sketch_stroke(
         &mut self,
         color: Color,
@@ -501,6 +506,7 @@ fn tip_state(
     state.transform = prepared.shaft.transform;
     state.style = prepared.shaft.style.clone();
     state.style.sketch_stroke = None;
+    state.style.stroke_flow = None;
     state.style.fill = Some(SemanticPaint::Solid(prepared.tip_color));
     state.style.fill_opacity = 1.0;
     state.style.stroke = Some(SemanticPaint::Solid(prepared.tip_color));

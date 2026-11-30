@@ -11,6 +11,8 @@
 pub enum UnsupportedAuthoringOperation {
     /// Continuous fills currently require ordinary planar vector content.
     ContinuousPaintProfile,
+    /// Retained dash flow requires ordinary planar vector content.
+    StrokeFlowContent,
     /// This operation requires immutable raster-image content.
     ImageContent,
     /// Point matching requires vector geometry on both operands.
@@ -91,6 +93,7 @@ impl std::fmt::Display for UnsupportedAuthoringOperation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::ContinuousPaintProfile => "continuous paint requires ordinary planar vector content and a representable finite gradient",
+            Self::StrokeFlowContent => "stroke flow requires ordinary planar vector content",
             Self::ImageContent => "this operation requires raster-image content",
             Self::EffectiveFamilyLayoutRenderOverride => "effective family layout cannot use render-content overrides",
             Self::PlacementEffectiveAffineDriver => "move_to cannot compose with an active effective affine driver",

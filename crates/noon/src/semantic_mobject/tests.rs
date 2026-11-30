@@ -2,6 +2,46 @@ use super::*;
 use crate::{Scene, UnsupportedAuthoringOperation};
 
 #[test]
+fn authored_stroke_flow_edits_only_the_selected_vector_style() {
+    let mut scene = Scene::new();
+    let mut options = ManimGeometryOptions::line(-2.0, 0.0, 2.0, 0.0).unwrap();
+    let initial = noon_core::StrokeFlow::new(0.25, 0.75, -0.5).unwrap();
+    options.set_stroke_flow(Some(initial));
+    let mut line = scene.geometry(options).unwrap();
+    let other = scene
+        .geometry(ManimGeometryOptions::circle(1.0).unwrap())
+        .unwrap();
+    let before = line.state().unwrap();
+    let other_before = other.state().unwrap();
+    let id = line.node_id();
+    assert_eq!(line.stroke_flow().unwrap(), Some(initial));
+
+    let target = noon_core::StrokeFlow::new(0.25, 0.75, 1.5).unwrap();
+    line.set_stroke_flow(Some(target)).unwrap();
+    let mut expected = before.clone();
+    expected.style.stroke_flow = Some(target);
+    assert_eq!(line.state().unwrap(), expected);
+    assert_eq!(line.node_id(), id);
+    assert_eq!(other.state().unwrap(), other_before);
+
+    line.set_stroke_flow(None).unwrap();
+    expected.style.stroke_flow = None;
+    assert_eq!(line.state().unwrap(), expected);
+}
+
+#[test]
+fn arrow_constructor_patterns_only_the_shaft() {
+    let scene = Scene::new();
+    let mut options = crate::ManimArrowOptions::double_arrow(-2.0, 0.0, 2.0, 0.0).unwrap();
+    let flow = noon_core::StrokeFlow::new(0.25, 0.75, 0.0).unwrap();
+    options.set_stroke_flow(Some(flow));
+    let arrow = crate::ManimArrow::create(Rc::clone(scene.integration_store()), options).unwrap();
+    assert_eq!(arrow.shaft().stroke_flow().unwrap(), Some(flow));
+    assert_eq!(arrow.end_tip().stroke_flow().unwrap(), None);
+    assert_eq!(arrow.start_tip().unwrap().stroke_flow().unwrap(), None);
+}
+
+#[test]
 fn empty_path_layout_ignores_pose_until_world_points_exist() {
     let mut scene = Scene::new();
     let mut object = scene

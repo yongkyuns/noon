@@ -400,6 +400,12 @@ impl ManimGeometryOptions {
         Ok(())
     }
 
+    /// Set or clear a retained foreground dash pattern in local path-distance units.
+    /// This does not change the existing paint, rail, width, or geometry.
+    pub fn set_stroke_flow(&mut self, flow: Option<noon_core::StrokeFlow>) {
+        self.style.stroke_flow = flow;
+    }
+
     /// Configure the foreground stroke on this constructor without changing its shape.
     pub fn set_sketch_stroke(
         &mut self,
@@ -716,6 +722,38 @@ impl Mobject {
         }
         self.validate()?;
         other.validate()
+    }
+
+    /// Set or clear a retained foreground dash pattern on one planar vector leaf.
+    /// Animate signed, unwrapped phase using ordinary authored transform targets;
+    /// the pattern follows local path distance and scales with the object.
+    pub fn set_stroke_flow(
+        &mut self,
+        flow: Option<noon_core::StrokeFlow>,
+    ) -> Result<(), AuthoringError> {
+        let mut state = self.state()?;
+        if flow.is_some() {
+            let supported = match state.content {
+                SemanticObjectContent::Geometry(StoredGeometry::Resource(handle)) => matches!(
+                    self.store.borrow().geometry_resources().get(handle),
+                    Some(GeometryResource::VectorPath(_))
+                ),
+                SemanticObjectContent::Geometry(_) => true,
+                _ => false,
+            };
+            if !supported {
+                return Err(AuthoringError::Unsupported(
+                    crate::UnsupportedAuthoringOperation::StrokeFlowContent,
+                ));
+            }
+        }
+        state.style.stroke_flow = flow;
+        self.commit_state(state)
+    }
+
+    /// The currently authored pattern, not a sampled animation value.
+    pub fn stroke_flow(&self) -> Result<Option<noon_core::StrokeFlow>, AuthoringError> {
+        Ok(self.state()?.style.stroke_flow)
     }
 
     /// Commit presentation changes atomically while retaining node-owned identity,
