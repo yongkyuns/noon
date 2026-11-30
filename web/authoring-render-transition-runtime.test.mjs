@@ -1633,7 +1633,7 @@ test("owned effect jobs drop late results and retain modules until source acknow
 
 test("playback shutter resets on the selected seek publication", async () => {
   const initial = { session: 11, sequence: 0 };
-  const harness = createWorkerHarness([true], initial);
+  const harness = createWorkerHarness([true, true, true, false, true], initial);
   const calls = [];
   Object.assign(harness.createdRenderer, {
     playbackMotionBlurEnabled() { return true; },
@@ -1650,5 +1650,13 @@ test("playback shutter resets on the selected seek publication", async () => {
     consumeDelta("in-flight", {session: 11, sequence: 1});
     consumeDelta("seek", {session: 11, sequence: 2});
   `, harness.context);
-  assert.deepEqual(calls, ["in-flight", "reset", "seek"]);
+  assert.deepEqual(calls.splice(0), ["in-flight", "reset", "seek"]);
+
+  vm.runInContext(`
+    consumeDelta("shared-seek", {session: 11, sequence: 3});
+    if (!needsPresent) throw new Error("seek should still be queued for presentation");
+    handleEngineMessage({type: "reset_playback_motion", publication: {session: 11, sequence: 3}});
+    tryPresent();
+  `, harness.context);
+  assert.deepEqual(calls, ["shared-seek", "reset"]);
 });

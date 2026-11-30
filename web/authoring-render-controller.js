@@ -597,7 +597,9 @@ export function createAuthoringRenderController(host) {
     if (message.type === "reset_playback_motion") {
       if (renderer?.playbackMotionBlurEnabled?.() === true) {
         motionResetPublication = message.publication;
+        // A shared mailbox can deliver the delta before this port notification.
         if (motionResetPublication === null ||
+            samePublication(motionResetPublication, pendingPresentationPublication) ||
             samePublication(motionResetPublication, lastPresentedPublication)) {
           motionResetPublication = null;
           refreshSharpPlayback();

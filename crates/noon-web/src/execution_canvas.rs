@@ -591,8 +591,6 @@ mod wasm {
             }
         }
 
-        // Only live source variants have an authored session. A prepared reader
-        // never exposes or borrows the producer through canvas audio/control APIs.
         fn playback_motion_blur(&self) -> f32 {
             match &self.authority {
                 DirectSourceAuthority::Session { session, .. } => {
@@ -604,6 +602,8 @@ mod wasm {
             }
         }
 
+        // Only live source variants have an authored session. A prepared reader
+        // never exposes or borrows the producer through canvas audio/control APIs.
         fn authored_session(&self) -> Result<&ExecutionSession, JsValue> {
             match &self.authority {
                 DirectSourceAuthority::Session { session, .. } => Ok(session.session()),

@@ -1191,6 +1191,7 @@ async function runScene(sourceSnapshot, exampleIdSnapshot, selectionGenerationSn
   const exampleId = exampleIdSnapshot ?? selectedExampleId;
   const example = SCENE_EXAMPLES.find((candidate) => candidate.id === exampleId) ?? null;
   if (!example) return null;
+
   resetPresentationRate();
   const runToken = generations.beginRun(
     example.id,
