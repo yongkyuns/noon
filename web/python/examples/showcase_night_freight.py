@@ -63,6 +63,7 @@ class NightFreight(MovingCameraScene):
                      tile(0.032, 3.55, slate, x - 0.096, -0.32),
                      tile(0.11, 0.16, copper, x, 0.98))
 
+        self.next_section("Night Freight")
         self.wait(0.75)
         self.next_section("Train moves")
         self.play(carriage.animate.shift(8.4 * RIGHT), run_time=0.65, rate_func=smooth)

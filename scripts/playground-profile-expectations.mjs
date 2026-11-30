@@ -67,7 +67,7 @@ const rows = [
   ['showcase-target-pointing','showcase_target_pointing.py','93556071296257da41f09399d05cd0726bb80e0957b6dd5d63a3171389dd015e','incremental','ordinary',[], 'finite-complete', true],
   ['showcase-retarget-blink','showcase_retarget_blink.py','8eee8e589bc7a0126df0f98b94af976d33c51e43dd6b5a818cb498045dd62660','observed','observed-replay',[], 'observed-complete'],
   ['showcase-pocket-light','showcase_pocket_light.py','10822062314c0274b59598a4cfef5c3626f2ce7cbda53f61e2db94fdaf1497d9','incremental','ordinary',['sections'], 'finite-complete', true],
-  ['showcase-night-freight','showcase_night_freight.py','b0682b1d241586a3112e87b7489b81ef94dd982d1a0796e6b043b41fc33be654','incremental','ordinary',['sections'], 'finite-complete', true],
+  ['showcase-night-freight','showcase_night_freight.py','d2008d4cb0386c97c311f9598c3fb9f881b419777b80f34050a439639ec8a3b9','incremental','ordinary',['sections'], 'finite-complete', true],
   ['showcase-night-tide','showcase_night_tide.py','1393528c6728b554b5ffae029039f94b12ec38080ebded6c5f92e32f1ff07f3d','incremental','ordinary',[], 'looped', true],
 ];
 
