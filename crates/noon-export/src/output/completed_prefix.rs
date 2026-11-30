@@ -22,6 +22,7 @@ pub fn export_completed_prefix_file(
     output: OutputOptions,
 ) -> Result<FileExportSummary, SessionFileExportError> {
     use SessionFileExportError::{Capture, CompletedHistory, Output};
+    output.require_single_sample().map_err(Output)?;
 
     let cancellation = capture_options.cancellation.clone();
     check_publication_cancellation(&cancellation).map_err(Output)?;

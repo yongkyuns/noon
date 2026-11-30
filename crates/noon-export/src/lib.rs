@@ -126,7 +126,8 @@ pub struct CaptureWork {
     pub retained_upload_bytes: usize,
 }
 
-/// Borrowed pixels from precisely one scheduled output sample. Endpoint and
+/// Borrowed pixels for one scheduled output frame. With a shutter enabled,
+/// the observation identifies when its exposure opened. Endpoint and
 /// discarded-prefix renders never reach this consumer interface.
 #[derive(Debug)]
 pub struct CapturedFrame<'a> {

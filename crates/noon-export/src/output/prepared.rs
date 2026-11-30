@@ -264,6 +264,7 @@ pub fn export_prepared_capture(
     let manifest = read_manifest(directory, limits)?;
     let options = ExportFrameOptions::try_from(manifest.frame_options)?;
     output.validate(options.frame_rate, manifest.width, manifest.height)?;
+    output.require_single_sample()?;
     let sampling = walk_samples(&manifest, &cancellation, |_| Ok(()))?;
     let frame_bytes = u64::from(manifest.width)
         .checked_mul(u64::from(manifest.height))
