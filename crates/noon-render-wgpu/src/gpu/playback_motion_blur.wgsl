@@ -59,8 +59,21 @@ fn estimate(@builtin(position) pos: vec4f) -> @location(0) vec4f {
                 return vec4f((clamp(hint, vec2f(-20.0), vec2f(20.0)) + 128.0) / 255.0, 0.0, 1.0);
             }
         }
-        for (var level = 0; level < 3; level++) {
-            let step = array(12, 4, 1)[level];
+        // Search a wider neighborhood before refining. Small greedy searches
+        // can lock onto a nearby window or miss a fast-moving silhouette.
+        for (var y = -2; y <= 2; y++) {
+            for (var x = -2; x <= 2; x++) {
+                if x == 0 && y == 0 { continue; }
+                let candidate = vec2i(x, y) * 16;
+                let error = error_at(sample_color, p, candidate, limit);
+                if error < best_error {
+                    best_error = error;
+                    best = candidate;
+                }
+            }
+        }
+        for (var level = 0; level < 2; level++) {
+            let step = array(5, 1)[level];
             let center = best;
             for (var y = -1; y <= 1; y++) {
                 for (var x = -1; x <= 1; x++) {
@@ -91,10 +104,29 @@ fn to_encoded(value: vec3f) -> vec3f {
                   12.92 * value, value <= vec3f(0.0031308));
 }
 
+fn displacement_at(uv: vec2f) -> vec2f {
+    return textureSampleLevel(flow, linear_sampler, uv, 0).xy * 255.0 - 128.0;
+}
+
 fn exposed(pos: vec2f, linear_store: bool) -> vec4f {
     let size = vec2f(textureDimensions(sharp));
     let pixel = textureLoad(sharp, vec2i(pos), 0);
-    let displacement = textureSampleLevel(flow, linear_sampler, pos / size, 0).xy * 255.0 - 128.0;
+    var displacement = displacement_at(pos / size);
+    if dot(displacement, displacement) < 4.0 {
+        // A moving edge can uncover a pixel without leaving a reliable match
+        // at that pixel. Borrow nearby motion only if the picture changed here.
+        let previous_pixel = textureLoad(prior, vec2i(pos), 0);
+        let change = dot(abs(previous_pixel.rgb - pixel.rgb), vec3f(0.30, 0.56, 0.14));
+        if change > 0.035 {
+            let offsets = array(vec2f(-6, 0), vec2f(6, 0), vec2f(0, -6), vec2f(0, 6));
+            for (var i = 0; i < 4; i++) {
+                let candidate = displacement_at((pos + offsets[i]) / size);
+                if dot(candidate, candidate) > dot(displacement, displacement) {
+                    displacement = candidate;
+                }
+            }
+        }
+    }
     if dot(displacement, displacement) < 0.75 {
         return vec4f(select(pixel.rgb, to_linear(pixel.rgb), linear_store), pixel.a);
     }
@@ -103,8 +135,8 @@ fn exposed(pos: vec2f, linear_store: bool) -> vec4f {
     // Scale the bounded exposure after estimating motion, so strength
     // has the same meaning on a fast pan as on a moving object.
     let axis_motion = max(abs(displacement.x), abs(displacement.y));
-    let radius = displacement * min(0.84, 14.0 / axis_motion) * parameters.strength;
-    let half_taps = clamp(i32(ceil(max(abs(radius.x), abs(radius.y)) / 1.75)), 1, 8);
+    let radius = displacement * min(1.68, 28.0 / axis_motion) * parameters.strength;
+    let half_taps = clamp(i32(ceil(max(abs(radius.x), abs(radius.y)) / 2.0)), 1, 14);
     for (var i = 1; i <= half_taps; i++) {
         let tap = radius * (f32(i) / f32(half_taps)) / size;
         let a = textureSampleLevel(sharp, linear_sampler, pos / size + tap, 0);

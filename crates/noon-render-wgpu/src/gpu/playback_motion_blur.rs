@@ -94,7 +94,13 @@ impl PlaybackMotionBlur {
         });
         let blur_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Noon motion exposure inputs"),
-            entries: &[textures[0], textures[2], textures[3], parameter_layout],
+            entries: &[
+                textures[0],
+                textures[1],
+                textures[2],
+                textures[3],
+                parameter_layout,
+            ],
         });
         let shader = device.create_shader_module(wgpu::include_wgsl!("playback_motion_blur.wgsl"));
         let flow_program = program(device, &shader, &flow_layout, "estimate", FORMAT);
@@ -141,6 +147,7 @@ impl PlaybackMotionBlur {
                 layout: &blur_layout,
                 entries: &[
                     binding(0, &sharp[i]),
+                    binding(1, &sharp[1 - i]),
                     binding(2, &flow),
                     wgpu::BindGroupEntry {
                         binding: 3,
@@ -439,7 +446,7 @@ mod tests {
         let half_row = &half.as_chunks::<4>().0[row_start..row_start + size[0] as usize];
         let tail = |row: &[[u8; 4]]| row[..47].iter().filter(|pixel| pixel[0] > 8).count();
         assert!(
-            tail(row) >= 10 && tail(row) >= tail(half_row) + 4,
+            tail(row) >= 19 && tail(row) >= tail(half_row) + 8,
             "full strength must give a visibly longer trail: full {}, half {}",
             tail(row),
             tail(half_row)
