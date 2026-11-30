@@ -166,6 +166,16 @@ impl EffectDefinition {
 #[pymethods]
 impl EffectDefinition {
     #[staticmethod]
+    #[pyo3(name = "circleMask")]
+    fn circle_mask(center: [f64; 2], radius: f64, inverted: bool, feather: f64) -> PyResult<Self> {
+        ShaderEffect::circle_mask(center, radius, inverted, feather)
+            .map(|value| Self {
+                value: value.into(),
+            })
+            .map_err(crate::shaders::invalid)
+    }
+
+    #[staticmethod]
     fn shader(program: &crate::shaders::ShaderProgram, update: &EffectUpdate) -> PyResult<Self> {
         update
             .value

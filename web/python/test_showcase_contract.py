@@ -90,7 +90,7 @@ class ShowcaseSourceContract(unittest.TestCase):
                 plays = [node for node in calls if isinstance(node.func, ast.Attribute)
                          and isinstance(node.func.value, ast.Name) and node.func.value.id == "self"
                          and node.func.attr in progression]
-                if entry["id"] == "showcase-miura-ori":
+                if entry["id"] in {"showcase-miura-ori", "showcase-night-tide"}:
                     self.assertEqual(len(plays), 1)
                     self.assertTrue(any(isinstance(node, ast.For) and plays[0] in list(ast.walk(node))
                                         for node in ast.walk(scenes[0])))

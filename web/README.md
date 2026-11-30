@@ -213,6 +213,26 @@ Transform semantics are authored in Rust and lowered into renderer-independent e
 
 `node scripts/manim-typst-authoring-smoke.mjs` qualifies native Text, multiline text, Rust-owned layout, Typst/MathTypst font scaling, and mixed painter order through shared execution and actual glyph rendering. Its optional `NOON_TEXT_AUTHORING_REPORT` contains read-only runtime observations; the harness does not export an authored scene document.
 
+## Circular masks
+
+`CircleMask(radius, center=(x, y))` clips painted coverage in scene coordinates.
+Set `inverted=True` to cut a hole. `feather` sets the soft edge in scene units.
+Attach the mask to one object or use `scope="composed"` to mask the rendered
+group as a unit. Nest the groups to combine masks on the retained timeline.
+
+```python
+hole = CircleMask(0.8, center=(-1, 0), inverted=True)
+center = hole.parameter("center")
+window = VGroup(waves)
+window.add_effect(CircleMask(2.5), name="window", scope="composed")
+waves.add_effect(hole, name="hole", scope="composed")
+self.add(window)
+self.play(waves.animate.set_effect("hole", parameters={center: (1, 0)}))
+```
+
+Center, radius and feather use the ordinary effect tracks. See
+[Night Tide](python/examples/showcase_night_tide.py) for a complete scene.
+
 ## Video objects
 
 Choose **Video file** in the playground, paste

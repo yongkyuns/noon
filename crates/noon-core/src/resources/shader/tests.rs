@@ -1,5 +1,33 @@
 use super::*;
 
+#[test]
+fn circle_masks_share_a_scene_program_and_check_animatable_parameters() {
+    let window = ShaderEffect::circle_mask([0.0, 0.0], 2.5, false, 0.0).unwrap();
+    let hole = ShaderEffect::circle_mask([1.0, 0.5], 0.75, true, 0.02).unwrap();
+    assert_eq!(window.program(), hole.program());
+    assert_eq!(
+        window.program().schema().dependencies.coordinates,
+        ShaderCoordinates::Scene
+    );
+    let center = hole.program().parameter("center").unwrap();
+    let moved = hole
+        .with_parameter(&center, ShaderValue::Vector2([-1.0, 1.5]))
+        .unwrap();
+    assert_eq!(
+        moved.values()[center.index()],
+        ShaderValue::Vector2([-1.0, 1.5])
+    );
+    assert_eq!(
+        hole.values()[center.index()],
+        ShaderValue::Vector2([1.0, 0.5])
+    );
+    let inverted = hole.program().parameter("inverted").unwrap();
+    assert_eq!(hole.values()[inverted.index()], ShaderValue::Boolean(true));
+    assert!(ShaderEffect::circle_mask([0.0; 2], 0.0, true, 0.0).is_err());
+    assert!(ShaderEffect::circle_mask([f64::NAN, 0.0], 1.0, false, 0.0).is_err());
+    assert!(ShaderEffect::circle_mask([0.0; 2], 1.0, false, -0.01).is_err());
+}
+
 const SCAN: &str = "
 fn shade(input: NoonShaderInput, p: NoonShaderParameters) -> vec4<f32> {
     let coverage = select(0.0, 1.0, abs(input.position.x - p.phase) <= p.width * 0.5);

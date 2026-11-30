@@ -57,6 +57,7 @@ noonHatchPaint = _native.HatchPaint
 noonShaderParameter = _native.ShaderParameter
 noonShaderSchema = _native.ShaderSchema
 noonShaderEffect = _native.EffectDefinition.shader
+noonCircleMask = _native.EffectDefinition.circleMask
 noonEffectUpdate = _native.EffectUpdate
 noonGlow = _native.EffectDefinition.glow
 noonBlur = _native.EffectDefinition.blur

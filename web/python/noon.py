@@ -2075,6 +2075,7 @@ _PUBLIC_EXPORTS = {
     "NoiseDissolve": "_noon_effects",
     "Pixelate": "_noon_effects",
     "ShaderEffect": "_noon_shaders",
+    "CircleMask": "_noon_shaders",
     "WgslEffectProgram": "_noon_shaders",
     "ShaderParameter": "_noon_shaders",
     "Dissolve": "_noon_effects",
@@ -2186,6 +2187,7 @@ def __dir__():
 
 __all__ = [
     "ShaderEffect",
+    "CircleMask",
     "WgslEffectProgram",
     "ShaderParameter",
     "annotations",

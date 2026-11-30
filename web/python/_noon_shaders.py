@@ -200,3 +200,23 @@ class ShaderEffect(_Immutable):
         if kind == "boolean":
             return bool(value)
         return int(value) if kind == "unsigned" else float(value)
+
+
+class CircleMask(ShaderEffect):
+    """Clip a painted object or composed group to a circle in scene units.
+
+    Set inverted=True to cut a hole. Feather is the half-width of the soft
+    edge in scene units. Center, radius and feather have retained effect tracks.
+    """
+    __slots__ = ()
+
+    def __init__(self, radius, *, center=(0, 0), inverted=False, feather=0.01):
+        if not isinstance(inverted, bool):
+            raise TypeError("mask inversion requires a boolean")
+        from _noon_host import array_value as to_js, noonCircleMask
+        self._definition = engine_call(noonCircleMask, to_js(_vector(center)),
+                                       _number(radius, "mask radius"), inverted,
+                                       _number(feather, "mask feather"))
+
+    def parameter(self, name):
+        return self.program.parameter(name)

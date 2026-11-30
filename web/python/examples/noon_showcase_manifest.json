@@ -85,7 +85,7 @@
       "primary_feature": "animated-alpha-mattes",
       "category": "Motion design",
       "path": "python/examples/showcase_night_tide.py",
-      "features": ["alpha mattes", "subtractive compositing", "authored shader parameters", "seamless loop"],
+      "features": ["CircleMask", "subtractive compositing", "editable vector paths", "seamless loop"],
       "duration": 6.0, "thumbnail_time": 1.5,
       "still_intervals": [],
       "thumbnail": "thumbnails/showcase/showcase-night-tide.png",

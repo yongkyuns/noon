@@ -5,7 +5,11 @@ use super::{
     CameraUniform, PATH_SAMPLE_COUNT,
 };
 use noon_core::RasterImageResourceHandle;
-use std::{collections::HashMap, mem::size_of, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    mem::size_of,
+    sync::Arc,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RasterImageUploadStats {
@@ -99,6 +103,7 @@ pub(super) struct RasterImageGpuRenderer {
     mesh_mappings: HashMap<usize, MeshImageBinding>,
     object_layout: wgpu::BindGroupLayout,
     textures: HashMap<RasterImageResourceHandle, TextureResidency>,
+    changed_video_frames: BTreeSet<RasterImageResourceHandle>,
     objects: HashMap<usize, ObjectResidency>,
     paints: HashMap<usize, RasterImageResourceHandle>,
     owner: Option<Arc<()>>,
@@ -151,6 +156,7 @@ impl RasterImageGpuRenderer {
             texture_layout: texture_layout.clone(),
             object_layout,
             textures: HashMap::new(),
+            changed_video_frames: BTreeSet::new(),
             objects: HashMap::new(),
             paints: HashMap::new(),
             mesh_mappings: HashMap::new(),
@@ -263,6 +269,13 @@ impl RasterImageGpuRenderer {
         image: &'a CapturedImageBinding,
         sample_count: u32,
     ) {
+        if self
+            .textures
+            .get(&image.resource)
+            .is_some_and(|texture| texture.video && texture.video_frame.is_none())
+        {
+            return;
+        }
         pass.set_pipeline(if sample_count == 1 {
             &self.pipeline
         } else {
@@ -299,6 +312,7 @@ impl RasterImageGpuRenderer {
             self.paints.clear();
             self.mesh_mappings.clear();
             self.textures.clear();
+            self.changed_video_frames.clear();
             self.pixel_bytes = 0;
             self.owner = Some(prepared.owner.clone());
             self.generation = None;
@@ -467,6 +481,7 @@ impl RasterImageGpuRenderer {
                 .is_some_and(|texture| texture.references == 0)
             {
                 let texture = self.textures.remove(&handle).expect("retirement checked");
+                self.changed_video_frames.remove(&handle);
                 self.pixel_bytes -= texture.pixel_bytes;
                 stats.textures_retired += 1;
             }
@@ -555,11 +570,17 @@ impl RasterImageGpuRenderer {
             }
             write_pixels(queue, &texture._texture, pixels);
             texture.video_frame = Some(index);
+            self.changed_video_frames.insert(handle);
             Ok(pixels.len())
         } else {
             texture.video_frame = None;
+            self.changed_video_frames.insert(handle);
             Ok(0)
         }
+    }
+
+    pub(super) fn take_video_frame_changes(&mut self) -> BTreeSet<RasterImageResourceHandle> {
+        std::mem::take(&mut self.changed_video_frames)
     }
 
     #[cfg(all(target_arch = "wasm32", feature = "web"))]
@@ -611,6 +632,7 @@ impl RasterImageGpuRenderer {
             texture_size,
         );
         texture.video_frame = Some(index);
+        self.changed_video_frames.insert(handle);
         Ok(texture.pixel_bytes)
     }
 

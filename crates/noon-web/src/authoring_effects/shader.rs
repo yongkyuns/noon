@@ -252,6 +252,20 @@ impl WasmEffectUpdate {
 }
 #[wasm_bindgen]
 impl WasmEffectDefinition {
+    #[wasm_bindgen(js_name = circleMask)]
+    pub fn circle_mask(
+        center: &[f64],
+        radius: f64,
+        inverted: bool,
+        feather: f64,
+    ) -> Result<Self, JsValue> {
+        ShaderEffect::circle_mask(pair(center)?, radius, inverted, feather)
+            .map(|value| Self {
+                value: value.into(),
+            })
+            .map_err(invalid)
+    }
+
     pub fn shader(program: &WasmShaderProgram, update: &WasmEffectUpdate) -> Result<Self, JsValue> {
         update
             .value

@@ -522,6 +522,39 @@ impl GpuRenderer {
         result
     }
 
+    fn invalidate_video_effect_inputs(
+        &mut self,
+        prepared: &PreparedRetainedGpuFrame<'_>,
+    ) -> Result<(), EffectPrepareError> {
+        let Some(images) = self.images.as_mut() else {
+            return Ok(());
+        };
+        let changes = images.take_video_frame_changes();
+        if changes.is_empty() || self.retained_effects.sources.is_empty() {
+            return Ok(());
+        }
+        // A decoded frame changes pixels without changing the semantic image
+        // handle. Only image rows and their existing effect dependencies need
+        // to be examined.
+        let mut inputs = BTreeSet::new();
+        for (&index, image) in &prepared.images.objects {
+            if changes.contains(&image.content.resource()) {
+                inputs.insert(index);
+                inputs.extend(self.retained_effects.composed.dependents(index));
+            }
+        }
+        for index in &inputs {
+            if let Some(&owner) = self.retained_effects.sources.get(index) {
+                self.retained_effects.dirty.insert(*index);
+                self.retained_effects.capture_dirty.insert(*index);
+                self.invalidate_effect_source_pixels(owner);
+            }
+        }
+        self.retained_effects
+            .backdrops
+            .invalidate_input_pixels(&inputs, &mut self.retained_effects.dirty)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn prepare_retained_effects_inner(
         &mut self,
@@ -541,6 +574,7 @@ impl GpuRenderer {
         {
             return Err(EffectPrepareError::PublicationMismatch);
         }
+        self.invalidate_video_effect_inputs(prepared)?;
         let view = (self.camera, self.viewport_size);
         if self.retained_effects.view != Some(view)
             || self.retained_effects.invalidated
