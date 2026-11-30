@@ -76,11 +76,14 @@ Rust can set `OutputOptions::motion_blur` on finite native file export.
 
 ### Motion blur in playback
 
-Open Night Freight in the browser gallery or use
-`noon web/python/examples/showcase_night_freight.py --motion-blur` in the
-native window. Python can set `motion_blur=True` on `view.show`. The
-browser gallery accepts `?motionBlur=on` or `?motionBlur=off` alongside
-the example ID.
+Set `self.set_motion_blur(True)` in `construct()` before the first `play()`
+or `wait()`. Rust scenes use `scene.set_motion_blur(true)?`. Both the
+browser gallery and native viewer use that scene setting. To run Night
+Freight in a native window:
+
+```bash
+noon web/python/examples/showcase_night_freight.py
+```
 
 The shared GPU renderer estimates screen motion from consecutive sharp SDR
 pictures. It displays a sharp picture after a seek or a break in frame

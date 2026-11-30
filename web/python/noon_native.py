@@ -72,8 +72,6 @@ def main():
     export.add_argument("--motion-blur-samples", type=int, default=8,
                         help="shutter samples per output frame (2 to 32, default: 8)")
     export.add_argument("--crf", type=int, default=18, help="H.264 quality from 0 to 51 (default: 18)")
-    parser.add_argument("--motion-blur", action="store_true",
-                        help="enable motion blur in the interactive window")
     args = parser.parse_args()
     if args.width <= 0 or args.height <= 0:
         parser.error("--width and --height must be positive")
@@ -126,8 +124,7 @@ def main():
                                          motion_blur_samples=args.motion_blur_samples)
                 print(f"Wrote {result.path}: {result.frames} frames at {result.fps}/{result.fps_denominator} fps")
             else:
-                view.show(title=args.source.stem, width=args.width, height=args.height,
-                          motion_blur=args.motion_blur)
+                view.show(title=args.source.stem, width=args.width, height=args.height)
         finally:
             view.close()
 

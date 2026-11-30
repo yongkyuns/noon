@@ -192,6 +192,7 @@ fn real_transient_packing_preserves_nonzero_anchor_layers_on_both_sides() {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
         };
         envelope
             .replace_transient_presentations(&frame, &[transient(&frame, side)])

@@ -336,7 +336,8 @@ impl ExecutionSession {
             self.camera_object,
             None,
             super::super::callback::CallbackSchedule::new(Default::default()),
-        );
+        )
+        .with_playback_motion_blur(self.playback_motion_blur);
         session.signal_timeline = self
             .signal_timeline
             .clone_for_runtime(session.runtime_identity());

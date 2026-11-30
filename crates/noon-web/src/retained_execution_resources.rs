@@ -1194,6 +1194,7 @@ mod tests {
                 transient_presentations: Vec::new(),
                 selection_overlay: None,
                 pointer_view: None,
+                playback_motion_blur: false,
             })
             .unwrap();
         let Some(noon_core::GeometryResource::VectorPath(source_path)) =
@@ -1546,6 +1547,7 @@ mod tests {
                     transient_presentations: Vec::new(),
                     selection_overlay: None,
                     pointer_view: None,
+                    playback_motion_blur: false,
                 })
                 .unwrap();
             assert_eq!(mirror.publication_context(), source_context);
@@ -1673,6 +1675,7 @@ mod tests {
                 transient_presentations: Vec::new(),
                 selection_overlay: None,
                 pointer_view: None,
+                playback_motion_blur: false,
             };
             mirror.apply_family(replacement).unwrap();
             assert_eq!(
@@ -1748,6 +1751,7 @@ mod tests {
                 transient_presentations: Vec::new(),
                 selection_overlay: None,
                 pointer_view: None,
+                playback_motion_blur: false,
             };
             mirror.apply_family(path_replacement).unwrap();
             assert_eq!(mirror.resources().geometry_count(), 0);
@@ -1811,6 +1815,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
         }
     }
 
@@ -2142,6 +2147,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
         };
         assert!(mirror.apply_family(invalid).is_err());
         assert_ne!(mirror.frame().unwrap().time, 2.0);
@@ -2189,6 +2195,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
         };
 
         assert!(mirror.apply_family(invalid).is_err());

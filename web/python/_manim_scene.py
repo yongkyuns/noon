@@ -848,6 +848,13 @@ def _canonical_scene_time(scene: _base.Scene) -> float:
     return float(_context(scene).authoredDuration())
 
 
+def _canonical_set_motion_blur(scene: _base.Scene, enabled: bool) -> _base.Scene:
+    if not isinstance(enabled, bool):
+        raise TypeError("motion blur must be a boolean")
+    engine_call(_context(scene).setMotionBlur, enabled, operation="Scene.set_motion_blur")
+    return scene
+
+
 def _canonical_next_section(scene: _base.Scene, name: str, section_type: object) -> _base.Scene:
     if not isinstance(name, str):
         raise TypeError("section name must be a string")

@@ -705,6 +705,10 @@ mod wasm {
                             .is_some_and(|row| row.content.composed_source().is_some())
                 });
             let pointer_view = delta.pointer_view;
+            let motion_blur = delta
+                .retained
+                .snapshot
+                .then_some(delta.playback_motion_blur);
             let resets_motion = delta.retained.snapshot || delta.retained.time < self.time();
             let mirror = &mut self.mirror;
             let preparer = &mut self.preparer;
@@ -791,6 +795,9 @@ mod wasm {
                             self.preparer.reset_publication_context();
                             self.renderer.reset_retained_effect_publication();
                         }
+                    }
+                    if let Some(enabled) = motion_blur {
+                        self.motion_blur = enabled;
                     }
                     if resets_motion {
                         self.renderer.reset_playback_motion_blur();
@@ -995,10 +1002,9 @@ mod wasm {
             self.video_frame_provider = Some(provider);
         }
 
-        #[wasm_bindgen(js_name = setPlaybackMotionBlur)]
-        pub fn set_playback_motion_blur(&mut self, enabled: bool) {
-            self.motion_blur = enabled;
-            self.renderer.reset_playback_motion_blur();
+        #[wasm_bindgen(js_name = playbackMotionBlurEnabled)]
+        pub fn playback_motion_blur_enabled(&self) -> bool {
+            self.motion_blur
         }
 
         #[wasm_bindgen(js_name = resetPlaybackMotionBlur)]
@@ -1030,6 +1036,7 @@ mod wasm {
                 return Ok(false);
             }
 
+            let authored_time = self.time();
             let Some(video_frames) = self.prepare_video_frames()? else {
                 return Ok(false);
             };
@@ -1317,6 +1324,7 @@ mod wasm {
                 &self.device,
                 &self.queue,
                 self.motion_blur.then(performance_now_ms),
+                authored_time,
             );
             let no_overlay = OverlayGpuState::default();
             let draw = self

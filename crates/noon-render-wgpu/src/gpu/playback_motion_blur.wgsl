@@ -46,6 +46,10 @@ fn estimate(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         let centered = vec2f(p) - 0.5 * vec2f(limit + vec2i(1));
         let hint = camera_motion.xy + centered * camera_motion.zw;
         if all(abs(hint) <= vec2f(64.0)) && dot(hint, hint) >= 1.0 {
+            let prior_center = vec2f(p) + hint;
+            if any(prior_center < vec2f(3.0)) || any(prior_center > vec2f(limit) - 3.0) {
+                return vec4f(vec2f(128.0 / 255.0), 0.0, 1.0);
+            }
             let camera_error = error_at(sample_color, p, vec2i(round(hint)), limit);
             if camera_error < 0.026 && camera_error + 0.012 < no_motion {
                 return vec4f((clamp(hint, vec2f(-20.0), vec2f(20.0)) + 128.0) / 255.0, 0.0, 1.0);

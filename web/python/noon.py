@@ -1640,6 +1640,10 @@ class Scene:
     def time(self) -> float:
         return _scene_operations()._canonical_scene_time(self)
 
+    def set_motion_blur(self, enabled: bool = True) -> Scene:
+        """Choose interactive motion blur before the scene starts playback."""
+        return _scene_operations()._canonical_set_motion_blur(self, enabled)
+
     def next_section(
         self, name: str = "", type: SectionType = SectionType.NORMAL
     ) -> Scene:

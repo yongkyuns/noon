@@ -281,6 +281,7 @@ pub struct RendererPublication<'a> {
     derived_display_objects: &'a [DerivedDisplayObject],
     object_indices: &'a dyn ObjectIndexLookup,
     primary_view: Option<noon_core::ObjectId>,
+    playback_motion_blur: bool,
     view_color_profiles: Option<&'a dyn ViewColorProfileLookup>,
     spatial_index: Option<&'a crate::ExecutionSpatialIndex>,
     viewer_indications: &'a [ViewerIndication],
@@ -290,6 +291,15 @@ pub struct RendererPublication<'a> {
 impl<'a> RendererPublication<'a> {
     /// Select the compiler-derived primary camera for this publication. The
     /// profile itself remains borrowed from the current execution revision.
+    pub fn with_playback_motion_blur(mut self, enabled: bool) -> Self {
+        self.playback_motion_blur = enabled;
+        self
+    }
+
+    pub const fn playback_motion_blur(&self) -> bool {
+        self.playback_motion_blur
+    }
+
     pub fn with_primary_view(mut self, camera: Option<noon_core::ObjectId>) -> Self {
         self.primary_view = camera;
         self
@@ -556,6 +566,7 @@ impl<'a> RendererPublication<'a> {
             derived_display_objects: &[],
             object_indices,
             primary_view: None,
+            playback_motion_blur: false,
             view_color_profiles: None,
             spatial_index: None,
             viewer_indications: &[],

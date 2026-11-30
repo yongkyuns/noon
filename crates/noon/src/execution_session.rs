@@ -897,6 +897,7 @@ pub struct ExecutionSession {
     signal_timeline: SignalTimelineSchedule,
     runtime: SceneInstance,
     camera_object: Option<ObjectId>,
+    playback_motion_blur: bool,
     next_activation_track_id: Option<u64>,
     last_native_event_sequence: Option<u64>,
     pointer_input: input::PointerInputState,
@@ -955,6 +956,7 @@ impl Clone for ExecutionSession {
                 .clone_for_runtime(runtime.runtime_identity()),
             runtime,
             camera_object: self.camera_object,
+            playback_motion_blur: self.playback_motion_blur,
             next_activation_track_id: self.next_activation_track_id,
             last_native_event_sequence: self.last_native_event_sequence,
             pointer_input: self.pointer_input.clone(),
@@ -1154,6 +1156,7 @@ impl ExecutionSession {
             signal_timeline,
             runtime,
             camera_object,
+            playback_motion_blur: false,
             next_activation_track_id,
             last_native_event_sequence: None,
             pointer_input: input::PointerInputState::default(),
@@ -1676,12 +1679,22 @@ impl ExecutionSession {
         self.runtime.painter_order()
     }
 
+    pub(crate) fn with_playback_motion_blur(mut self, enabled: bool) -> Self {
+        self.playback_motion_blur = enabled;
+        self
+    }
+
+    pub const fn playback_motion_blur(&self) -> bool {
+        self.playback_motion_blur
+    }
+
     /// Borrow the stable frame/resources for fallible device preparation.
     /// Presentation changes and continuation receipts remain pending.
     pub fn resource_publication(&self) -> RendererPublication<'_> {
         self.runtime
             .resource_publication()
             .with_primary_view(self.camera_object)
+            .with_playback_motion_blur(self.playback_motion_blur)
     }
 
     fn prepare_renderer_publication(&mut self) -> (bool, bool) {
@@ -1714,7 +1727,9 @@ impl ExecutionSession {
         } else {
             self.runtime.take_renderer_publication()
         };
-        let publication = publication.with_primary_view(self.camera_object);
+        let publication = publication
+            .with_primary_view(self.camera_object)
+            .with_playback_motion_blur(self.playback_motion_blur);
         let publication = if prefix_queries {
             publication.with_spatial_index(&self.spatial_index)
         } else {
@@ -1736,6 +1751,7 @@ impl ExecutionSession {
     ) -> T {
         let (prefix_queries, expiring) = self.prepare_renderer_publication();
         let camera = self.camera_object;
+        let motion_blur = self.playback_motion_blur;
         let spatial_index = prefix_queries.then_some(&self.spatial_index);
         let occurrences = &self.derived_display_objects;
         self.runtime.with_viewer_renderer_publication(
@@ -1744,7 +1760,9 @@ impl ExecutionSession {
             previous,
             expiring,
             |publication| {
-                let publication = publication.with_primary_view(camera);
+                let publication = publication
+                    .with_primary_view(camera)
+                    .with_playback_motion_blur(motion_blur);
                 let publication = match spatial_index {
                     Some(index) => publication.with_spatial_index(index),
                     None => publication,

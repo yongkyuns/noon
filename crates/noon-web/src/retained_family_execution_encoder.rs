@@ -1152,6 +1152,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
         };
         let mut snapshot = wrap(
             base.encode_snapshot_with_context(

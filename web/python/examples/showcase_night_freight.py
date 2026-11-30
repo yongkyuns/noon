@@ -5,6 +5,7 @@ from noon import *
 
 class NightFreight(MovingCameraScene):
     def construct(self):
+        self.set_motion_blur(True)
         navy = color_from_hex("#101C2A")
         slate = color_from_hex("#2F4656")
         ice = color_from_hex("#8CE0CA")

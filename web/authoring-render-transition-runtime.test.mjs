@@ -1636,18 +1636,14 @@ test("playback shutter resets on the selected seek publication", async () => {
   const harness = createWorkerHarness([true], initial);
   const calls = [];
   Object.assign(harness.createdRenderer, {
-    setPlaybackMotionBlur(enabled) { calls.push(enabled); },
+    playbackMotionBlurEnabled() { return true; },
     resetPlaybackMotionBlur() { calls.push("reset"); },
     requestPlaybackRepaint() { calls.push("repaint"); },
     applyDeltaTransportJson(json) { calls.push(json); return true; },
   });
   harness.creation.resolve(harness.createdRenderer);
   await flushTasks();
-  await vm.runInContext(`handleMainMessage({
-    channel: "noon.render", protocolVersion: 1,
-    type: "playback_motion_blur", requestId: 8, enabled: true,
-  })`, harness.context);
-  assert.deepEqual(calls.splice(0), ["initial", true, "reset", "repaint"]);
+  assert.deepEqual(calls.splice(0), ["initial"]);
   vm.runInContext(`
     tryPresent();
     handleEngineMessage({type: "reset_playback_motion", publication: {session: 11, sequence: 2}});

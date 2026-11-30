@@ -105,7 +105,7 @@
       "category": "Motion design",
       "path": "python/examples/showcase_night_freight.py",
       "features": ["motion blur", "moving camera", "camera tracking"],
-      "duration": 5.65, "thumbnail_time": 1.8, "loop": false, "motion_blur": true,
+      "duration": 5.65, "thumbnail_time": 1.8, "loop": false,
       "thumbnail": "thumbnails/showcase/showcase-night-freight.png",
       "thumbnail_alt": "An amber train behind a foreground pillar at a dark teal station",
       "still_intervals": [[0, 0.75], [1.4, 2.2], [2.85, 3.6], [4.45, 5.65]],

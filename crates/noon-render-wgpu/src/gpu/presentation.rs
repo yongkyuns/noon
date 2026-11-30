@@ -133,6 +133,7 @@ impl PresentationBridge {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         now_ms: Option<f64>,
+        authored_time: f64,
         camera: Camera2D,
     ) {
         let Some(now_ms) = now_ms.filter(|_| {
@@ -158,7 +159,7 @@ impl PresentationBridge {
             ));
         }
         if let Some(blur) = &mut self.motion_blur {
-            blur.begin_frame(queue, now_ms, camera);
+            blur.begin_frame(queue, now_ms, authored_time, camera);
         }
     }
 

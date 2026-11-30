@@ -629,10 +629,6 @@ export class ExecutionWorkerClient {
     return this.#audioCommand("resume", {}, unlocked);
   }
 
-  async setPlaybackMotionBlur(enabled) {
-    await this.#requestRender("playback_motion_blur", { enabled });
-  }
-
   async seek(timeSeconds) {
     // A prepared source has an open future. Its Rust reader alone validates
     // readiness; the bootstrap segment horizon is not a playback duration.

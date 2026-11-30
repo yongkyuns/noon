@@ -211,6 +211,9 @@ impl RetainedFamilyExecutionObjectState {
 pub struct RetainedFamilyExecutionDeltaEnvelope {
     #[serde(flatten)]
     pub retained: RetainedExecutionDeltaEnvelope,
+    /// Scene-authored playback setting. Full snapshots carry it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub playback_motion_blur: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub family_states: Vec<RetainedFamilyExecutionObjectState>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -252,6 +255,7 @@ impl RetainedFamilyExecutionDeltaEnvelope {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
             retained,
         };
         envelope.validate()?;
@@ -288,6 +292,7 @@ impl RetainedFamilyExecutionDeltaEnvelope {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
             retained,
         };
         envelope.validate()?;
@@ -314,6 +319,7 @@ impl RetainedFamilyExecutionDeltaEnvelope {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
             retained,
         };
         envelope.validate()?;
@@ -353,6 +359,7 @@ impl RetainedFamilyExecutionDeltaEnvelope {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
             retained,
         };
         envelope.validate()?;
@@ -1279,6 +1286,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
         };
         let mut installed = InstalledRetainedFamilyExecutionState::default();
         installed
@@ -1305,6 +1313,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
         };
         assert_eq!(
             installed
@@ -1340,6 +1349,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
         };
         installed
             .apply(&appended, &retained_frame, &TextResourceArena::new())
@@ -1379,6 +1389,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
         };
         let index_lookups = Cell::new(0);
         let object_lookups = Cell::new(0);
@@ -1440,6 +1451,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
         };
 
         assert!(installed
@@ -1470,6 +1482,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
         };
         let mut installed = InstalledRetainedFamilyExecutionState::default();
         installed
@@ -1483,6 +1496,7 @@ mod tests {
                     transient_presentations: Vec::new(),
                     selection_overlay: None,
                     pointer_view: None,
+                    playback_motion_blur: false,
                 },
                 &frame(),
                 &TextResourceArena::new(),
@@ -1521,6 +1535,7 @@ mod tests {
             transient_presentations: Vec::new(),
             selection_overlay: None,
             pointer_view: None,
+            playback_motion_blur: false,
         };
         assert_eq!(
             installed

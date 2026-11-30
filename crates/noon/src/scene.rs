@@ -158,6 +158,7 @@ pub struct Scene {
     root: SemanticNodeId,
     cursor: f64,
     sections: Vec<SceneSection>,
+    playback_motion_blur: bool,
     execution: Option<ExecutionSession>,
     // Source generations advance even when declarations are unchanged. Keep
     // the watermark with the scene owner so replacing a reconciler cannot
@@ -191,6 +192,7 @@ impl Scene {
             root: *root,
             cursor: 0.0,
             sections: Vec::new(),
+            playback_motion_blur: false,
             execution: None,
             source_generation: None,
         }
@@ -247,6 +249,16 @@ impl Scene {
             crate::arrow_authoring::publish_arrow_options(options, store, publish)
         })?;
         crate::ManimArrow::from_committed(Rc::clone(&self.store), committed)
+    }
+
+    /// Choose the scene's interactive SDR motion blur before the first play or wait.
+    /// The setting follows this scene into native and browser playback.
+    pub fn set_motion_blur(&mut self, enabled: bool) -> Result<(), &'static str> {
+        if self.execution.is_some() || self.time() > 0.0 {
+            return Err("set motion blur before starting scene playback");
+        }
+        self.playback_motion_blur = enabled;
+        Ok(())
     }
 
     pub fn root(&self) -> SemanticNodeId {
@@ -931,6 +943,7 @@ impl Scene {
         &self,
     ) -> Result<ExecutionSession, noon_compile::SemanticExecutionLoweringError> {
         ExecutionSession::from_semantic_root(&self.store.borrow(), self.root)
+            .map(|session| session.with_playback_motion_blur(self.playback_motion_blur))
     }
 
     #[cfg(test)]
@@ -955,6 +968,7 @@ impl Scene {
             animation_root.node_id(),
             origin,
         )
+        .map(|session| session.with_playback_motion_blur(self.playback_motion_blur))
         .map_err(|error| error.to_string())
     }
 

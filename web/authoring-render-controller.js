@@ -68,7 +68,6 @@ export function createAuthoringRenderController(host) {
   let sharedReader = null;
   let transferableReceiver = null;
   let renderer = null;
-  let playbackMotionBlur = false;
   let motionResetPublication = null;
   // Opaque owned GPU leases only; semantic publication stays in the author worker.
   let effectPreparation = null;
@@ -180,15 +179,6 @@ export function createAuthoringRenderController(host) {
         case "resize":
           resize(message);
           return;
-        case "playback_motion_blur": {
-          if (typeof message.enabled !== "boolean") throw new TypeError("invalid playback motion blur setting");
-          const wasEnabled = playbackMotionBlur;
-          playbackMotionBlur = message.enabled;
-          renderer?.setPlaybackMotionBlur(playbackMotionBlur);
-          if (wasEnabled !== playbackMotionBlur && renderer !== null) refreshSharpPlayback();
-          respond(message.requestId, { type: "playback_motion_blur" });
-          return;
-        }
         case "capture_export_frame": {
           if (renderer === null || needsPresent ||
               !samePublication(lastPresentedPublication, message.publication ?? null)) {
@@ -605,7 +595,7 @@ export function createAuthoringRenderController(host) {
       return;
     }
     if (message.type === "reset_playback_motion") {
-      if (playbackMotionBlur) {
+      if (renderer?.playbackMotionBlurEnabled?.() === true) {
         motionResetPublication = message.publication;
         if (motionResetPublication === null ||
             samePublication(motionResetPublication, lastPresentedPublication)) {
@@ -825,7 +815,6 @@ export function createAuthoringRenderController(host) {
         return;
       }
       renderer = createdRenderer;
-      if (playbackMotionBlur) renderer.setPlaybackMotionBlur(true);
       if (video !== null) renderer.setVideoFrameProvider((...args) => video.request(...args));
       lastDeltaApplyMs = null;
       lastRendererCallMs = null;

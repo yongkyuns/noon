@@ -6,6 +6,9 @@ use super::Camera2D;
 const FLOW_SCALE: u32 = 6;
 const TARGET_BUDGET: u64 = 36 * 1024 * 1024;
 const HISTORY_MAX_GAP_MS: f64 = 80.0;
+// The shader can reproject camera motion only within this displacement.
+const MAX_CAMERA_HISTORY_SHIFT: f32 = 64.0;
+const MAX_ZOOM_STEP: f32 = 0.16;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 #[derive(Debug)]
@@ -20,7 +23,7 @@ pub(super) struct PlaybackMotionBlur {
     flow_bindings: [wgpu::BindGroup; 2],
     blur_bindings: [wgpu::BindGroup; 2],
     current: usize,
-    history: Option<(f64, Camera2D)>,
+    history: Option<(f64, f64, Camera2D)>,
     use_history: bool,
 }
 
@@ -163,27 +166,45 @@ impl PlaybackMotionBlur {
         self.use_history = false;
     }
 
-    pub(super) fn begin_frame(&mut self, queue: &wgpu::Queue, now_ms: f64, camera: Camera2D) {
+    pub(super) fn begin_frame(
+        &mut self,
+        queue: &wgpu::Queue,
+        now_ms: f64,
+        authored_time: f64,
+        camera: Camera2D,
+    ) {
         self.current = 1 - self.current;
-        let preceding = self
-            .history
-            .replace((now_ms, camera))
-            .filter(|(prev, _)| now_ms > *prev && now_ms - *prev <= HISTORY_MAX_GAP_MS);
-        self.use_history = preceding.is_some();
-        if let Some((_, previous)) = preceding {
-            let motion = [
-                (camera.center.x - previous.center.x) * self.size[0] as f32 / previous.world_size.x,
-                (previous.center.y - camera.center.y) * self.size[1] as f32 / previous.world_size.y,
-                camera.world_size.x / previous.world_size.x - 1.0,
-                camera.world_size.y / previous.world_size.y - 1.0,
-            ];
-            let motion = if motion.iter().all(|x| x.is_finite()) {
-                motion
-            } else {
-                [0.0; 4]
-            };
-            queue.write_buffer(&self.camera_motion, 0, bytemuck::bytes_of(&motion));
+        self.use_history = false;
+        let Some((prev_ms, prev_time, previous)) =
+            self.history.replace((now_ms, authored_time, camera))
+        else {
+            return;
+        };
+        if now_ms <= prev_ms || now_ms - prev_ms > HISTORY_MAX_GAP_MS || authored_time < prev_time {
+            return;
         }
+        let motion = [
+            (camera.center.x - previous.center.x) * self.size[0] as f32 / previous.world_size.x,
+            (previous.center.y - camera.center.y) * self.size[1] as f32 / previous.world_size.y,
+            camera.world_size.x / previous.world_size.x - 1.0,
+            camera.world_size.y / previous.world_size.y - 1.0,
+        ];
+        let zoomed = camera.world_size != previous.world_size;
+        // A zoom at a still authored time is a viewer magnification of the
+        // same picture. A large zoom or pan may expose an unrelated picture.
+        // In both cases the next sharp render is the new history anchor.
+        if (zoomed && authored_time == prev_time)
+            || !motion.iter().all(|value| value.is_finite())
+            || motion[2].abs().max(motion[3].abs()) > MAX_ZOOM_STEP
+            || (0..2).any(|i| {
+                motion[i].abs() + motion[i + 2].abs() * self.size[i] as f32 * 0.5
+                    > MAX_CAMERA_HISTORY_SHIFT
+            })
+        {
+            return;
+        }
+        self.use_history = true;
+        queue.write_buffer(&self.camera_motion, 0, bytemuck::bytes_of(&motion));
     }
 
     pub(super) fn scene_view(&self) -> &wgpu::TextureView {
@@ -342,8 +363,8 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let render_with_camera = |blur: &mut PlaybackMotionBlur, ms, left, camera| {
-            blur.begin_frame(&queue, ms, camera);
+        let render_with_camera = |blur: &mut PlaybackMotionBlur, ms, time, left, camera| {
+            blur.begin_frame(&queue, ms, time, camera);
             let texture = blur.scene_view().texture();
             queue.write_texture(
                 texture.as_image_copy(),
@@ -361,7 +382,7 @@ mod tests {
             crate::gpu::test_read_hdr(&device, &queue, view.texture())
         };
         let render = |blur: &mut PlaybackMotionBlur, ms, left| {
-            render_with_camera(blur, ms, left, Camera2D::DEFAULT)
+            render_with_camera(blur, ms, ms / 1000.0, left, Camera2D::DEFAULT)
         };
         assert_eq!(render(&mut blur, 0.0, 30), picture(30));
         let moving = render(&mut blur, 16.0, 41);
@@ -386,12 +407,25 @@ mod tests {
             Camera2D::DEFAULT.world_size,
         )
         .unwrap();
-        let camera_motion = render_with_camera(&mut blur, 216.0, 47, pan);
+        let camera_motion = render_with_camera(&mut blur, 216.0, 0.216, 47, pan);
         let row_start = (36 * size[0]) as usize;
         let row = &camera_motion.as_chunks::<4>().0[row_start..row_start + size[0] as usize];
         assert!(
             row[41..47].iter().any(|p| p[0] > 0 && p[0] < 255),
             "effective camera motion must blur beyond the local search range"
+        );
+
+        let inspected = Camera2D::new(pan.center, pan.world_size * 0.90).unwrap();
+        assert_eq!(
+            render_with_camera(&mut blur, 225.0, 0.216, 55, inspected),
+            picture(55),
+            "zooming a still authored frame copies the sharp picture"
+        );
+        let jump = Camera2D::new(pan.center, pan.world_size * 0.16).unwrap();
+        assert_eq!(
+            render_with_camera(&mut blur, 241.0, 0.241, 21, jump),
+            picture(21),
+            "a large zoom discontinues the history even during authored playback"
         );
     }
 }
