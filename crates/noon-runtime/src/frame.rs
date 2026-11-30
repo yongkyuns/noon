@@ -164,7 +164,12 @@ impl FrameState {
 
     /// Renderer eligibility leaves semantic/runtime presence and bounds intact.
     pub fn is_drawable(&self, object_index: usize) -> bool {
-        self.is_present(object_index) && self.objects[object_index].draw_enabled
+        self.is_present(object_index)
+            && self.objects[object_index].draw_enabled
+            && !matches!(
+                self.render_geometries[object_index].as_deref(),
+                Some(GeometryRef::MeshMorph(pair)) if pair.is_surface_reveal() && self.morph(object_index) == 0.0
+            )
     }
 
     pub fn appearance(&self, object_index: usize) -> f32 {

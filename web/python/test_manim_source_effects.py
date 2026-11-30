@@ -35,12 +35,12 @@ class SourceEffectsTests(unittest.TestCase):
                                  {"admitted": True, "reason": None})
 
     def test_surface_animations_prepare_with_a_closed_sampler(self):
-        for name in ("surface_deformation.py", "surface_create.py"):
+        for name, keyword in (("surface_deformation.py", "point_lit="), ("surface_create.py", "resolution=")):
             with self.subTest(demo=name):
                 source = Path(__file__).with_name("examples").joinpath(name).read_text()
                 self.assertTrue(source_execution_proof(source)["admitted"])
                 self.assertFalse(source_execution_proof(source.replace("u * v", "deformation(u, v)"))["admitted"])
-                self.assertFalse(source_execution_proof(source.replace("point_lit=", "point_lit=external() or "))["admitted"])
+                self.assertFalse(source_execution_proof(source.replace(keyword, keyword + "external() or "))["admitted"])
 
     def test_value_colored_surface_prepares_only_for_a_closed_sampler_and_scale(self):
         source = Path(__file__).with_name("examples").joinpath("surface_relief.py").read_text()

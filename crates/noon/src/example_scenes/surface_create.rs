@@ -1,16 +1,21 @@
 //! A lit saddle revealed along its U coordinate as the camera orbits a foreground panel.
 use crate::{
     AnimationCompositionRequest as Animation, AnimationOptions, Color, ContinuationEffects,
-    ContinuationScene, ContinuationStep, LiveContinuation, LiveProgram, MeshOptions, Mobject,
+    ContinuationScene, ContinuationStep, LiveContinuation, LiveProgram, Mobject, MobjectFamily,
     RateFunction, Scene, ScriptError, SemanticAnimationCompositionKind, SemanticSpatialMaterial,
-    SemanticVec3, SemanticWorldTransform3D, StyleUpdate, SurfaceSample, UvSurfacePlan,
+    SemanticVec3, SemanticWorldTransform3D, StyleUpdate, SurfaceOptions, UvSurfacePlan,
 };
 use noon_core::ManimCamera3DProfile;
+
+pub(super) enum CreateTargets {
+    Objects(Vec<Mobject>),
+    Surface(MobjectFamily),
+}
 
 pub struct CreateOrbit {
     camera: Mobject,
     endpoint: ManimCamera3DProfile,
-    targets: Vec<Mobject>,
+    targets: CreateTargets,
     step: u8,
 }
 impl CreateOrbit {
@@ -18,7 +23,7 @@ impl CreateOrbit {
         scene: Scene,
         camera: Mobject,
         endpoint: ManimCamera3DProfile,
-        targets: Vec<Mobject>,
+        targets: CreateTargets,
     ) -> Result<LiveProgram<Self>, ScriptError> {
         Ok(scene.into_live_program(Self {
             camera,
@@ -40,11 +45,18 @@ impl LiveContinuation for CreateOrbit {
                     profile: self.endpoint,
                     options,
                 }];
-                children.extend(
-                    self.targets
-                        .iter()
-                        .map(|target| Animation::Create { target, options }),
-                );
+                match &self.targets {
+                    CreateTargets::Objects(objects) => children.extend(
+                        objects
+                            .iter()
+                            .map(|target| Animation::Create { target, options }),
+                    ),
+                    CreateTargets::Surface(target) => children.push(Animation::FamilyReveal {
+                        target,
+                        reverse: false,
+                        options: options.rate_func(RateFunction::Linear),
+                    }),
+                }
                 scene.live().declare_and_activate_composition(
                     &Animation::Composition {
                         kind: SemanticAnimationCompositionKind::Parallel,
@@ -74,15 +86,16 @@ pub fn program() -> Result<LiveProgram<CreateOrbit>, ScriptError> {
         frame_center: SemanticVec3::ZERO,
     };
     let camera = scene.camera_3d_profile(start, 0.1, 100.)?;
-    let mesh = UvSurfacePlan::new([-2.4, 2.4], [-1.45, 1.45], [16, 10])
-        .and_then(|p| {
-            p.sample(|u, v| SurfaceSample::position(SemanticVec3::new(u, v, 0.42 * u * v)))
-        })
-        .and_then(|grid| grid.into_mesh_resource())
+    let grid = UvSurfacePlan::new([-2.4, 2.4], [-1.45, 1.45], [16, 10])
+        .and_then(|p| p.sample_cairo(|u, v| SemanticVec3::new(u, v, 0.42 * u * v)))
         .expect("finite saddle");
-    let mut options = MeshOptions::new(mesh).with_material(SemanticSpatialMaterial::PointLit);
-    options.style.fill = Some(noon_core::SemanticPaint::Solid(Color::BLUE_D));
-    let surface = scene.mesh(options)?;
+    let surface = scene.surface_cairo_family(
+        grid,
+        SurfaceOptions {
+            material: SemanticSpatialMaterial::CairoSurface,
+            ..SurfaceOptions::default()
+        },
+    )?;
     let light = scene.point_light_3d(SemanticVec3::new(-3., -4., 5.), Color::WHITE, 0.72)?;
     scene.add(&light)?;
     let panel = scene.rectangle(0.72, 1.5)?;
@@ -111,7 +124,7 @@ pub fn program() -> Result<LiveProgram<CreateOrbit>, ScriptError> {
             theta: -0.8,
             ..start
         },
-        vec![surface],
+        CreateTargets::Surface(surface.into_family()),
     )
 }
 
@@ -124,25 +137,42 @@ fn orbit_and_surface_reveal_seek_together() {
     assert_eq!(player.end_time(), Some(3.));
     let frame = |p: &crate::PlaybackProgram<_>| p.session().unwrap().frame().clone();
     let start = frame(&player);
-    let surface = start
+    let cells = start
         .objects
         .iter()
-        .position(|o| {
+        .enumerate()
+        .filter_map(|(i, o)| {
             o.spatial
                 .as_deref()
-                .is_some_and(|s| s.draw_kind == noon_compile::CompiledSpatialDrawKind::SurfaceGrid)
+                .is_some_and(|s| s.material == SemanticSpatialMaterial::CairoSurface)
+                .then_some(i)
         })
-        .unwrap();
+        .collect::<Vec<_>>();
+    assert_eq!(cells.len(), 160);
+    assert!(cells.iter().all(|&i| !start.is_drawable(i)));
     let camera =
         |f: &noon_runtime::FrameState| f.objects.iter().find_map(|o| o.camera_profile()).unwrap();
-    assert_eq!(start.reveal(surface), 0.);
-    player.advance_to(&mut callbacks, 1.3).unwrap();
+    // Halfway through U column 6, every V cell in that column shares one perimeter fraction.
+    let t = 2.6 * 6.5 / 16.;
+    player.advance_to(&mut callbacks, t).unwrap();
     let mid = frame(&player);
-    assert_eq!(mid.reveal(surface), 0.5);
-    assert_eq!(mid.objects[surface].content, start.objects[surface].content);
+    for (column, row) in cells.as_chunks::<10>().0.iter().enumerate() {
+        for &i in row {
+            assert_eq!(
+                mid.is_drawable(i),
+                column <= 6,
+                "column {column} object {i}, morph {}",
+                mid.morph(i)
+            );
+            if column == 6 {
+                assert!((mid.morph(i) - 0.5).abs() < 1e-5);
+            }
+        }
+    }
     assert_ne!(camera(&mid), camera(&start));
     player.advance_to(&mut callbacks, 3.).unwrap();
-    assert_eq!(frame(&player).reveal(surface), 1.);
-    player.seek(1.3).unwrap();
+    let end = frame(&player);
+    assert!(cells.iter().all(|&i| end.is_drawable(i)));
+    player.seek(t).unwrap();
     assert_eq!(frame(&player), mid);
 }

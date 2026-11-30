@@ -9,6 +9,8 @@ pub type MeshMorphVertex = [[[f32; 3]; 2]; 2];
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "MorphData")]
 pub struct MeshMorph {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    surface_reveal: bool,
     #[serde(skip)]
     bounds: [super::MeshBounds3D; 2],
     vertices: Box<[MeshMorphVertex]>,
@@ -19,6 +21,8 @@ pub struct MeshMorph {
 
 #[derive(Deserialize)]
 struct MorphData {
+    #[serde(default)]
+    surface_reveal: bool,
     vertices: Box<[MeshMorphVertex]>,
     indices: Box<[u32]>,
     #[serde(default)]
@@ -50,6 +54,9 @@ impl TryFrom<MorphData> for MeshMorph {
                 .all(|v| v.is_finite())
         {
             return Err("invalid mesh morph endpoints or triangle indices");
+        }
+        if data.surface_reveal && data.cairo.is_none() {
+            return Err("a surface reveal requires a sampled Cairo cell");
         }
         if let Some(cells) = &data.cairo {
             if data.vertices.len() != 4
@@ -84,6 +91,7 @@ impl TryFrom<MorphData> for MeshMorph {
         });
         Ok(Self {
             bounds,
+            surface_reveal: data.surface_reveal,
             cairo: data.cairo,
             vertices: data.vertices,
             indices: data.indices,
@@ -132,12 +140,39 @@ impl MeshMorph {
             .zip(endpoint(target))
             .map(|(a, b)| Box::new([a, b]));
         MorphData {
+            surface_reveal: false,
             cairo,
             vertices,
             indices: source.indices().into(),
         }
         .try_into()
         .ok()
+    }
+
+    /// Open a sampled cell from its low-U edge. Both perimeter curves and the
+    /// fill fan use the same correspondence; shading stays on the authored surface.
+    pub fn surface_reveal(mesh: &MeshResource) -> Option<Self> {
+        let &[a, _, _, d] = mesh.positions() else {
+            return None;
+        };
+        let mut appearance = *mesh.cairo_appearance()?;
+        let left = appearance.boundary_controls?[3];
+        appearance.boundary_controls = Some([[a; 2], [left[1], left[0]], [d; 2], left]);
+        let start = MeshResource::new(
+            vec![a, a, d, d],
+            mesh.normals().map(<[_]>::to_vec),
+            mesh.indices().to_vec(),
+        )
+        .ok()?
+        .with_cairo_appearance(appearance)
+        .ok()?;
+        let mut pair = Self::between(&start, mesh)?;
+        pair.surface_reveal = true;
+        Some(pair)
+    }
+
+    pub fn is_surface_reveal(&self) -> bool {
+        self.surface_reveal
     }
 
     /// Local triangle position at the displayed morph sample.
