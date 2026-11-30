@@ -213,24 +213,22 @@ Transform semantics are authored in Rust and lowered into renderer-independent e
 
 `node scripts/manim-typst-authoring-smoke.mjs` qualifies native Text, multiline text, Rust-owned layout, Typst/MathTypst font scaling, and mixed painter order through shared execution and actual glyph rendering. Its optional `NOON_TEXT_AUTHORING_REPORT` contains read-only runtime observations; the harness does not export an authored scene document.
 
-## Circular masks
+## Geometric clipping
 
-`CircleMask(radius, center=(x, y))` clips painted coverage in scene coordinates.
-Set `inverted=True` to cut a hole. `feather` sets the soft edge in scene units.
-Attach the mask to one object or use `scope="composed"` to mask the rendered
-group as a unit. Nest the groups to combine masks on the retained timeline.
+Attach `Clip(source)` to an object or use `scope="composed"` to clip a group
+as a unit. A mounted circle or rectangle supplies the coverage independently
+of its fill and stroke. Set `inverted=True` to cut a hole.
 
 ```python
-hole = CircleMask(0.8, center=(-1, 0), inverted=True)
-center = hole.parameter("center")
-window = VGroup(waves)
-window.add_effect(CircleMask(2.5), name="window", scope="composed")
-waves.add_effect(hole, name="hole", scope="composed")
-self.add(window)
-self.play(waves.animate.set_effect("hole", parameters={center: (1, 0)}))
+moon = Circle(radius=0.8, stroke_width=0).shift(LEFT)
+bands = VGroup(waves)
+self.add(bands, moon)
+bands.add_effect(Clip(moon, inverted=True), name="hole", scope="composed")
+self.play(moon.animate.shift(2 * RIGHT))
 ```
 
-Center, radius and feather use the ordinary effect tracks. See
+Ordinary object animation drives the clip on the retained timeline. Nest
+group scopes to apply multiple clips. See
 [Night Tide](python/examples/showcase_night_tide.py) for a complete scene.
 
 ## Video objects

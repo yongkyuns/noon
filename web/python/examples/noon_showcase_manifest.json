@@ -82,7 +82,7 @@
       "id": "showcase-night-tide",
       "title": "Night Tide",
       "lesson": "Bands of color drift inside a circular window as a moving cutout reveals the ink-blue sky beneath.",
-      "primary_feature": "animated-alpha-mattes",
+      "primary_feature": "animated-geometric-clipping",
       "category": "Motion design",
       "path": "python/examples/showcase_night_tide.py",
       "features": ["object-driven clipping", "subtractive compositing", "editable vector paths", "seamless loop"],
