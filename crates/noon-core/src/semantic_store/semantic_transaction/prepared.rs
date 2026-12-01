@@ -1941,9 +1941,6 @@ impl<'a> PreparedSemanticMutationTransaction<'a> {
                                 SemanticTransactionGraphEdgeDependency::Line => {
                                     SemanticGraphEdgeDependency::Line
                                 }
-                                SemanticTransactionGraphEdgeDependency::AnchoredLine(anchors) => {
-                                    SemanticGraphEdgeDependency::AnchoredLine(anchors)
-                                }
                                 SemanticTransactionGraphEdgeDependency::Arrow {
                                     end_tip,
                                     start_tip,
@@ -1961,6 +1958,7 @@ impl<'a> PreparedSemanticMutationTransaction<'a> {
                                 resolve_node_ref(edge.line(), &committed_nodes),
                                 dependency,
                             )
+                            .with_anchors(edge.anchors())
                         })
                         .collect();
                     let graph = SemanticGraphDeclaration::from_resolved(

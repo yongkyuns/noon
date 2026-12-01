@@ -983,14 +983,20 @@ fn an_anchored_line_follows_live_affine_edits_and_copies_its_anchors() {
     scene.set_translation(&right, 3.0, 0.0).unwrap();
     let before = scene.revision();
     assert!(scene
-        .connect_line(&left, &left, (1.0, 0.0), (0.0, 0.0))
+        .connect(&left, &left, (1.0, 0.0), (0.0, 0.0), ConnectionKind::Line)
         .is_err());
     assert!(scene
-        .connect_line(&left, &right, (f64::NAN, 0.0), (0.0, 0.0))
+        .connect(
+            &left,
+            &right,
+            (f64::NAN, 0.0),
+            (0.0, 0.0),
+            ConnectionKind::Line
+        )
         .is_err());
     assert_eq!(scene.revision(), before);
     let family = scene
-        .connect_line(&left, &right, (1.0, 0.0), (-1.0, 0.0))
+        .connect(&left, &right, (1.0, 0.0), (-1.0, 0.0), ConnectionKind::Line)
         .unwrap();
 
     let line_for = |family: &MobjectFamily| {
@@ -1049,4 +1055,72 @@ fn an_anchored_line_follows_live_affine_edits_and_copies_its_anchors() {
     assert!((halfway.start.0 + 1.0).abs() < 1e-6);
     assert!((halfway.start.1 - 1.0).abs() < 1e-6);
     assert!((halfway.end.1 + 1.0).abs() < 1e-6);
+}
+
+#[test]
+fn attached_arrow_tip_follows_the_end_anchor_on_live_admission_and_resize() {
+    use noon_core::{GeometryRef, PathCommand};
+
+    let mut scene = Scene::new();
+    let start = scene.rectangle(2.0, 1.0).unwrap();
+    let end = scene.rectangle(2.0, 1.0).unwrap();
+    scene.set_translation(&start, -3.0, 0.0).unwrap();
+    scene.set_translation(&end, 3.0, 0.0).unwrap();
+    scene.add_many(&[(&start).into(), (&end).into()]).unwrap();
+    let mut running = scene.into_execution().unwrap();
+
+    let connection = running
+        .scene_mut()
+        .connect(
+            &start,
+            &end,
+            (1.0, 0.0),
+            (-1.0, 0.25),
+            ConnectionKind::Arrow,
+        )
+        .unwrap();
+    let store = std::rc::Rc::clone(running.scene().integration_store());
+    let tip = {
+        let store = store.borrow();
+        let graph = store
+            .semantic_graph_declaration(connection.node_id())
+            .unwrap()
+            .unwrap();
+        let binding = graph.edges().next().unwrap().1;
+        let noon_core::SemanticGraphEdgeDependency::Arrow { end_tip, .. } = binding.dependency()
+        else {
+            panic!("connection did not use a shared Arrow");
+        };
+        end_tip
+    };
+    running
+        .scene_mut()
+        .add_many(&[(&connection).into()])
+        .unwrap();
+    let check_tip = |running: &crate::SceneExecution, x: f32, y: f32| {
+        let store = store.borrow();
+        let observed = running
+            .session()
+            .effective_semantic_object(&store, tip)
+            .unwrap();
+        let Some(GeometryRef::VectorPath(path)) = observed.render_geometry else {
+            panic!("expected the retained Arrow tip basis");
+        };
+        let PathCommand::MoveTo { to: apex } = path.commands()[0] else {
+            panic!("Arrow tip basis must start at its apex");
+        };
+        let point = observed.render_transform.unwrap().transform_point(apex);
+        assert!(
+            (point.x - x).abs() < 1e-6 && (point.y - y).abs() < 1e-6,
+            "{point:?}"
+        );
+    };
+    check_tip(&running, 2.0, 0.25);
+
+    running.scene_mut().set_scale(&end, 0.5, 1.5).unwrap();
+    running
+        .scene_mut()
+        .set_rotation(&end, std::f64::consts::FRAC_PI_2)
+        .unwrap();
+    check_tip(&running, 2.625, -0.5);
 }

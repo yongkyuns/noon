@@ -36,7 +36,7 @@ const expectedJavascriptSurface = [
   "freshFiniteSourceDuration(",
   "finiteSourceProbeJson(",
   "seekSectionDeltaJson(",
-  "connectLine(",
+  "connect(",
   "declareValue(",
   "beginFiniteExportJson(",
   "finiteExportStatusJson(",

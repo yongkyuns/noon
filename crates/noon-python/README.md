@@ -95,12 +95,12 @@ blur where moving edges uncover the background.
 
 ### Attached connectors
 
-Use `scene.connect_line(start, end, start_anchor=(x, y), end_anchor=(x, y))`
-to connect two planar shapes at local points. Add the returned group to enroll
-the connection. It contains the single-Line family first, then both original
-shapes. A local point at half the width of a centered rectangle stays on that
-edge as the rectangle translates, scales, or rotates. If the geometry itself
-changes, choose local coordinates for the new shape.
+Use `scene.connect(start, end, start_anchor=(x, y), end_anchor=(x, y))`
+to connect two planar shapes at local points. The default is a line.
+Pass `kind="arrow"` to put an arrow tip at the end anchor. Add the returned group
+to enroll the connection. Its first child is the connector family, followed by
+both original shapes. A local point at half the width of a centered rectangle
+stays on that edge as the rectangle translates, scales, or rotates.
 
 Use a normal VGroup to move a card and its label together. See the
 [queue and worker example](examples/anchored_connectors.py).

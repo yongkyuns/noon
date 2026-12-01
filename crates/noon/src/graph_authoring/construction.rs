@@ -1,8 +1,8 @@
 //! Graph input planning and one Scene-owned publication. No graph runtime.
 
 use super::{
-    GraphAuthoringError, GraphEdge, GraphEdgeEntry, GraphEdgeMobject, GraphEndpoint, GraphOptions,
-    GraphTopology, GraphVertexEntry, GraphVertexId, RetainedGraph,
+    ConnectionKind, GraphAuthoringError, GraphEdge, GraphEdgeEntry, GraphEdgeId, GraphEdgeMobject,
+    GraphEndpoint, GraphOptions, GraphTopology, GraphVertexEntry, GraphVertexId, RetainedGraph,
 };
 use crate::{
     arrow_authoring::{resolve_staged_arrow, stage_prepared_arrow, PreparedArrow, StagedArrow},
@@ -10,8 +10,9 @@ use crate::{
     Scene,
 };
 use noon_core::{
-    SemanticLocalNodeToken, SemanticMutationTransaction, SemanticNodeCreation, SemanticObjectState,
-    SemanticTransactionGraphDeclaration, SemanticTransactionGraphEdgeBinding,
+    GeometryResourceHandle, SemanticLocalNodeToken, SemanticMutationTransaction,
+    SemanticNodeCreation, SemanticObjectState, SemanticTransactionGraphDeclaration,
+    SemanticTransactionGraphEdgeBinding, VectorPath,
 };
 use std::{collections::HashMap, hash::Hash, rc::Rc};
 
@@ -60,6 +61,94 @@ struct StagedEdge {
     geometry: StagedEdgeGeometry,
 }
 
+impl PlannedEdgeGeometry {
+    fn between(
+        kind: ConnectionKind,
+        start: (f64, f64),
+        end: (f64, f64),
+        options: &GraphOptions,
+    ) -> Result<Self, AuthoringError> {
+        match kind {
+            ConnectionKind::Line => line_options(start, end, options).map(Self::Line),
+            ConnectionKind::Arrow => arrow_options(start, end, options).map(Self::Arrow),
+        }
+    }
+
+    fn prepare(
+        self,
+        store: &mut noon_core::SemanticStore,
+    ) -> Result<PreparedEdgeGeometry, AuthoringError> {
+        match self {
+            Self::Line(options) => options.into_state(store).map(PreparedEdgeGeometry::Line),
+            Self::Arrow(options) => options.prepare(store).map(PreparedEdgeGeometry::Arrow),
+        }
+    }
+}
+
+impl PreparedEdgeGeometry {
+    fn tip_paths(&self) -> impl Iterator<Item = &VectorPath> {
+        match self {
+            Self::Line(_) => [None, None],
+            Self::Arrow(arrow) => [Some(&arrow.end_tip), arrow.start_tip.as_ref()],
+        }
+        .into_iter()
+        .flatten()
+    }
+
+    fn stage(
+        self,
+        transaction: &mut SemanticMutationTransaction,
+        handles: &mut impl Iterator<Item = GeometryResourceHandle>,
+    ) -> StagedEdgeGeometry {
+        match self {
+            Self::Line(state) => {
+                let line = transaction.create_node(SemanticNodeCreation::object(state));
+                let family = transaction.create_node(SemanticNodeCreation::family());
+                transaction.add_member(family, line);
+                StagedEdgeGeometry::Line { family, line }
+            }
+            Self::Arrow(arrow) => {
+                let end_tip = handles.next().expect("prepared end tip has a resource");
+                let start_tip = arrow
+                    .start_tip
+                    .as_ref()
+                    .map(|_| handles.next().expect("prepared start tip has a resource"));
+                StagedEdgeGeometry::Arrow(stage_prepared_arrow(
+                    transaction,
+                    &arrow,
+                    end_tip,
+                    start_tip,
+                ))
+            }
+        }
+    }
+}
+
+impl StagedEdgeGeometry {
+    fn family(&self) -> SemanticLocalNodeToken {
+        match self {
+            Self::Line { family, .. } => *family,
+            Self::Arrow(arrow) => arrow.family,
+        }
+    }
+
+    fn binding(&self, id: GraphEdgeId) -> SemanticTransactionGraphEdgeBinding {
+        match self {
+            Self::Line { family, line } => {
+                SemanticTransactionGraphEdgeBinding::new(id, (*family).into(), (*line).into())
+            }
+            Self::Arrow(arrow) => SemanticTransactionGraphEdgeBinding::new_arrow(
+                id,
+                arrow.family.into(),
+                arrow.shaft.into(),
+                arrow.end_tip.into(),
+                arrow.start_tip.map(Into::into),
+                arrow.endpoint_policy,
+            ),
+        }
+    }
+}
+
 pub(super) fn build_graph<K, V, E>(
     scene: &mut Scene,
     vertices: V,
@@ -93,6 +182,11 @@ where
         planned_vertices.push(PlannedVertex { key, id, options });
     }
 
+    let kind = if directed {
+        ConnectionKind::Arrow
+    } else {
+        ConnectionKind::Line
+    };
     let mut planned_edges = Vec::new();
     for (edge_index, (start_key, end_key)) in edges.into_iter().enumerate() {
         let start_index =
@@ -116,19 +210,12 @@ where
         }
         let id = topology.add_edge(start, end, directed)?;
         let edge = topology.edge(id).expect("new graph edge is present");
-        let geometry = if directed {
-            PlannedEdgeGeometry::Arrow(arrow_options(
-                positions[start_index],
-                positions[end_index],
-                &options,
-            )?)
-        } else {
-            PlannedEdgeGeometry::Line(line_options(
-                positions[start_index],
-                positions[end_index],
-                &options,
-            )?)
-        };
+        let geometry = PlannedEdgeGeometry::between(
+            kind,
+            positions[start_index],
+            positions[end_index],
+            &options,
+        )?;
         planned_edges.push(PlannedEdge { edge, geometry });
     }
 
@@ -142,68 +229,33 @@ where
             let edges = planned_edges
                 .into_iter()
                 .map(|edge| {
-                    let geometry = match edge.geometry {
-                        PlannedEdgeGeometry::Line(options) => {
-                            PreparedEdgeGeometry::Line(options.into_state(store)?)
-                        }
-                        PlannedEdgeGeometry::Arrow(options) => {
-                            PreparedEdgeGeometry::Arrow(options.prepare(store)?)
-                        }
-                    };
                     Ok(PreparedEdge {
                         edge: edge.edge,
-                        geometry,
+                        geometry: edge.geometry.prepare(store)?,
                     })
                 })
                 .collect::<Result<Vec<_>, AuthoringError>>()?;
 
-            let mut paths = Vec::new();
-            for edge in &edges {
-                if let PreparedEdgeGeometry::Arrow(arrow) = &edge.geometry {
-                    paths.push(arrow.end_tip.clone());
-                    if let Some(path) = &arrow.start_tip {
-                        paths.push(path.clone());
-                    }
-                }
-            }
+            let paths: Vec<_> = edges
+                .iter()
+                .flat_map(|edge| edge.geometry.tip_paths())
+                .cloned()
+                .collect();
             store.with_geometry_paths(paths, |store, handles| {
                 let mut transaction = SemanticMutationTransaction::new();
                 let root = transaction.create_node(SemanticNodeCreation::family());
                 let mut staged_edges = Vec::with_capacity(edges.len());
-                let mut handle_index = 0;
+                let mut handles = handles.iter().copied();
                 // Equal-priority vertex disks paint above their connecting leaves.
                 for edge in edges {
-                    let geometry = match edge.geometry {
-                        PreparedEdgeGeometry::Line(state) => {
-                            let line = transaction.create_node(SemanticNodeCreation::object(state));
-                            let family = transaction.create_node(SemanticNodeCreation::family());
-                            transaction
-                                .add_member(family, line)
-                                .add_member(root, family);
-                            StagedEdgeGeometry::Line { family, line }
-                        }
-                        PreparedEdgeGeometry::Arrow(arrow) => {
-                            let end_tip = handles[handle_index];
-                            handle_index += 1;
-                            let start_tip = if arrow.start_tip.is_some() {
-                                let handle = handles[handle_index];
-                                handle_index += 1;
-                                Some(handle)
-                            } else {
-                                None
-                            };
-                            let staged =
-                                stage_prepared_arrow(&mut transaction, &arrow, end_tip, start_tip);
-                            transaction.add_member(root, staged.family);
-                            StagedEdgeGeometry::Arrow(staged)
-                        }
-                    };
+                    let geometry = edge.geometry.stage(&mut transaction, &mut handles);
+                    transaction.add_member(root, geometry.family());
                     staged_edges.push(StagedEdge {
                         edge: edge.edge,
                         geometry,
                     });
                 }
-                debug_assert_eq!(handle_index, handles.len());
+                debug_assert!(handles.next().is_none());
 
                 let mut staged_vertices = Vec::with_capacity(vertices.len());
                 for (key, id, state) in vertices {
@@ -214,25 +266,9 @@ where
                 let graph_vertices = staged_vertices
                     .iter()
                     .map(|vertex| (vertex.id, vertex.node));
-                let graph_edges = staged_edges.iter().map(|edge| match &edge.geometry {
-                    StagedEdgeGeometry::Line { family, line } => {
-                        SemanticTransactionGraphEdgeBinding::new(
-                            edge.edge.id,
-                            (*family).into(),
-                            (*line).into(),
-                        )
-                    }
-                    StagedEdgeGeometry::Arrow(arrow) => {
-                        SemanticTransactionGraphEdgeBinding::new_arrow(
-                            edge.edge.id,
-                            arrow.family.into(),
-                            arrow.shaft.into(),
-                            arrow.end_tip.into(),
-                            arrow.start_tip.map(Into::into),
-                            arrow.endpoint_policy,
-                        )
-                    }
-                });
+                let graph_edges = staged_edges
+                    .iter()
+                    .map(|edge| edge.geometry.binding(edge.edge.id));
                 transaction.set_graph_declaration(
                     root,
                     SemanticTransactionGraphDeclaration::new(topology, graph_vertices, graph_edges),
@@ -364,18 +400,19 @@ pub(super) fn arrow_options(
 }
 
 impl Scene {
-    /// Construct a detached family containing a straight connector and two
+    /// Construct a detached family containing a line or arrow and two
     /// existing endpoint objects. Adding the family enrolls the relationship.
     ///
-    /// The first child is the connector's single-Line family, followed by the
-    /// original endpoint identities. Each anchor is expressed in its object's
-    /// local geometry coordinates and follows effective affine transforms.
-    pub fn connect_line(
+    /// The first child is the connector family, followed by the original
+    /// endpoint objects. Anchors use local geometry units and follow effective
+    /// affine transforms. An arrow's tip reaches the end anchor.
+    pub fn connect(
         &mut self,
         start: &Mobject,
         end: &Mobject,
         start_anchor: (f64, f64),
         end_anchor: (f64, f64),
+        kind: ConnectionKind,
     ) -> Result<MobjectFamily, GraphAuthoringError> {
         self.require_object(start)?;
         self.require_object(end)?;
@@ -399,6 +436,15 @@ impl Scene {
         let initial_point = |object, (x, y)| {
             let checked = crate::semantic_mobject::authoring_render_f64;
             let state = self.capture_mobject_state(object)?;
+            if matches!(
+                state.role(),
+                noon_core::SemanticObjectRole::ArrowStartTip
+                    | noon_core::SemanticObjectRole::ArrowEndTip
+            ) {
+                return Err(GraphAuthoringError::InvalidConnection(
+                    "an arrow tip cannot be an endpoint",
+                ));
+            }
             if state.content.geometry().is_none() {
                 return Err(GraphAuthoringError::InvalidConnection(
                     "endpoints must have planar geometry",
@@ -415,39 +461,39 @@ impl Scene {
         };
         let start_point = initial_point(start, start_anchor)?;
         let end_point = initial_point(end, end_anchor)?;
-        let line = line_options(start_point, end_point, &GraphOptions::default())?;
+        let options = GraphOptions {
+            directed_edge_buff: Some(0.0),
+            ..GraphOptions::default()
+        };
+        let geometry = PlannedEdgeGeometry::between(kind, start_point, end_point, &options)?;
         let mut topology = GraphTopology::new();
         let start_id = topology.add_vertex();
         let end_id = topology.add_vertex();
-        let edge = topology.add_edge(start_id, end_id, false)?;
-        let anchors = noon_core::SemanticGraphLineAnchors::new(start_anchor, end_anchor);
+        let edge = topology.add_edge(start_id, end_id, kind == ConnectionKind::Arrow)?;
+        let anchors = noon_core::SemanticGraphAnchors::new(start_anchor, end_anchor);
         let store = Rc::clone(self.integration_store());
         let root = self.with_semantic_publication(|store, publish| {
-            let line = line.into_state(store)?;
-            let mut tx = SemanticMutationTransaction::new();
-            let root = tx.create_node(SemanticNodeCreation::family());
-            let edge_family = tx.create_node(SemanticNodeCreation::family());
-            let line = tx.create_node(SemanticNodeCreation::object(line));
-            tx.add_member(edge_family, line)
-                .add_member(root, edge_family)
-                .add_member(root, start.node_id())
-                .add_member(root, end.node_id());
-            tx.set_graph_declaration(
-                root,
-                SemanticTransactionGraphDeclaration::new(
-                    topology,
-                    [(start_id, start.node_id()), (end_id, end.node_id())],
-                    [SemanticTransactionGraphEdgeBinding::new_anchored_line(
-                        edge,
-                        edge_family.into(),
-                        line.into(),
-                        anchors,
-                    )],
-                ),
-            );
-            publish(store, tx)?
-                .resolve(root)
-                .ok_or(AuthoringError::UnresolvedCreatedNode(root))
+            let geometry = geometry.prepare(store)?;
+            let paths: Vec<_> = geometry.tip_paths().cloned().collect();
+            store.with_geometry_paths(paths, |store, handles| {
+                let mut tx = SemanticMutationTransaction::new();
+                let root = tx.create_node(SemanticNodeCreation::family());
+                let staged = geometry.stage(&mut tx, &mut handles.iter().copied());
+                tx.add_member(root, staged.family())
+                    .add_member(root, start.node_id())
+                    .add_member(root, end.node_id());
+                tx.set_graph_declaration(
+                    root,
+                    SemanticTransactionGraphDeclaration::new(
+                        topology,
+                        [(start_id, start.node_id()), (end_id, end.node_id())],
+                        [staged.binding(edge).with_anchors(Some(anchors))],
+                    ),
+                );
+                publish(store, tx)?
+                    .resolve(root)
+                    .ok_or(AuthoringError::UnresolvedCreatedNode(root))
+            })
         })?;
         MobjectFamily::from_node(store, root).map_err(Into::into)
     }

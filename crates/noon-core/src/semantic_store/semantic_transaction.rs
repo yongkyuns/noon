@@ -4401,23 +4401,25 @@ fn validate_graph_declaration(
             .members_for_read(store, binding.family())
             .into_iter()
             .collect::<HashSet<_>>();
-        if let SemanticTransactionGraphEdgeDependency::AnchoredLine(anchors) = binding.dependency()
-        {
+        if !vertices_by_id.contains_key(&edge.start) || !vertices_by_id.contains_key(&edge.end) {
+            return Err(invalid(
+                "every graph edge endpoint must resolve through the declared vertex bindings",
+            ));
+        }
+        if let Some(anchors) = binding.anchors() {
             if !anchors.is_valid()
                 || [edge.start, edge.end].into_iter().any(|endpoint| {
                     object_state(vertices_by_id[&endpoint])
                         .is_none_or(|state| state.transform.as_planar().is_none())
                 })
             {
-                return Err(invalid("anchored Line endpoints must be finite and planar"));
+                return Err(invalid(
+                    "graph anchors must be finite and their endpoints planar",
+                ));
             }
         }
         match (edge.directed, binding.dependency()) {
-            (
-                false,
-                SemanticTransactionGraphEdgeDependency::Line
-                | SemanticTransactionGraphEdgeDependency::AnchoredLine(_),
-            ) => {
+            (false, SemanticTransactionGraphEdgeDependency::Line) => {
                 if edge_members.len() != 1 {
                     return Err(invalid(
                         "undirected graph edge family must contain exactly its designated Line",
@@ -4484,21 +4486,11 @@ fn validate_graph_declaration(
                     "undirected graph edges must use Line endpoint dependencies",
                 ));
             }
-            (
-                true,
-                SemanticTransactionGraphEdgeDependency::Line
-                | SemanticTransactionGraphEdgeDependency::AnchoredLine(_),
-            ) => {
+            (true, SemanticTransactionGraphEdgeDependency::Line) => {
                 return Err(invalid(
                     "directed graph edges must use shared Arrow endpoint dependencies",
                 ));
             }
-        }
-
-        if !vertices_by_id.contains_key(&edge.start) || !vertices_by_id.contains_key(&edge.end) {
-            return Err(invalid(
-                "every graph edge endpoint must resolve through the declared vertex bindings",
-            ));
         }
     }
     if edge_ids.len() != graph.topology().edges().count()

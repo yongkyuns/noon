@@ -12,7 +12,7 @@ use crate::{
 
 fn derived_rows(dependency: CompiledGraphEdgeDependency) -> impl Iterator<Item = u32> {
     let tips = match dependency.kind() {
-        CompiledGraphEdgeKind::Line | CompiledGraphEdgeKind::AnchoredLine(_) => [None, None],
+        CompiledGraphEdgeKind::Line => [None, None],
         CompiledGraphEdgeKind::Arrow {
             end_tip_index,
             start_tip_index,
@@ -56,9 +56,6 @@ impl CompiledScene {
         };
         let kind = match definition.kind {
             CompiledGraphDependencyKind::Line => CompiledGraphEdgeKind::Line,
-            CompiledGraphDependencyKind::AnchoredLine(anchors) => {
-                CompiledGraphEdgeKind::AnchoredLine(anchors)
-            }
             CompiledGraphDependencyKind::Arrow {
                 end_tip,
                 start_tip,
@@ -76,6 +73,7 @@ impl CompiledScene {
             resolve(definition.end_vertex)?,
             resolve(definition.line)?,
             kind,
+            definition.anchors,
         ))
     }
 
@@ -268,6 +266,7 @@ mod tests {
             end_vertex: ObjectId::new(end),
             line: ObjectId::new(line),
             kind: CompiledGraphDependencyKind::Line,
+            anchors: None,
         }
     }
 

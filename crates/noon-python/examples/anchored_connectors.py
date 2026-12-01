@@ -1,4 +1,4 @@
-"""Resize and move a queue while a retained connector stays on both card edges."""
+"""Resize and move a queue while a retained arrow stays on both card edges."""
 from noon import BLUE, TEAL, Rectangle, Scene, Text, VGroup
 
 
@@ -12,8 +12,9 @@ class QueueAndWorker(Scene):
         queue_label = Text("Request queue", font_size=24).move_to(queue_card)
         worker_label = Text("Worker", font_size=24).move_to(worker_card)
         queue = VGroup(queue_card, queue_label)
-        connection = self.connect_line(queue_card, worker_card,
-                                       start_anchor=(1.4, 0), end_anchor=(-1.2, 0))
+        connection = self.connect(queue_card, worker_card,
+                                  start_anchor=(1.4, 0), end_anchor=(-1.2, 0),
+                                  kind="arrow")
         self.add(title, VGroup(connection, queue, worker_label))
         self.wait(0.65)
 

@@ -2373,8 +2373,9 @@ impl Context {
             .map_err(|error| crate::brace::failure(code, &error))
     }
 
-    #[pyo3(name = "connectLine")]
-    fn connect_line(
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(name = "connect")]
+    fn connect(
         &mut self,
         start: &crate::mobject::MobjectHandle,
         end: &crate::mobject::MobjectHandle,
@@ -2382,19 +2383,26 @@ impl Context {
         start_y: f64,
         end_x: f64,
         end_y: f64,
+        kind: &str,
     ) -> PyResult<crate::family::FamilyHandle> {
+        let kind = kind.parse::<noon::ConnectionKind>().map_err(|error| {
+            engine_error(AuthoringFailure::new(
+                "invalid_input",
+                "graph.connection_kind",
+                error,
+            ))
+        })?;
         self.available()?;
         self.scene
-            .connect_line(
+            .connect(
                 &start.handle,
                 &end.handle,
                 (start_x, start_y),
                 (end_x, end_y),
+                kind,
             )
             .map(crate::family::FamilyHandle::from_semantic_family)
-            .map_err(|error| {
-                engine_error(AuthoringFailure::unclassified("graph.connect_line", &error))
-            })
+            .map_err(|error| engine_error(AuthoringFailure::unclassified("graph.connect", &error)))
     }
 
     /// Build an opaque native Graph/DiGraph through the owning Scene.

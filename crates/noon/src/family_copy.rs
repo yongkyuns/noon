@@ -447,35 +447,11 @@ pub(crate) fn stage_semantic_copy<E: From<AuthoringError>>(
     }
     for (source_family, graph) in graph_declarations {
         let vertices = graph.vertices().map(|(id, source)| (id, copied[&source]));
-        let edges = graph
-            .edges()
-            .map(|(edge, binding)| match binding.dependency() {
-                SemanticGraphEdgeDependency::Line => SemanticTransactionGraphEdgeBinding::new(
-                    edge.id,
-                    copied[&binding.family()].into(),
-                    copied[&binding.line()].into(),
-                ),
-                SemanticGraphEdgeDependency::AnchoredLine(anchors) => {
-                    SemanticTransactionGraphEdgeBinding::new_anchored_line(
-                        edge.id,
-                        copied[&binding.family()].into(),
-                        copied[&binding.line()].into(),
-                        anchors,
-                    )
-                }
-                SemanticGraphEdgeDependency::Arrow {
-                    end_tip,
-                    start_tip,
-                    policy,
-                } => SemanticTransactionGraphEdgeBinding::new_arrow(
-                    edge.id,
-                    copied[&binding.family()].into(),
-                    copied[&binding.line()].into(),
-                    copied[&end_tip].into(),
-                    start_tip.map(|tip| copied[&tip].into()),
-                    policy,
-                ),
-            });
+        let edges = graph.edges().map(|(_, binding)| {
+            SemanticTransactionGraphEdgeBinding::map_existing(binding, |source| {
+                copied[&source].into()
+            })
+        });
         transaction.set_graph_declaration(
             copied[&source_family],
             SemanticTransactionGraphDeclaration::new(graph.topology().clone(), vertices, edges),

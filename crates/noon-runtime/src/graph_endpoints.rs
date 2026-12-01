@@ -171,12 +171,12 @@ fn apply_prepared_graph_dependency(
     }
 
     let (start, end) = endpoints(
-        dependency.kind(),
+        dependency.anchors(),
         prepared_render_transform(frame, rows, start_index),
         prepared_render_transform(frame, rows, end_index),
     );
     match dependency.kind() {
-        CompiledGraphEdgeKind::Line | CompiledGraphEdgeKind::AnchoredLine(_) => {
+        CompiledGraphEdgeKind::Line => {
             set_prepared_segment_transform(frame, rows, line_index, start, end);
         }
         CompiledGraphEdgeKind::Arrow {
@@ -300,12 +300,10 @@ fn set_prepared_stroke_width(
         .stroke_width = stroke_width;
 }
 
-fn endpoints(kind: CompiledGraphEdgeKind, start: Transform2D, end: Transform2D) -> (Vec2, Vec2) {
-    match kind {
-        CompiledGraphEdgeKind::AnchoredLine([a, b]) => {
-            (start.transform_point(a), end.transform_point(b))
-        }
-        _ => (start.translation, end.translation),
+fn endpoints(anchors: Option<[Vec2; 2]>, start: Transform2D, end: Transform2D) -> (Vec2, Vec2) {
+    match anchors {
+        Some([a, b]) => (start.transform_point(a), end.transform_point(b)),
+        None => (start.translation, end.translation),
     }
 }
 
@@ -325,13 +323,13 @@ fn apply_graph_dependency(
     }
 
     let (start, end) = endpoints(
-        dependency.kind(),
+        dependency.anchors(),
         frame.render_transform(start_index),
         frame.render_transform(end_index),
     );
 
     match dependency.kind() {
-        CompiledGraphEdgeKind::Line | CompiledGraphEdgeKind::AnchoredLine(_) => {
+        CompiledGraphEdgeKind::Line => {
             let changed = set_effective_segment_transform(frame, line_index, start, end);
             [changed.then_some(line_index), None, None]
         }

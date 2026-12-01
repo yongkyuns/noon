@@ -1,5 +1,5 @@
 //! A paired Rust version of the Python queue-to-worker connector example.
-use crate::{AnimationOptions, Color, LiveProgram, Scene, SceneScript, Text, Vec2};
+use crate::{AnimationOptions, Color, ConnectionKind, LiveProgram, Scene, SceneScript, Text, Vec2};
 
 pub fn program() -> Result<LiveProgram<SceneScript>, Box<dyn std::error::Error>> {
     let mut scene = Scene::new();
@@ -21,7 +21,13 @@ pub fn program() -> Result<LiveProgram<SceneScript>, Box<dyn std::error::Error>>
     scene.set_translation(&worker_label, 2.65, -0.25)?;
 
     let queue = scene.family(&[(&queue_card).into(), (&queue_label).into()])?;
-    let connection = scene.connect_line(&queue_card, &worker_card, (1.4, 0.0), (-1.2, 0.0))?;
+    let connection = scene.connect(
+        &queue_card,
+        &worker_card,
+        (1.4, 0.0),
+        (-1.2, 0.0),
+        ConnectionKind::Arrow,
+    )?;
     let diagram = scene.family(&[
         (&connection).into(),
         (&queue).into(),
@@ -52,7 +58,7 @@ mod tests {
     use crate::{LiveProgramStatus, RustHostCallbackTable};
 
     #[test]
-    fn paired_connector_scene_completes_with_six_distinct_objects() {
+    fn paired_connector_scene_completes_with_seven_distinct_objects() {
         let mut program = program().unwrap();
         let mut callbacks = RustHostCallbackTable::new();
         for end in [0.65, 1.45, 1.7, 2.5, 3.1] {
@@ -69,7 +75,7 @@ mod tests {
                 LiveProgramStatus::ReadyToResume => {}
                 status => panic!("segment ending at {end} reported {status:?}"),
             }
-            assert_eq!(program.session().frame().objects.len(), 6);
+            assert_eq!(program.session().frame().objects.len(), 7);
         }
         assert_eq!(program.resume().unwrap(), LiveProgramStatus::Finished);
     }

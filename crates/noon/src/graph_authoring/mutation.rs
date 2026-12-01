@@ -13,10 +13,10 @@ use crate::{
     AuthoringError, ManimArrow, ManimGeometryOptions, Mobject, MobjectFamily,
 };
 use noon_core::{
-    GraphEdge, GraphEdgeId, GraphTopology, GraphVertexId, SemanticGraphEdgeBinding,
-    SemanticGraphEdgeDependency, SemanticLocalNodeToken, SemanticMutationTransaction,
-    SemanticNodeCreation, SemanticObjectProperty, SemanticTransactionGraphDeclaration,
-    SemanticTransactionGraphEdgeBinding, SemanticTransactionNodeRef,
+    GraphEdge, GraphEdgeId, GraphTopology, GraphVertexId, SemanticLocalNodeToken,
+    SemanticMutationTransaction, SemanticNodeCreation, SemanticObjectProperty,
+    SemanticTransactionGraphDeclaration, SemanticTransactionGraphEdgeBinding,
+    SemanticTransactionNodeRef,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -121,36 +121,6 @@ fn require_publication<K>(
     Ok(())
 }
 
-fn staged_binding(binding: SemanticGraphEdgeBinding) -> SemanticTransactionGraphEdgeBinding {
-    match binding.dependency() {
-        SemanticGraphEdgeDependency::Line => SemanticTransactionGraphEdgeBinding::new(
-            binding.id(),
-            binding.family().into(),
-            binding.line().into(),
-        ),
-        SemanticGraphEdgeDependency::AnchoredLine(anchors) => {
-            SemanticTransactionGraphEdgeBinding::new_anchored_line(
-                binding.id(),
-                binding.family().into(),
-                binding.line().into(),
-                anchors,
-            )
-        }
-        SemanticGraphEdgeDependency::Arrow {
-            end_tip,
-            start_tip,
-            policy,
-        } => SemanticTransactionGraphEdgeBinding::new_arrow(
-            binding.id(),
-            binding.family().into(),
-            binding.line().into(),
-            end_tip.into(),
-            start_tip.map(Into::into),
-            policy,
-        ),
-    }
-}
-
 fn replace_declaration(
     transaction: &mut SemanticMutationTransaction,
     root: noon_core::SemanticNodeId,
@@ -220,9 +190,9 @@ where
         let existing_vertices = declaration.vertices().map(|(id, node)| (id, node.into()));
         let all_vertices =
             existing_vertices.chain(staged.iter().map(|(_, id, node)| (*id, (*node).into())));
-        let existing_edges = declaration
-            .edges()
-            .map(|(_, binding)| staged_binding(binding));
+        let existing_edges = declaration.edges().map(|(_, binding)| {
+            SemanticTransactionGraphEdgeBinding::map_existing(binding, Into::into)
+        });
         replace_declaration(
             &mut transaction,
             root,
@@ -378,9 +348,9 @@ where
             }
             debug_assert_eq!(handle_index, handles.len());
             let vertices = declaration.vertices().map(|(id, node)| (id, node.into()));
-            let existing = declaration
-                .edges()
-                .map(|(_, binding)| staged_binding(binding));
+            let existing = declaration.edges().map(|(_, binding)| {
+                SemanticTransactionGraphEdgeBinding::map_existing(binding, Into::into)
+            });
             let added = staged.iter().map(|edge| match edge {
                 StagedNewEdge::Line { edge, family, line } => {
                     SemanticTransactionGraphEdgeBinding::new(
@@ -555,7 +525,9 @@ where
             let remaining_edges = declaration
                 .edges()
                 .filter(|(edge, _)| !removed_edges.contains(&edge.id))
-                .map(|(_, binding)| staged_binding(binding));
+                .map(|(_, binding)| {
+                    SemanticTransactionGraphEdgeBinding::map_existing(binding, Into::into)
+                });
             replace_declaration(
                 &mut transaction,
                 root,

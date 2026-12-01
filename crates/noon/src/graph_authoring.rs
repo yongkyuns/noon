@@ -58,6 +58,28 @@ impl Default for GraphOptions {
     }
 }
 
+/// The visible shape of a retained connection between two objects.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConnectionKind {
+    #[default]
+    Line,
+    Arrow,
+}
+
+impl std::str::FromStr for ConnectionKind {
+    type Err = GraphAuthoringError;
+
+    fn from_str(kind: &str) -> Result<Self, Self::Err> {
+        match kind {
+            "line" => Ok(Self::Line),
+            "arrow" => Ok(Self::Arrow),
+            _ => Err(GraphAuthoringError::InvalidConnection(
+                "kind must be 'line' or 'arrow'",
+            )),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphEndpoint {
     Start,
@@ -142,7 +164,7 @@ impl std::fmt::Display for GraphAuthoringError {
             Self::DuplicateMutationEdgeKey => {
                 formatter.write_str("duplicate graph edge key in mutation")
             }
-            Self::InvalidConnection(reason) => write!(formatter, "invalid attached line: {reason}"),
+            Self::InvalidConnection(reason) => write!(formatter, "invalid connection: {reason}"),
             Self::InvalidLayout(reason) => write!(formatter, "invalid graph layout: {reason}"),
         }
     }
