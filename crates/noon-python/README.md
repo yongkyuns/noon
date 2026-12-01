@@ -53,6 +53,46 @@ dimensions. Fully predeclared scenes can export their authored soundtrack as
 window playback with audio, build with `python scripts/build-native-python.py
 --audio`. This enables the same device backend as the Rust window.
 
+### Motion blur in native export
+
+Render [Night Freight](../../web/python/examples/showcase_night_freight.py) with a shutter angle and a
+sample count. The train first moves past a fixed camera, then the camera pans
+while the train holds, and finally the camera tracks the train.
+
+```bash
+noon web/python/examples/showcase_night_freight.py --mp4 night-freight.mp4 \
+  --fps 24 --shutter-angle 240 --motion-blur-samples 24
+```
+
+A shutter of 180° exposes half a frame period, starting at its output timestamp.
+The renderer evaluates the full scene at each sample, including the camera
+and occlusion, and averages opaque SDR pixels in linear light. Frame
+timestamps and audio keep their original output grid. The source endpoint
+and an explicit `--end-time` clip the exposure. Angle zero produces sharp
+frames, and active shutters take 2–32 samples per output frame.
+
+Use `shutter_angle` and `motion_blur_samples` on `view.export_mp4` in Python.
+Rust can set `OutputOptions::motion_blur` on finite native file export.
+
+### Motion blur in playback
+
+Set `self.set_motion_blur(strength=0.6)` in `construct()` before the first
+`play()` or `wait()`. Zero disables the effect, and 1.0 gives the longest
+trails. `self.set_motion_blur(True)` enables full strength. Rust scenes
+use `scene.set_motion_blur_strength(0.6)?`. Both the browser gallery and
+native viewer use that scene setting. To run Night Freight in a native
+window:
+
+```bash
+noon web/python/examples/showcase_night_freight.py
+```
+
+The shared GPU renderer estimates screen motion from consecutive sharp SDR
+pictures. It displays a sharp picture after a seek or a break in frame
+delivery. Playback uses bounded scratch and can fall back to sharp pictures
+for HDR or oversized views. Offline export samples scene time for more precise
+blur where moving edges uncover the background.
+
 ### Native video objects
 
 Build the extension with `--video --audio` to import and preview local H.264

@@ -46,6 +46,7 @@ impl NativeApp {
             self.sync_playback_presentation(identity, now)?;
         }
         self.playback_paused = true;
+        self.reset_playback_motion_blur();
         self.video_pending_time = None;
         self.video_waiting = false;
         self.realtime_clock = None;
@@ -83,6 +84,7 @@ impl NativeApp {
         // stream or destroy its anchor. Successful seek retires transient input
         // in the same session and preserves viewer play/pause intent.
         self.execution.seek_to(time)?;
+        self.reset_playback_motion_blur();
         self.video_pending_time = None;
         self.video_waiting = false;
         #[cfg(feature = "audio")]
@@ -97,6 +99,15 @@ impl NativeApp {
         }
         self.update_playback_title();
         Ok(())
+    }
+
+    fn reset_playback_motion_blur(&mut self) {
+        if self.execution.session().playback_motion_blur() > 0.0 {
+            if let Some(gpu) = &mut self.gpu {
+                gpu.renderer.reset_playback_motion_blur();
+            }
+            self.force_full_redraw = true;
+        }
     }
 
     fn seek_playback_section(

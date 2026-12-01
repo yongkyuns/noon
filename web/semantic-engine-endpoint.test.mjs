@@ -588,8 +588,13 @@ test("external sample pacing ignores render ticks and resolves after exact prese
       f.render.port2,
       (message) => message.type === "execution_delta" && message.sequence !== initialDelta.sequence,
     );
+    const motionReset = [];
+    f.render.port2.on("message", (message) => {
+      if (message.type === "reset_playback_motion") motionReset.push(message.publication);
+    });
     const sampled = request(f.control.port2, "sample_to_authored_time", 61, { time: 0.5 });
     const delta = await publication;
+    assert.deepEqual(motionReset, [{ session: delta.session, sequence: delta.sequence }]);
     let settled = false;
     sampled.then(() => { settled = true; });
     f.render.port2.postMessage({

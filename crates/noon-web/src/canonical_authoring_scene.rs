@@ -7397,6 +7397,15 @@ mod wasm {
             self.inner.authored_duration()
         }
 
+        #[wasm_bindgen(js_name = setMotionBlur)]
+        pub fn set_motion_blur(&mut self, strength: f64) -> Result<(), JsValue> {
+            self.inner
+                .local_authoring_scene()
+                .map_err(typed_js_error)?
+                .set_motion_blur_strength(strength)
+                .map_err(|message| JsValue::from_str(message))
+        }
+
         #[wasm_bindgen(js_name = nextSection)]
         pub fn next_section(&mut self, name: String, skip: bool) -> Result<(), JsValue> {
             self.inner.next_section(name, skip).map_err(js_error)

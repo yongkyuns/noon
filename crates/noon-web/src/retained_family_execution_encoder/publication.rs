@@ -124,6 +124,9 @@ impl RetainedFamilyExecutionDeltaEncoder {
             .map_err(|error| error.to_string())?;
             delta
         };
+        if delta.retained.snapshot {
+            delta.playback_motion_blur = publication.playback_motion_blur();
+        }
         delta.retained.primary_view = publication.primary_view().and_then(|camera| {
             publication.view_color_profile(camera).map(|color_profile| {
                 crate::TransportPrimaryView {

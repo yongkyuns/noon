@@ -281,6 +281,7 @@ pub struct RendererPublication<'a> {
     derived_display_objects: &'a [DerivedDisplayObject],
     object_indices: &'a dyn ObjectIndexLookup,
     primary_view: Option<noon_core::ObjectId>,
+    playback_motion_blur: f32,
     view_color_profiles: Option<&'a dyn ViewColorProfileLookup>,
     spatial_index: Option<&'a crate::ExecutionSpatialIndex>,
     viewer_indications: &'a [ViewerIndication],
@@ -288,6 +289,16 @@ pub struct RendererPublication<'a> {
 }
 
 impl<'a> RendererPublication<'a> {
+    /// Carry the scene's authored playback shutter strength.
+    pub fn with_playback_motion_blur(mut self, strength: f32) -> Self {
+        self.playback_motion_blur = strength;
+        self
+    }
+
+    pub const fn playback_motion_blur(&self) -> f32 {
+        self.playback_motion_blur
+    }
+
     /// Select the compiler-derived primary camera for this publication. The
     /// profile itself remains borrowed from the current execution revision.
     pub fn with_primary_view(mut self, camera: Option<noon_core::ObjectId>) -> Self {
@@ -556,6 +567,7 @@ impl<'a> RendererPublication<'a> {
             derived_display_objects: &[],
             object_indices,
             primary_view: None,
+            playback_motion_blur: 0.0,
             view_color_profiles: None,
             spatial_index: None,
             viewer_indications: &[],

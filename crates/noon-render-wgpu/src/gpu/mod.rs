@@ -73,6 +73,7 @@ pub use sample_filter::{
 mod encoded_display;
 mod overlay;
 mod path_batching;
+mod playback_motion_blur;
 mod presentation;
 pub use encoded_display::{
     DisplayPresentationError, DisplayPresentationStats, EncodedDisplayPresenter,
@@ -679,6 +680,31 @@ impl<'a> FramePassOptions<'a> {
 }
 
 impl GpuRenderer {
+    /// Prepare an opt-in display shutter before encoding the visible frame.
+    /// Pass None for ordinary rendering. Time is monotonic presentation time,
+    /// so camera gestures can blur independently of the authored playhead.
+    pub fn prepare_playback_motion_blur(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        now_ms: Option<f64>,
+        authored_time: f64,
+        strength: f32,
+    ) {
+        self.presentation.prepare_motion_blur(
+            device,
+            queue,
+            now_ms,
+            authored_time,
+            self.camera,
+            strength,
+        );
+    }
+
+    pub fn reset_playback_motion_blur(&mut self) {
+        self.presentation.reset_motion_blur();
+    }
+
     /// Planar geometry draws to `Rgba16Float` consume unassociated linear radiance
     /// in packed source colors and blend without compatibility clipping. The
     /// publication-aware preparer decodes authored geometry colors for that view.
@@ -1078,6 +1104,7 @@ impl GpuRenderer {
     /// shader pipelines on the same device. Called between retained sessions
     /// after candidate geometry residency has been validated and uploaded.
     pub fn reset_retained_source_state(&mut self, device: &wgpu::Device) {
+        self.presentation.reset_motion_blur();
         self.spatial = mesh::SpatialGpuState::default();
         self.reset_retained_effect_publication();
         self.fill_paints = None;

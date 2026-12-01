@@ -67,11 +67,19 @@ def main():
     export.add_argument("--max-frames", type=int, default=108_000, help="safety limit including discarded prefix and holds (default: 108000)")
     export.add_argument("--overwrite", action="store_true", help="atomically replace an existing MP4 only after successful encoding")
     export.add_argument("--ffmpeg", default="ffmpeg", help="trusted FFmpeg executable path (default: ffmpeg on PATH)")
+    export.add_argument("--shutter-angle", type=float, default=0.0,
+                        help="enable motion blur with an exposure angle from 0 to 360 degrees (default: 0)")
+    export.add_argument("--motion-blur-samples", type=int, default=8,
+                        help="shutter samples per output frame (2 to 32, default: 8)")
     export.add_argument("--crf", type=int, default=18, help="H.264 quality from 0 to 51 (default: 18)")
     args = parser.parse_args()
     if args.width <= 0 or args.height <= 0:
         parser.error("--width and --height must be positive")
     if args.mp4:
+        if not 0.0 <= args.shutter_angle <= 360.0:
+            parser.error("--shutter-angle must be between 0 and 360")
+        if not 2 <= args.motion_blur_samples <= 32:
+            parser.error("--motion-blur-samples must be between 2 and 32")
         if args.width % 2 or args.height % 2:
             parser.error("MP4 requires even --width and --height")
         if args.start_frame < 0 or args.max_frames <= args.start_frame:
@@ -111,7 +119,9 @@ def main():
                                          width=args.width, height=args.height, start_frame=args.start_frame,
                                          frames=args.frames, end_time=args.end_time, hold=args.hold,
                                          max_frames=args.max_frames, overwrite=args.overwrite,
-                                         ffmpeg=args.ffmpeg, crf=args.crf)
+                                         ffmpeg=args.ffmpeg, crf=args.crf,
+                                         shutter_angle=args.shutter_angle,
+                                         motion_blur_samples=args.motion_blur_samples)
                 print(f"Wrote {result.path}: {result.frames} frames at {result.fps}/{result.fps_denominator} fps")
             else:
                 view.show(title=args.source.stem, width=args.width, height=args.height)

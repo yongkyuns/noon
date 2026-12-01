@@ -240,8 +240,11 @@ export async function attachSemanticEngine(
   };
   const writable = () => typeof transport.canSend === "function"
     ? transport.canSend() : transport.inFlight() < MAX_IN_FLIGHT_RENDER_PUBLICATIONS;
-  const send = (json, timing = null, workerCarrier = false) => {
-    if (json == null) return null;
+  const send = (json, timing = null, workerCarrier = false, resetMotion = false) => {
+    if (json == null) {
+      if (resetMotion) renderPort.postMessage({ type: "reset_playback_motion", publication: null });
+      return null;
+    }
     try {
       const metadataStartedAtMs = timing === null ? 0 : performance.now();
       const carrier = workerCarrier ? prepareExecutionDeltaTransportForSend(json) : null;
@@ -252,6 +255,14 @@ export async function attachSemanticEngine(
       if (carrier !== null) json = carrier.packet;
       if (timing !== null) timing.deltaMetadataMs += performance.now() - metadataStartedAtMs;
       const transportStartedAtMs = timing === null ? 0 : performance.now();
+      // Explicit authored-time captures must agree with seeks regardless of
+      // the wall-clock gap between samples.
+      if (resetMotion || pacing === SEMANTIC_PACING_EXTERNAL_SAMPLES) {
+        renderPort.postMessage({
+          type: "reset_playback_motion",
+          publication: { session: metadata.session, sequence: metadata.sequence },
+        });
+      }
       if (!transport.send(json, metadata)) {
         throw new Error("semantic transport became backpressured after admission");
       }
@@ -653,12 +664,7 @@ export async function attachSemanticEngine(
       timerAfterMilliseconds: timerAfterMilliseconds ?? null,
     });
   };
-  const observeExecutionWake = (wallTime, force = false) => {
-    if (receiverFailed) return;
-    if ((prepared !== null && !preparedClockAdmitted) || (hasVideo && lastPresentedPublication === null)) {
-      emitExecutionWake("idle", null, force);
-      return;
-    }
+  const readExecutionWake = (wallTime) => {
     const wake = player.executionWake(wallTime);
     const cadence = wake.cadence;
     const timerAfterMilliseconds = wake.timerAfterMilliseconds;
@@ -670,6 +676,15 @@ export async function attachSemanticEngine(
         (!Number.isFinite(timerAfterMilliseconds) || timerAfterMilliseconds < 0)) {
       throw new Error("semantic execution timer wake has an invalid delay");
     }
+    return { cadence, timerAfterMilliseconds };
+  };
+  const observeExecutionWake = (wallTime, force = false) => {
+    if (receiverFailed) return;
+    if ((prepared !== null && !preparedClockAdmitted) || (hasVideo && lastPresentedPublication === null)) {
+      emitExecutionWake("idle", null, force);
+      return;
+    }
+    const { cadence, timerAfterMilliseconds } = readExecutionWake(wallTime);
     emitExecutionWake(cadence, timerAfterMilliseconds, force);
   };
   const observeExternalInteractionWake = (force = false) => {
@@ -1125,12 +1140,12 @@ export async function attachSemanticEngine(
     }
   }
 
-  function drainAndSendDelta(timing = null) {
+  function drainAndSendDelta(timing = null, resetMotion = false) {
     try {
       const drainStartedAtMs = timing === null ? 0 : performance.now();
       const packet = player.drainDeltaTransportJson();
       if (timing !== null) timing.deltaDrainMs += performance.now() - drainStartedAtMs;
-      return send(packet, timing, true);
+      return send(packet, timing, true, resetMotion);
     } catch (error) {
       if (prepared !== null) failedPreparedPublication = error;
       throw error;
@@ -1329,7 +1344,7 @@ export async function attachSemanticEngine(
               else player.pausePreparedAt(performance.now());
               observePreparedWaiting("pause", mutationStartedAtEpochMs);
               const acceptedEpochMs = performance.timeOrigin + performance.now();
-              const publication = drainAndSendDelta();
+              const publication = drainAndSendDelta(null, true);
               presentationReceipt = await settlePreparedControlPresentation(
                 publication, player.preparedTime(),
               );
@@ -1353,7 +1368,7 @@ export async function attachSemanticEngine(
             }
             player.pause();
             const acceptedEpochMs = performance.timeOrigin + performance.now();
-            const evidence = captureCommandPresentation(drainAndSendDelta());
+            const evidence = captureCommandPresentation(drainAndSendDelta(null, true));
             if (evidence !== null) {
               commandPublication = evidence.identity;
               if (evidence.receipt !== null) {
@@ -1449,7 +1464,7 @@ export async function attachSemanticEngine(
             if (prepared !== null) observePreparedWaiting("seek", seekStartedAtEpochMs);
             const acceptedEpochMs = performance.timeOrigin + performance.now();
             sendVideoDemands();
-            const publication = send(delta);
+            const publication = send(delta, null, false, true);
             const evidence = prepared === null ? captureCommandPresentation(publication) : null;
             if (evidence !== null) commandPublication = evidence.identity;
             commandTiming = { acceptedEpochMs };
@@ -1652,8 +1667,14 @@ export async function attachSemanticEngine(
                 const delta = player.tickDeltaTransportJson(sampledAt);
                 observePreparedWaiting("tick", mutationStartedAtEpochMs);
                 sendVideoDemands();
-                const publication = send(delta, null, true);
-                if (wasVideoBuffering && !player.videoBuffering()) {
+                const videoReady = wasVideoBuffering && !player.videoBuffering();
+                const wake = videoReady ? null : readExecutionWake(performance.now());
+                // A held publication may remain visible until a timer or new
+                // input wakes the renderer. Publish that picture sharply.
+                const resetMotion = wake?.cadence !== "animation_frame" &&
+                  (delta != null || executionWakeCadence === "animation_frame");
+                const publication = send(delta, null, true, resetMotion);
+                if (videoReady) {
                   await awaitPresentation(publication);
                   const presentedAt = performance.now();
                   player.acknowledgeVideoPresentation(presentedAt);
@@ -1661,7 +1682,8 @@ export async function attachSemanticEngine(
                 } else if (hasAudio && wasBuffering !== player.preparedBuffering()) {
                   publishBoundedAudioState(sampledAt);
                 }
-                observeExecutionWake(performance.now());
+                if (wake === null) observeExecutionWake(performance.now());
+                else emitExecutionWake(wake.cadence, wake.timerAfterMilliseconds);
                 prepared.wakeSource();
                 requestSourceHandoff();
               }

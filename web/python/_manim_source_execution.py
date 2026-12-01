@@ -74,7 +74,7 @@ isinstance len list map max min next range reversed round set slice sorted str
 sum tuple type zip ValueError RuntimeError
 """.split())
 _SOURCE_MEMBERS = frozenset("""
-add remove clear play wait audio video on_click set_drag_targets set_viewer_draggable next_section
+add remove clear play wait audio video on_click set_drag_targets set_viewer_draggable next_section set_motion_blur
 add_foreground_mobject add_foreground_mobjects bring_to_front bring_to_back replace replace_content
 value_tracker bind_position bind_opacity bind_sampled bind_rig_2d retarget_rig_2d look_and_point
 shift move_to scale rotate stretch to_edge to_corner next_to align_to arrange
@@ -5080,7 +5080,7 @@ RESOURCE_BARRIER_METHODS = frozenset({
 
 PORTABLE_SCENE_METHODS = frozenset({
     "value_tracker", "bind_position", "bind_opacity", "bind_sampled",
-    "bind_rig_2d", "retarget_rig_2d", "set_scale",
+    "bind_rig_2d", "retarget_rig_2d", "set_scale", "set_motion_blur",
 })
 PORTABLE_VECTOR_METHODS = frozenset({"add_vector", "apply_matrix"})
 CONSTRUCT_SCENE_BARRIERS = frozenset({"play", "wait", "move_camera"}) | PORTABLE_VECTOR_METHODS

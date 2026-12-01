@@ -3916,6 +3916,14 @@ impl Context {
     fn check_active(&self) -> PyResult<()> {
         self.require_active()
     }
+    #[pyo3(name = "setMotionBlur")]
+    fn set_motion_blur(&mut self, strength: f64) -> PyResult<()> {
+        self.available()?;
+        self.scene
+            .set_motion_blur_strength(strength)
+            .map_err(engine_error)
+    }
+
     #[pyo3(name = "nextSection")]
     fn next_section(&mut self, name: &str, skip: bool) -> PyResult<()> {
         self.available()?;

@@ -171,7 +171,8 @@ impl PreparedScene {
     #[cfg(feature = "capture")]
     #[pyo3(signature = (path, *, fps=30, fps_denominator=1, width=960, height=540,
         start_frame=0, frames=None, end_time=None, hold=0.0, max_frames=108_000,
-        overwrite=false, ffmpeg="ffmpeg", crf=18, cancellation=None))]
+        overwrite=false, ffmpeg="ffmpeg", crf=18, cancellation=None,
+        shutter_angle=0.0, motion_blur_samples=8))]
     #[allow(clippy::too_many_arguments)]
     fn export_mp4(
         &mut self,
@@ -190,6 +191,8 @@ impl PreparedScene {
         ffmpeg: &str,
         crf: u8,
         cancellation: Option<&crate::export::ExportCancellation>,
+        shutter_angle: f64,
+        motion_blur_samples: u8,
     ) -> PyResult<crate::export::ExportSummary> {
         use noon::integration::{ExportFrameOptions, ExportStop, FrameRate};
         use pyo3::exceptions::PyValueError;
@@ -222,6 +225,12 @@ impl PreparedScene {
         output.overwrite = overwrite;
         output.ffmpeg = ffmpeg.into();
         output.crf = crf;
+        if shutter_angle != 0.0 {
+            output.motion_blur = Some(
+                noon_export::output::MotionBlur::new(shutter_angle, motion_blur_samples)
+                    .map_err(|error| PyValueError::new_err(error.to_string()))?,
+            );
+        }
 
         if self
             .execution
