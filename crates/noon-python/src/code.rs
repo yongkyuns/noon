@@ -97,6 +97,29 @@ impl CodeOptions {
     fn free(&self) {}
 }
 
+#[pyclass(
+    name = "CodeHighlightOptions",
+    skip_from_py_object,
+    module = "_noon_native"
+)]
+struct CodeHighlightInput(noon::CodeHighlightOptions);
+
+#[pymethods]
+impl CodeHighlightInput {
+    #[new]
+    #[pyo3(signature = (include_line_numbers, padding, fill_opacity, rgba))]
+    fn new(
+        include_line_numbers: bool,
+        padding: Option<f64>,
+        fill_opacity: Option<f64>,
+        rgba: Option<Vec<f64>>,
+    ) -> PyResult<Self> {
+        code_input::highlight_options(include_line_numbers, padding, fill_opacity, rgba.as_deref())
+            .map(Self)
+            .map_err(engine_error)
+    }
+}
+
 #[pyclass(unsendable, skip_from_py_object, module = "_noon_native")]
 struct CodeHandle(noon::Code);
 
@@ -113,6 +136,35 @@ impl CodeHandle {
     #[pyo3(name = "codeLines")]
     fn code_lines(&self) -> FamilyHandle {
         FamilyHandle::from_semantic_family(self.0.code_lines().clone())
+    }
+
+    fn highlights(&self) -> FamilyHandle {
+        FamilyHandle::from_semantic_family(self.0.highlights().clone())
+    }
+
+    #[pyo3(name = "lineRegion", signature = (start, stop, options, attached, context))]
+    fn line_region(
+        &self,
+        start: f64,
+        stop: Option<f64>,
+        options: &CodeHighlightInput,
+        attached: bool,
+        context: Option<&mut Context>,
+    ) -> PyResult<crate::mobject::MobjectHandle> {
+        let range = code_input::line_range(start, stop).map_err(engine_error)?;
+        let result = match context {
+            Some(context) => {
+                context.available()?;
+                context
+                    .scene
+                    .code_line_highlight(&self.0, range, options.0, attached)
+            }
+            None if attached => self.0.highlight_lines(range, options.0),
+            None => self.0.get_highlighted_lines(range, options.0),
+        };
+        result
+            .map(crate::mobject::MobjectHandle::from_semantic_mobject)
+            .map_err(engine_error)
     }
 
     #[pyo3(name = "lineNumbers")]
@@ -179,6 +231,7 @@ fn code_languages_list() -> Vec<String> {
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<CodeOptions>()?;
+    module.add_class::<CodeHighlightInput>()?;
     module.add_class::<CodeHandle>()?;
     module.add_function(wrap_pyfunction!(create_code, module)?)?;
     module.add_function(wrap_pyfunction!(code_from_family, module)?)?;

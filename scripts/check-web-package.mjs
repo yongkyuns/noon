@@ -37,6 +37,8 @@ const expectedJavascriptSurface = [
   "finiteSourceProbeJson(",
   "seekSectionDeltaJson(",
   "declareValue(",
+  "export class WasmCodeHighlightOptions",
+  "codeLineRegion(",
   "beginFiniteExportJson(",
   "finiteExportStatusJson(",
   "observeFiniteExportJson(",

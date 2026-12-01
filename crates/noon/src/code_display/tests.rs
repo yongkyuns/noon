@@ -449,3 +449,59 @@ fn zero_buff_panel_contains_custom_font_ink_overhang() {
     assert!(panel.min_y <= ink.min_y + 1.0e-6);
     assert!(panel.max_y >= ink.max_y - 1.0e-6);
 }
+
+#[test]
+fn allocated_rows_include_empty_lines_and_survive_copy_and_affine_transforms() {
+    let mut scene = Scene::new();
+    let code = Code::new(&mut scene, "alpha\n\n    beta\nomega", plain()).unwrap();
+    let focus = code
+        .highlight_lines(1..2, CodeHighlightOptions::default())
+        .unwrap();
+    let blank_bounds = focus.layout_bounds().unwrap().unwrap();
+    assert!(blank_bounds.height() > 0.0);
+    let wide = code
+        .get_highlighted_lines(
+            2..4,
+            CodeHighlightOptions {
+                include_line_numbers: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let wide_bounds = wide.layout_bounds().unwrap().unwrap();
+    assert!(wide_bounds.width() > blank_bounds.width());
+    assert!(wide_bounds.height() > blank_bounds.height());
+    assert_eq!(
+        focus.state().unwrap().content,
+        wide.state().unwrap().content
+    );
+
+    let before = counts(&scene);
+    assert!(code
+        .highlight_lines(4..5, CodeHighlightOptions::default())
+        .is_err());
+    assert_eq!(counts(&scene), before);
+    assert_eq!(members(code.highlights())[0].node_id(), focus.node_id());
+    let copied = code.family().copy_family().unwrap();
+    let copy = Code::from_family(copied.root().clone()).unwrap();
+    assert_ne!(members(copy.highlights())[0].node_id(), focus.node_id());
+    assert_eq!(
+        copy.get_highlighted_lines(1..2, CodeHighlightOptions::default())
+            .unwrap()
+            .layout_bounds()
+            .unwrap(),
+        Some(blank_bounds),
+    );
+
+    code.family()
+        .rotate(0.2, crate::ManimRotationPivot::Center)
+        .unwrap();
+    code.family().shift(3.0, -0.5).unwrap();
+    let aligned = code
+        .get_highlighted_lines(1..2, CodeHighlightOptions::default())
+        .unwrap();
+    let moved = focus.layout_bounds().unwrap().unwrap();
+    let observed = aligned.layout_bounds().unwrap().unwrap();
+    close(observed.min_x, moved.min_x);
+    close(observed.max_y, moved.max_y);
+}
