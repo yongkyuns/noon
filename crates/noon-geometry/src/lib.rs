@@ -50,7 +50,11 @@ pub use surface::{
     SurfaceCell, SurfaceCoordinates, SurfaceError, SurfaceGrid, SurfaceSample, UvSurfacePlan,
     CAIRO_SURFACE_HANDLE_SCALE, MAX_CAIRO_SURFACE_SAMPLES, MAX_SURFACE_CELLS, MAX_SURFACE_VERTICES,
 };
+mod stroke_flow;
 mod tessellation;
+pub use stroke_flow::{
+    validate_stroke_flow_geometry, StrokeFlowContour, StrokeFlowGeometry, StrokeFlowSegment,
+};
 mod vector_field;
 mod vector_field_defaults;
 

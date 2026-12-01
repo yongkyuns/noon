@@ -112,6 +112,7 @@ on:
       - "scripts/noise-paint-reference.mjs"
       - "scripts/noise-paint-reference.test.mjs"
       - "scripts/hatch-paint-*.mjs"
+      - "scripts/stroke-flow-qualification.mjs"
       - "crates/noon-core/src/object_state/hatch_paint*"
       - "crates/noon-core/src/object_state/hatch_paint/**"
       - "crates/noon-render-wgpu/src/paint*.wgsl"
@@ -752,6 +753,8 @@ jobs:
         run: node scripts/noise-paint-qualification.mjs
       - name: Qualify paired hatch paint authoring
         run: node scripts/hatch-paint-qualification.mjs
+      - name: Qualify retained stroke flow through Rust and Python
+        run: node scripts/stroke-flow-qualification.mjs
       - name: Qualify G4 authoring and rendered cold-pass admission
         run: node scripts/glow-profile-qualification.mjs
       - name: Test mixed painter order in WebGPU
@@ -802,5 +805,6 @@ jobs:
             browser-smoke-artifacts/effect-resource-recovery
             browser-smoke-artifacts/dissolve
             browser-smoke-artifacts/noise-dissolve
+            browser-smoke-artifacts/stroke-flow
           if-no-files-found: warn
           retention-days: 3

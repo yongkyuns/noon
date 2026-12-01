@@ -54,6 +54,7 @@ noonLinearGradient = _native.LinearGradient
 noonRadialGradient = _native.RadialGradient
 noonNoisePaint = _native.NoisePaint
 noonHatchPaint = _native.HatchPaint
+noonStrokeFlow = _native.StrokeFlow
 noonShaderParameter = _native.ShaderParameter
 noonShaderSchema = _native.ShaderSchema
 noonShaderEffect = _native.EffectDefinition.shader

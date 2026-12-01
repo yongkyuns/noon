@@ -9,7 +9,6 @@ use noon_core::{Vec2, VectorPath};
 #[derive(Clone, Debug, PartialEq)]
 pub enum DashedOutlineError {
     InvalidParameters,
-    UnsupportedClosedContour,
     UnsupportedMorph,
     PieceLimit,
     Geometry(GeometryError),
@@ -21,9 +20,6 @@ impl std::fmt::Display for DashedOutlineError {
             Self::InvalidParameters => f.write_str(
                 "dash and gap lengths and tolerance must be positive and finite; phase must be finite",
             ),
-            Self::UnsupportedClosedContour => {
-                f.write_str("dashed outlines currently require open contours")
-            }
             Self::UnsupportedMorph => {
                 f.write_str("dashed outlines require a resolved, non-morphing source path")
             }
@@ -40,14 +36,19 @@ impl std::error::Error for DashedOutlineError {}
 /// Lengths and phase are measured in the source's local coordinates. Positive
 /// phase translates the pattern in the traversal direction. Curves reuse the
 /// shared contour flattening tolerance, and distance accumulates across bends
-/// and successive open contours without charging distance for pen lifts.
+/// and successive contours without charging distance for pen lifts. A closed
+/// contour of length `L` fits `max(round(L / (dash + gap)), 1)` repeats, preserving
+/// the requested ink-to-period ratio. Phase remains a physical distance and is
+/// reduced against that contour's fitted period.
 ///
 /// Adjacent ink pieces retain their joins across segment boundaries; gaps and
-/// pen lifts begin distinct subpaths. The caller retains the original path for
-/// the underlying rail, fill, or arrowhead. Draw the result with fill disabled.
+/// pen lifts begin distinct subpaths. Ink that crosses a closed seam is joined
+/// into one subpath, so the seam does not acquire two caps. The caller retains
+/// the original path for the underlying rail, fill, or arrowhead. Draw the
+/// result with fill disabled.
 ///
 /// This authoring/reference operation is not a per-frame animation mechanism.
-/// Closed seams and unresolved morphs are rejected in this first profile.
+/// Unresolved morphs require a resolved source path first.
 /// `max_pieces` bounds the number of ink and gap pieces traversed after
 /// flattening, including pieces that round to a single render-space point.
 pub fn dashed_outline_at_phase(
@@ -76,30 +77,51 @@ pub fn dashed_outline_at_phase(
         return Err(DashedOutlineError::UnsupportedMorph);
     }
     let contours = flatten_path(path, tolerance).map_err(DashedOutlineError::Geometry)?;
-    if contours.iter().any(|contour| contour.closed) {
-        return Err(DashedOutlineError::UnsupportedClosedContour);
-    }
-
-    let cycle = (-phase).rem_euclid(period);
-    // Floating-point rem_euclid can round an extremely small negative residue
-    // to the divisor. Canonicalize that equivalent phase to the cycle origin.
-    let cycle = if cycle == period { 0.0 } else { cycle };
-    let mut ink = cycle < dash_length;
-    let mut remaining = if ink {
-        dash_length - cycle
-    } else {
-        period - cycle
-    };
     let mut budget = max_pieces;
     let mut outline = VectorPath::new();
+    let mut distance = 0.0;
     for contour in contours {
+        let points = &contour.points;
+        if points.len() < 2 {
+            continue;
+        }
+        let segments = points.len() - usize::from(!contour.closed);
+        let segment_length = |index: usize| {
+            let from = points[index];
+            let to = points[(index + 1) % points.len()];
+            (f64::from(to.x) - f64::from(from.x)).hypot(f64::from(to.y) - f64::from(from.y))
+        };
+        let length: f64 = (0..segments).map(segment_length).sum();
+        if length == 0.0 {
+            continue;
+        }
+        let (period, dash, gap) = if contour.closed {
+            let repeats = (length / period).round().max(1.0);
+            // Each repeat consumes at least one budgeted piece. Check before
+            // dividing so an overflowing repeat count cannot make a zero period.
+            if repeats > budget as f64 {
+                return Err(DashedOutlineError::PieceLimit);
+            }
+            let fitted = length / repeats;
+            let dash = fitted * (dash_length / period);
+            (fitted, dash, fitted - dash)
+        } else {
+            (period, dash_length, gap_length)
+        };
+        let cycle = (distance - phase).rem_euclid(period);
+        // rem_euclid can round an extremely small negative residue to its
+        // divisor. Canonicalize that equivalent phase to the cycle origin.
+        let cycle = if cycle == period { 0.0 } else { cycle };
+        let mut ink = cycle < dash;
+        let mut remaining = if ink { dash - cycle } else { period - cycle };
+        let mut runs: Vec<Vec<Vec2>> = Vec::new();
         let mut active = false;
-        for pair in contour.points.windows(2) {
-            let from = pair[0];
-            let to = pair[1];
+        for segment in 0..segments {
+            let from = points[segment];
+            let to = points[(segment + 1) % points.len()];
             let dx = f64::from(to.x) - f64::from(from.x);
             let dy = f64::from(to.y) - f64::from(from.y);
-            let length = dx.hypot(dy);
+            let length = segment_length(segment);
             if length == 0.0 {
                 continue;
             }
@@ -135,16 +157,17 @@ pub fn dashed_outline_at_phase(
                     let start = point(offset);
                     let end = point(next);
                     if start != end {
-                        if !active {
-                            outline = outline.move_to(start);
+                        if active {
+                            runs.last_mut().expect("active ink run").push(end);
+                        } else {
+                            runs.push(vec![start, end]);
                         }
-                        outline = outline.line_to(end);
                         active = true;
                     }
                 }
                 if piece == remaining {
                     ink = !ink;
-                    remaining = if ink { dash_length } else { gap_length };
+                    remaining = if ink { dash } else { gap };
                     if !ink {
                         active = false;
                     }
@@ -154,6 +177,23 @@ pub fn dashed_outline_at_phase(
                 offset = next;
             }
         }
+        if contour.closed
+            && runs.len() > 1
+            && runs[0][0] == points[0]
+            && runs.last().and_then(|run| run.last()) == Some(&points[0])
+        {
+            let first = runs.remove(0);
+            runs.last_mut()
+                .expect("closing ink run")
+                .extend(first.into_iter().skip(1));
+        }
+        for run in runs {
+            outline = outline.move_to(run[0]);
+            for point in run.into_iter().skip(1) {
+                outline = outline.line_to(point);
+            }
+        }
+        distance += length;
     }
     Ok(outline)
 }
@@ -234,6 +274,142 @@ mod tests {
     }
 
     #[test]
+    fn closed_outline_fits_repeats_and_joins_ink_across_the_seam() {
+        let path = VectorPath::new()
+            .move_to(Vec2::ZERO)
+            .line_to(Vec2::new(3.0, 0.0))
+            .line_to(Vec2::new(3.0, 4.0))
+            .close();
+        // The 3-4-5 perimeter is 12. Requested period 5 fits two repeats,
+        // each with three units of ink and three units of gap.
+        let outline = dashed_outline_at_phase(&path, 2.5, 2.5, -1.0, 0.002, 32).unwrap();
+        assert_eq!(
+            outline.commands(),
+            &[
+                start(3.0, 2.0),
+                line(3.0, 4.0),
+                line(2.4, 3.2),
+                start(0.6, 0.8),
+                line(0.0, 0.0),
+                line(2.0, 0.0),
+            ]
+        );
+        for phase in [-13.0, -7.0, 5.0, 11.0] {
+            assert_eq!(
+                dashed_outline_at_phase(&path, 2.5, 2.5, phase, 0.002, 32).unwrap(),
+                outline,
+            );
+        }
+        // A seam-crossing dash is one ordinary subpath: the source anchor is
+        // an interior join, even when callers choose round caps for dash ends.
+        let mesh = crate::tessellate_styled_with_fill(
+            &outline,
+            0.05,
+            StrokeJoin::Round,
+            StrokeCap::Round,
+            false,
+        )
+        .unwrap();
+        assert!(!mesh.indices.is_empty());
+        assert!(mesh
+            .vertices
+            .iter()
+            .all(|vertex| vertex.surface == crate::PathSurface::Stroke));
+    }
+
+    #[test]
+    fn closed_fit_preserves_unequal_duty_and_rounds_half_a_repeat_up() {
+        let path = VectorPath::new()
+            .move_to(Vec2::ZERO)
+            .line_to(Vec2::new(3.0, 0.0))
+            .line_to(Vec2::new(3.0, 2.0))
+            .line_to(Vec2::new(0.0, 2.0))
+            .close();
+        let outline = dashed_outline_at_phase(&path, 3.0, 1.0, -0.5, 0.002, 64).unwrap();
+        let runs = flatten_path(&outline, 0.002).unwrap();
+        // Perimeter 10 fits three repeats rather than 2.5. Three quarters of
+        // that perimeter is ink, including the run that crosses the seam.
+        assert_eq!(runs.len(), 3);
+        let ink: f64 = runs
+            .iter()
+            .flat_map(|run| run.points.windows(2))
+            .map(|points| {
+                (f64::from(points[1].x) - f64::from(points[0].x))
+                    .hypot(f64::from(points[1].y) - f64::from(points[0].y))
+            })
+            .sum();
+        assert!((ink - 7.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn closed_contours_keep_global_distance_and_share_the_piece_budget() {
+        let path = VectorPath::new()
+            .move_to(Vec2::ZERO)
+            .line_to(Vec2::new(3.0, 0.0))
+            .line_to(Vec2::new(3.0, 4.0))
+            .close()
+            .move_to(Vec2::new(10.0, 0.0))
+            .line_to(Vec2::new(14.0, 0.0))
+            .line_to(Vec2::new(14.0, 1.0))
+            .line_to(Vec2::new(10.0, 1.0))
+            .close();
+        // The second perimeter is 10 and keeps period 5. Its global origin
+        // is distance 12, so its first ink run is only half a unit long.
+        let outline = dashed_outline_at_phase(&path, 2.5, 2.5, 0.0, 0.002, 13).unwrap();
+        assert_eq!(
+            outline.commands(),
+            &[
+                start(0.0, 0.0),
+                line(3.0, 0.0),
+                start(3.0, 3.0),
+                line(3.0, 4.0),
+                line(1.8, 2.4),
+                start(13.0, 0.0),
+                line(14.0, 0.0),
+                line(14.0, 1.0),
+                line(13.5, 1.0),
+                start(11.0, 1.0),
+                line(10.0, 1.0),
+                line(10.0, 0.0),
+                line(10.5, 0.0),
+            ]
+        );
+        assert_eq!(
+            dashed_outline_at_phase(&path, 2.5, 2.5, 0.0, 0.002, 12),
+            Err(DashedOutlineError::PieceLimit)
+        );
+    }
+
+    #[test]
+    fn closed_contours_fit_at_least_one_repeat_and_skip_degenerate_geometry() {
+        let empty = VectorPath::new()
+            .move_to(Vec2::ZERO)
+            .close()
+            .move_to(Vec2::new(1.0, 1.0))
+            .line_to(Vec2::new(1.0, 1.0))
+            .close();
+        assert!(dashed_outline_at_phase(&empty, 50.0, 50.0, 0.0, 0.002, 0)
+            .unwrap()
+            .commands()
+            .is_empty());
+        let path = empty
+            .move_to(Vec2::ZERO)
+            .line_to(Vec2::new(3.0, 0.0))
+            .line_to(Vec2::new(3.0, 4.0))
+            .close();
+        assert_eq!(
+            dashed_outline_at_phase(&path, 50.0, 50.0, 0.0, 0.002, 8)
+                .unwrap()
+                .commands(),
+            &[start(0.0, 0.0), line(3.0, 0.0), line(3.0, 3.0)]
+        );
+        assert_eq!(
+            dashed_outline_at_phase(&path, 1e-308, 1e-308, 0.0, 0.002, 64),
+            Err(DashedOutlineError::PieceLimit)
+        );
+    }
+
+    #[test]
     fn curved_outline_uses_physical_distance_and_ordinary_stroke_mesh() {
         let path = VectorPath::new()
             .move_to(Vec2::ZERO)
@@ -302,10 +478,6 @@ mod tests {
         assert_eq!(
             dashed_outline_at_phase(&path, 1e-8, 1e-8, 0.0, 0.002, 64),
             Err(DashedOutlineError::PieceLimit)
-        );
-        assert_eq!(
-            dashed_outline_at_phase(&path.clone().close(), 0.5, 0.5, 0.0, 0.002, 64),
-            Err(DashedOutlineError::UnsupportedClosedContour)
         );
         assert_eq!(
             dashed_outline_at_phase(

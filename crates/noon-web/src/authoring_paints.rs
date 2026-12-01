@@ -14,6 +14,26 @@ mod wasm {
     use crate::{authoring_error::js_error, WasmAuthoringMobjectHandle};
     use wasm_bindgen::prelude::*;
 
+    /// Immutable pattern value; construction allocates no scene or GPU identity.
+    #[wasm_bindgen]
+    pub struct WasmStrokeFlow {
+        pub(crate) value: noon::StrokeFlow,
+    }
+
+    #[wasm_bindgen]
+    impl WasmStrokeFlow {
+        #[wasm_bindgen(constructor)]
+        pub fn new(
+            dash: Option<f64>,
+            interval: f64,
+            phase: f64,
+        ) -> Result<WasmStrokeFlow, JsValue> {
+            noon::integration::stroke_flow(dash, interval, phase)
+                .map(|value| Self { value })
+                .map_err(js_error)
+        }
+    }
+
     /// Immutable paint value; construction allocates no scene or GPU identity.
     #[wasm_bindgen]
     pub struct WasmLinearGradient {
@@ -153,6 +173,31 @@ pub use wasm::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stroke_flow_boundary_preserves_signed_phase_and_checks_narrowed_lengths() {
+        let dash = noon::integration::stroke_flow(Some(0.25), 0.35, -12.5).unwrap();
+        assert!(!dash.is_dotted());
+        assert_eq!(dash.phase(), -12.5);
+        let dots = noon::integration::stroke_flow(None, 0.6, 18.75).unwrap();
+        assert!(dots.is_dotted());
+        assert_eq!(dots.period(), 0.6);
+        assert_eq!(dots.phase(), 18.75);
+        for (dash, interval, phase) in [
+            (Some(0.0), 0.5, 0.0),
+            (Some(-0.2), 0.5, 0.0),
+            (Some(f64::MAX), 0.5, 0.0),
+            (None, 0.0, 0.0),
+            (None, f64::MIN_POSITIVE, 0.0),
+            (None, f64::INFINITY, 0.0),
+            (None, 0.5, f64::NAN),
+            (None, 0.5, f64::MAX),
+        ] {
+            let failure = noon::integration::stroke_flow(dash, interval, phase).unwrap_err();
+            assert_eq!(failure.code, "stroke_flow.invalid_pattern");
+        }
+    }
+
     #[test]
     fn hatch_boundary_preserves_units_and_checks_channels_before_narrowing() {
         let colors = [1.0, 0.0, 0.0, 0.5, 0.0, 0.0, 1.0, 0.25];

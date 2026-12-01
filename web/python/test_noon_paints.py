@@ -13,6 +13,50 @@ import _manim_updaters as updaters
 
 
 class PaintFacadeTests(unittest.TestCase):
+    def test_flow_uses_one_rust_value_for_constructor_target_and_live_edits(self):
+        definition = object()
+        js = types.ModuleType("js")
+        js.noonStrokeFlow = Mock(return_value=definition)
+        handle, context = Mock(), Mock()
+        value = object.__new__(noon.Mobject)
+        with patch.dict(sys.modules, {"js": js}), \
+             patch.object(handles, "_handle_for", return_value=handle), \
+             patch.object(handles, "_is_shared_family", return_value=False), \
+             patch.object(handles, "_path_authoring_context", return_value=None):
+            flow = noon.StrokeFlow(0.25, 0.35, phase=-8.23)
+            js.noonStrokeFlow.assert_called_once_with(0.25, 0.35, -8.23)
+            self.assertIs(copy.copy(flow), flow)
+            self.assertIs(copy.deepcopy(flow), flow)
+            self.assertIs(value.set_stroke_flow(flow), value)
+            handle.setStrokeFlow.assert_called_once_with(definition)
+            self.assertIs(value.set_stroke_flow(None), value)
+            handle.clearStrokeFlow.assert_called_once_with()
+            dots = noon.StrokeFlow.dots(0.6, phase=12.5)
+            self.assertEqual(js.noonStrokeFlow.call_args.args, (None, 0.6, 12.5))
+            with patch.object(handles, "_path_authoring_context", return_value=context):
+                value.set_stroke_flow(dots)
+                context.setStrokeFlow.assert_called_once_with(handle, definition)
+                value.set_stroke_flow(None)
+                context.clearStrokeFlow.assert_called_once_with(handle)
+            candidate = Mock()
+            handles._apply_shared_constructor_options(candidate, {"stroke_flow": flow})
+            candidate.setStrokeFlow.assert_called_once_with(definition)
+            for factory in (lambda: noon.StrokeFlow(True, 0.1),
+                            lambda: noon.StrokeFlow.dots("0.5"),
+                            lambda: noon.StrokeFlow.dots(0.5, phase=True),
+                            lambda: value.set_stroke_flow({"dash": 0.5})):
+                with self.assertRaises(TypeError):
+                    factory()
+            with patch.object(handles, "_is_shared_family", return_value=True), \
+                 self.assertRaises(NotImplementedError):
+                value.set_stroke_flow(flow)
+            token = updaters._ACTIVE_CANONICAL_CONTEXT.set(object())
+            try:
+                with self.assertRaises(NotImplementedError):
+                    value.set_stroke_flow(flow)
+            finally:
+                updaters._ACTIVE_CANONICAL_CONTEXT.reset(token)
+
     def test_hatching_uses_shared_values_and_detached_and_scene_owned_fills(self):
         definition = object()
         js = types.ModuleType("js")

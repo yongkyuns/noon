@@ -11,7 +11,8 @@ struct PaintPathOutput {
     @location(8) @interpolate(flat) polygon_count: u32,
     @location(9) paint: vec2<f32>,
     @location(10) path_distance: f32,
-    @location(11) @interpolate(flat) stroke_flow: vec3<f32>,
+    @location(11) @interpolate(flat) stroke_flow: vec4<f32>,
+    @location(12) flow_local: vec2<f32>,
 };
 
 @vertex
@@ -23,6 +24,7 @@ fn vs_paint_path(input: PathVertexInput) -> PaintPathOutput {
     output.path_progress = base.path_progress;
     output.path_distance = base.path_distance;
     output.stroke_flow = base.stroke_flow;
+    output.flow_local = base.flow_local;
     output.reveal = base.reveal;
     output.is_stroke = base.is_stroke;
     output.polygon_a = base.polygon_a;
@@ -48,6 +50,7 @@ fn paint_path_input(input: PaintPathOutput) -> PathVertexOutput {
     base.path_progress = input.path_progress;
     base.path_distance = input.path_distance;
     base.stroke_flow = input.stroke_flow;
+    base.flow_local = input.flow_local;
     base.reveal = input.reveal;
     base.is_stroke = input.is_stroke;
     base.polygon_a = input.polygon_a;

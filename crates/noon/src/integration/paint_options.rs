@@ -5,6 +5,26 @@ use crate::{
 };
 use std::sync::Arc;
 
+/// Language numeric coercion; the core value owns pattern validation.
+/// `dash == None` selects dots and treats `interval` as their spacing.
+pub fn stroke_flow(
+    dash: Option<f64>,
+    interval: f64,
+    phase: f64,
+) -> Result<crate::StrokeFlow, AuthoringFailure> {
+    let value = match dash {
+        Some(dash) => crate::StrokeFlow::new(dash as f32, interval as f32, phase as f32),
+        None => crate::StrokeFlow::dots(interval as f32, phase as f32),
+    };
+    value.ok_or_else(|| {
+        AuthoringFailure::new(
+            "invalid_input",
+            "stroke_flow.invalid_pattern",
+            "stroke flow requires finite positive lengths and a finite phase",
+        )
+    })
+}
+
 pub fn linear_gradient(
     start: &[f64],
     end: &[f64],

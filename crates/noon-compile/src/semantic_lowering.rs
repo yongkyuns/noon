@@ -18,6 +18,7 @@ mod publication;
 mod reachability;
 mod reactive;
 mod root_order;
+mod stroke_flow;
 
 pub use animation_payload::*;
 pub use animation_schedule::*;
@@ -31,5 +32,6 @@ pub use publication::*;
 pub use reachability::*;
 pub use reactive::*;
 pub use root_order::*;
+pub use stroke_flow::{validate_semantic_stroke_flow, validate_stroke_flow_geometry_style};
 
 mod viewer_groups;

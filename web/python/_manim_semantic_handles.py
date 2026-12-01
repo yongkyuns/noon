@@ -272,7 +272,7 @@ def _apply_shared_constructor_options(
         "position", "rotation", "scale", "fill", "stroke",
         "stroke_width", "stroke_width_mode", "stroke_join", "stroke_cap",
         "opacity", "fill_color", "stroke_color", "fill_opacity",
-        "stroke_opacity", "z_index",
+        "stroke_opacity", "stroke_flow", "z_index",
     }
     if allow_sheen_direction:
         allowed.update({"sheen_direction", "sheen_factor"})
@@ -314,6 +314,12 @@ def _apply_shared_constructor_options(
         engine_call(handle.setStrokeJoin, _ir._stroke_join(options["stroke_join"]))
     if "stroke_cap" in options:
         engine_call(handle.setStrokeCap, _ir._stroke_cap(options["stroke_cap"]))
+    if "stroke_flow" in options:
+        flow = _as_stroke_flow(options["stroke_flow"])
+        if flow is None:
+            engine_call(handle.clearStrokeFlow)
+        else:
+            engine_call(handle.setStrokeFlow, flow._definition)
     if "opacity" in options:
         engine_call(handle.setObjectOpacity, _ir._finite_number("opacity", options["opacity"]))
 
@@ -1632,6 +1638,35 @@ def _paint_authoring_target(value):
         context = _object_authoring_context(value) or _group_target_context(value)
         return value._semantic_family_handle, context, "Family"
     return _handle_for(value), _path_authoring_context(value), ""
+
+
+def _as_stroke_flow(flow):
+    if flow is None:
+        return None
+    from _noon_paints import StrokeFlow
+    if not isinstance(flow, StrokeFlow):
+        raise TypeError("stroke_flow expects a StrokeFlow or None")
+    return flow
+
+
+def _set_stroke_flow(self, flow):
+    from _manim_updaters import canonical_callback_phase_active
+    if canonical_callback_phase_active():
+        raise NotImplementedError("StrokeFlow requires an ordinary scene style edit")
+    if _is_shared_family(self):
+        raise NotImplementedError("StrokeFlow edits require one planar vector leaf")
+    flow = _as_stroke_flow(flow)
+    handle = _handle_for(self)
+    if handle is None:
+        raise RuntimeError("StrokeFlow requires the shared Rust authoring host")
+    context = _path_authoring_context(self)
+    method = "clearStrokeFlow" if flow is None else "setStrokeFlow"
+    arguments = () if flow is None else (flow._definition,)
+    if context is None:
+        engine_call(getattr(handle, method), *arguments)
+    else:
+        engine_call(getattr(context, method), handle, *arguments)
+    return self
 
 
 def _as_sketch_stroke(stroke):

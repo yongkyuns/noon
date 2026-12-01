@@ -93,7 +93,7 @@ impl std::fmt::Display for UnsupportedAuthoringOperation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::ContinuousPaintProfile => "continuous paint requires ordinary planar vector content and a representable finite gradient",
-            Self::StrokeFlowContent => "stroke flow requires ordinary planar vector content",
+            Self::StrokeFlowContent => "stroke flow requires a static planar vector stroke, scale_with_object width, no sketch, and fitted dot spacing at least its diameter",
             Self::ImageContent => "this operation requires raster-image content",
             Self::EffectiveFamilyLayoutRenderOverride => "effective family layout cannot use render-content overrides",
             Self::PlacementEffectiveAffineDriver => "move_to cannot compose with an active effective affine driver",

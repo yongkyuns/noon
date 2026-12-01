@@ -57,6 +57,51 @@ class SketchStroke:
             raise ValueError("sketch seed must be an unsigned 32-bit integer")
 
 
+class StrokeFlow:
+    """Retained foreground dashes, or circular dots with ``StrokeFlow.dots``.
+
+    Lengths and signed ``phase`` are local scene distances. Dot diameter is the
+    local stroke width. Dot spacing, including the effective spacing after a
+    closed contour fits the nearest positive number of repeats, must be at
+    least that diameter. The fitted repeats keep the seam continuous. Separate
+    circles can overlap at sharp folds and composite in normal painter order.
+    Animate matching patterns with
+    ``mobject.animate.set_stroke_flow(...)``; phase remains unwrapped and the
+    ordinary timeline controls speed, direction, pauses and seeking.
+
+    Applies to a planar vector leaf with a stroke that scales with its object.
+    Use ``set_stroke_flow(None)`` to restore its solid foreground stroke.
+    Dot diameter changes use instantaneous validated stroke-width edits. Clear
+    dots before animating width, or wait for width animation to finish before
+    applying dots; width drivers and dotted flow cannot run together.
+    """
+    __slots__ = ("_definition",)
+
+    def __init__(self, dash, gap, *, phase=0.0):
+        from _noon_host import noonStrokeFlow
+        self._definition = engine_call(
+            noonStrokeFlow, _number(dash, "dash length"),
+            _number(gap, "gap length"), _number(phase, "stroke flow phase"),
+        )
+
+    @classmethod
+    def dots(cls, spacing, *, phase=0.0):
+        from _noon_host import noonStrokeFlow
+        value = cls.__new__(cls)
+        value._definition = engine_call(
+            noonStrokeFlow, None, _number(spacing, "dot spacing"),
+            _number(phase, "stroke flow phase"),
+        )
+        return value
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        memo[id(self)] = self
+        return self
+
+
 class HatchPaint:
     """Parallel or crossed lines anchored to the object's local origin.
 

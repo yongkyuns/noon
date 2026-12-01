@@ -74,7 +74,6 @@ impl Scene {
     ) -> Result<(), AuthoringError> {
         self.require_object(object)?;
         let mut state = object.state()?;
-        object.validate_stroke_flow_content(state.content, flow)?;
         state.style.stroke_flow = flow;
         self.publish_object_style(object, state.style)
     }

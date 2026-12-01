@@ -1583,6 +1583,19 @@ impl MobjectHandle {
     pub fn set_stroke_width(&mut self, width: f64) -> Result<(), PyErr> {
         self.handle.set_stroke_width(width).map_err(engine_error)
     }
+
+    #[pyo3(name = "setStrokeFlow")]
+    fn set_stroke_flow(&mut self, flow: &crate::paints::StrokeFlow) -> PyResult<()> {
+        self.handle
+            .set_stroke_flow(Some(flow.value))
+            .map_err(engine_error)
+    }
+
+    #[pyo3(name = "clearStrokeFlow")]
+    fn clear_stroke_flow(&mut self) -> PyResult<()> {
+        self.handle.set_stroke_flow(None).map_err(engine_error)
+    }
+
     #[getter(strokeWidth)]
     fn stroke_width(&self) -> PyResult<f64> {
         self.handle.stroke_width().map_err(engine_error)

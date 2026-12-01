@@ -4206,6 +4206,18 @@ mod wasm {
             self.handle.set_stroke_width(width).map_err(js_error)
         }
 
+        #[wasm_bindgen(js_name = setStrokeFlow)]
+        pub fn set_stroke_flow(&mut self, flow: &crate::WasmStrokeFlow) -> Result<(), JsValue> {
+            self.handle
+                .set_stroke_flow(Some(flow.value))
+                .map_err(js_error)
+        }
+
+        #[wasm_bindgen(js_name = clearStrokeFlow)]
+        pub fn clear_stroke_flow(&mut self) -> Result<(), JsValue> {
+            self.handle.set_stroke_flow(None).map_err(js_error)
+        }
+
         #[wasm_bindgen(js_name = setStrokeOpacity)]
         pub fn set_stroke_opacity(&mut self, opacity: f64) -> Result<(), JsValue> {
             self.handle.set_stroke_opacity(opacity).map_err(js_error)

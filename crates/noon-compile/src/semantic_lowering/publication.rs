@@ -1647,6 +1647,12 @@ fn lower_semantic_publication(
     let mut resource_additions = CompiledResources::default();
     let mut numeric_text = Vec::new();
     for (node, state) in prepared.object_updates() {
+        super::validate_semantic_stroke_flow(
+            &state,
+            prepared.store(),
+            prepared.store().semantic_object_state_checked(node).ok(),
+        )
+        .map_err(|reason| SemanticLoweringError::UnsupportedStrokeFlow { node, reason })?;
         if !reachability.is_reachable(node) || prepared.node_is_removed(node) {
             continue;
         }

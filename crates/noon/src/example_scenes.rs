@@ -115,6 +115,7 @@ pub mod special_camera_settings;
 pub mod specialized_geometry;
 pub mod sphere_sketch_silhouette;
 pub mod static_hold;
+pub mod stroke_flow;
 pub mod surface_create;
 pub mod surface_deformation;
 pub mod surface_relief;

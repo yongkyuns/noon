@@ -306,9 +306,17 @@ pub enum SemanticAffineAnimationTrackError {
 impl std::fmt::Display for SemanticAffineAnimationTrackError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::EffectTarget { animation, error } => write!(formatter, "animation {animation:?}: {error}"),
-            Self::GlowDriverConflict { first_animation, next_animation, property } => write!(formatter,
-                "glow channel {property:?} has conflicting drivers {first_animation:?} and {next_animation:?}"),
+            Self::EffectTarget { animation, error } => {
+                write!(formatter, "animation {animation:?}: {error}")
+            }
+            Self::GlowDriverConflict {
+                first_animation,
+                next_animation,
+                property,
+            } => write!(
+                formatter,
+                "glow channel {property:?} has conflicting drivers {first_animation:?} and {next_animation:?}"
+            ),
             Self::Animation(error) => error.fmt(formatter),
             Self::Target {
                 animation,
@@ -2847,6 +2855,19 @@ pub(super) fn lower_transform_channels(
     interpolation: noon_core::SemanticTransformInterpolation,
     path_arc: f64,
 ) -> Result<Vec<LoweredAffineChannel>, AffinePayloadIssue> {
+    let patterned = source.style.stroke_flow.is_some()
+        || target.style.stroke_flow.is_some()
+        || from.style.stroke_flow.is_some();
+    if patterned && source.content != target.content {
+        return Err(AffinePayloadIssue::UnsupportedContentChange);
+    }
+    super::super::stroke_flow::validate_stroke_flow_width_animation(
+        from.style.stroke_flow,
+        from.style.stroke_width.into(),
+        target.style.stroke_flow,
+        target.style.stroke_width,
+    )
+    .map_err(|_| AffinePayloadIssue::UnsupportedStyleChange)?;
     if let Some([start, end]) = super::transform_payload::mesh_endpoints(store, source, target) {
         let pair = noon_core::MeshMorph::between(start, end)
             .ok_or(AffinePayloadIssue::UnsupportedContentChange)?;
@@ -2945,6 +2966,9 @@ pub(super) fn lower_transform_channels(
         if !point_transform {
             return Err(AffinePayloadIssue::UnsupportedPointCorrespondence);
         }
+    }
+    if patterned {
+        return Err(AffinePayloadIssue::UnsupportedPointCorrespondence);
     }
     if from.fill_paint.is_some()
         || matches!(
@@ -3454,8 +3478,10 @@ mod tests {
         );
         copy.apply(&mut store).unwrap();
         let copied = store.node(target).unwrap().family_opacity_copy_provenance();
-        assert!(lower_family_object_opacity_channel(owner, 0.5, 1.0, 0.3, copied, true).is_none(),
-            "an untouched copied method domain remains omitted even when authored and effective values differ");
+        assert!(
+            lower_family_object_opacity_channel(owner, 0.5, 1.0, 0.3, copied, true).is_none(),
+            "an untouched copied method domain remains omitted even when authored and effective values differ"
+        );
         let full =
             lower_family_object_opacity_channel(owner, 1.0, 1.0, 0.3, copied, false).unwrap();
         assert_eq!(full.property, Property::Opacity);

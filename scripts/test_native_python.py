@@ -62,7 +62,7 @@ video.set_opacity(0.85)
                      "showcase_mounted_callout",
                      "glow_pulse", "ordered_effects", "composed_effects", "effect_restore",
                      "noise_dissolve",
-                     "linear_gradient", "radial_gradient", "noise_paint", "hatch_paint",
+                     "linear_gradient", "radial_gradient", "noise_paint", "hatch_paint", "stroke_flow",
                      "image_fill", "showcase_layered_effects", "showcase_painted_surfaces",
                      "ordinary_path_construction", "ordinary_path_editing", "ordinary_path_smoothing",
                      "specialized_geometry", "live_geometry_construction",

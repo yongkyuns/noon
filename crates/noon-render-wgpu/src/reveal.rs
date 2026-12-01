@@ -7,10 +7,10 @@ pub(crate) enum AnalyticRevealKey {
     Line([u32; 4]),
 }
 
-/// Sketch and supported flow strokes need the full canonical outline; reveal
+/// Sketch and authored flow strokes need the full canonical outline; reveal
 /// and flow phase are instance properties, not changes to this outline.
 pub(crate) fn retains_full_analytic_outline(style: Style) -> bool {
-    style.sketch_stroke.is_some() || super::pack_stroke_flow(style)[1] > 0.0
+    style.sketch_stroke.is_some() || style.stroke_flow.is_some()
 }
 
 /// Analytic primitives with a background stroke need the same layered path

@@ -16,6 +16,7 @@ mod render_order;
 mod reveal;
 mod sampled_morph;
 mod stroke_coverage;
+mod stroke_flow;
 pub mod text;
 
 pub use gpu::*;
@@ -153,7 +154,8 @@ pub struct PathInstance {
     pub path_params: [f32; 2],
     /// Solid paint used by the separately tessellated background stroke.
     pub background_stroke: [f32; 4],
-    /// Dash length, period, wrapped phase, reserved. Zero period disables flow.
+    /// Dash length, authored period, physical phase, dot radius. A positive
+    /// radius selects dots; zero period disables foreground flow entirely.
     pub stroke_flow: [f32; 4],
 }
 
@@ -189,7 +191,10 @@ impl PathVertex {
     /// partial reveals use this same corner selection in the GPU shader.
     pub fn local_corner(&self, target: bool) -> [f32; 2] {
         let corner = (self.surface >> POLYGON_CORNER_SHIFT) & 3;
-        if self.surface & POLYGON_COVERAGE_FLAG != 0 && corner != 0 {
+        if self.surface & POLYGON_COVERAGE_FLAG != 0
+            && self.surface & STROKE_FLOW_FLAG == 0
+            && corner != 0
+        {
             self.polygon[corner as usize - 1][usize::from(target)]
         } else if target {
             self.target_position
@@ -613,6 +618,7 @@ struct PathMeshKey {
     stroke_cap: StrokeCap,
     sketch_stroke: Option<[u32; 2]>,
     fill_enabled: bool,
+    stroke_flow: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -625,6 +631,7 @@ struct CachedPathMesh {
     stroke_cap: StrokeCap,
     sketch_stroke: Option<[u32; 2]>,
     fill_enabled: bool,
+    stroke_flow: bool,
     mesh: TessellatedPath,
     bounds: Option<[noon_core::Rect; 2]>,
     resident: Option<path_residency::ResidentPathRanges>,
@@ -2221,6 +2228,21 @@ impl FramePreparer {
                 };
                 let reveal_head_available = reveal_head.is_some()
                     || !should_create_path_reveal_head(object, frame.reveal(object_index));
+                let flow_dimensions_valid = object.style.stroke_flow.is_none_or(|flow| {
+                    let previous = self.paths[*index].stroke_flow;
+                    (previous[0] == flow.dash()
+                        && previous[1] == flow.period()
+                        && previous[3]
+                            == if flow.is_dotted() {
+                                object.style.stroke_width * 0.5
+                            } else {
+                                0.0
+                            })
+                        || cache
+                            .mesh
+                            .stroke_flow_geometry()
+                            .is_some_and(|geometry| geometry.validate(flow).is_ok())
+                });
                 self.path_ids.get(*index) == Some(&object.id)
                     && geometry_matches
                     && cache.sampled.as_ref().is_none_or(|sampled| {
@@ -2239,6 +2261,9 @@ impl FramePreparer {
                     && cache.stroke_join == object.style.stroke_join
                     && cache.stroke_cap == object.style.stroke_cap
                     && cache.sketch_stroke == sketch_stroke_key(object.style)
+                    && cache.stroke_flow == object.style.stroke_flow.is_some()
+                    && flow_dimensions_valid
+                    && validate_stroke_flow_profile(&cache.path, object.style).is_ok()
                     && path_fill_cache_matches(cache.fill_enabled, &cache.path, object.style)
             }
             PreparedSlot::Unsupported(index) => {
@@ -2309,8 +2334,15 @@ impl FramePreparer {
                 style.stroke_cap,
                 sketch_stroke_key(style),
                 fill_enabled,
+                style.stroke_flow.is_some(),
             );
             if let Some(index) = self.find_cached_path_mesh_index(path, key) {
+                if let (Some(flow), Some(geometry)) = (
+                    style.stroke_flow,
+                    self.path_mesh_cache[index].mesh.stroke_flow_geometry(),
+                ) {
+                    geometry.validate(flow)?;
+                }
                 self.mark_path_mesh_used(index);
                 return Ok((index, false));
             }
@@ -2335,6 +2367,7 @@ impl FramePreparer {
             style.stroke_cap,
             sketch_stroke_key(style),
             fill_enabled,
+            style.stroke_flow.is_some(),
         );
         let index = self.path_mesh_cache.len();
         let last_used = self.next_path_mesh_use();
@@ -2347,6 +2380,7 @@ impl FramePreparer {
             stroke_cap: style.stroke_cap,
             sketch_stroke: sketch_stroke_key(style),
             fill_enabled,
+            stroke_flow: style.stroke_flow.is_some(),
             bounds: tessellated_path_bounds(&mesh),
             mesh,
             resident: None,
@@ -2369,6 +2403,7 @@ impl FramePreparer {
                     && entry.stroke_cap == key.stroke_cap
                     && entry.sketch_stroke == key.sketch_stroke
                     && entry.fill_enabled == key.fill_enabled
+                    && entry.stroke_flow == key.stroke_flow
             })
         })
     }
@@ -2466,6 +2501,7 @@ impl FramePreparer {
                         object.style.stroke_cap,
                         sketch_stroke_key(object.style),
                         fill_enabled,
+                        object.style.stroke_flow.is_some(),
                     );
                     self.find_cached_path_mesh_index(path, key)
                 })
@@ -2513,6 +2549,7 @@ impl FramePreparer {
                 entry.stroke_cap,
                 entry.sketch_stroke,
                 entry.fill_enabled,
+                entry.stroke_flow,
             );
             let new_index = self.path_mesh_cache.len();
             remapped_indices[old_index] = Some(new_index);
@@ -2636,7 +2673,20 @@ fn tessellate_path_mesh_with_fill(
     transform: Transform2D,
     fill_enabled: bool,
 ) -> Result<TessellatedPath, noon_geometry::GeometryError> {
+    validate_stroke_flow_profile(path, style)?;
     let background_stroke_width = effective_background_stroke_width(style);
+    if let Some(flow) = style.stroke_flow {
+        let mesh = noon_geometry::tessellate_styled_with_stroke_flow(
+            path,
+            style.stroke_width,
+            background_stroke_width,
+            style.stroke_join,
+            style.stroke_cap,
+            fill_enabled,
+        )?;
+        mesh.stroke_flow_geometry().unwrap().validate(flow)?;
+        return Ok(mesh);
+    }
     let transformed_path;
     let tessellation_path = if style.stroke_width_mode == StrokeWidthMode::ScreenSpace {
         transformed_path = transform_path_without_translation(path, transform);
@@ -2666,6 +2716,22 @@ fn tessellate_path_mesh_with_fill(
         style.stroke_cap,
         fill_enabled,
     )
+}
+
+fn validate_stroke_flow_profile(
+    path: &VectorPath,
+    style: Style,
+) -> Result<(), noon_geometry::GeometryError> {
+    if style.stroke_flow.is_some()
+        && (path.morph_target().is_some()
+            || style.stroke_width_mode != StrokeWidthMode::ScaleWithObject
+            || style.sketch_stroke.is_some())
+    {
+        return Err(noon_geometry::GeometryError::Tessellation(
+            "retained stroke flow requires a static, object-scaled, unsketched path".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn effective_background_stroke_width(style: Style) -> f32 {
@@ -2746,6 +2812,7 @@ fn path_mesh_key(
     stroke_cap: StrokeCap,
     sketch_stroke: Option<[u32; 2]>,
     fill_enabled: bool,
+    stroke_flow: bool,
 ) -> PathMeshKey {
     let mut hasher = DefaultHasher::new();
     hash_vector_path(path, &mut hasher);
@@ -2758,6 +2825,7 @@ fn path_mesh_key(
         stroke_cap,
         sketch_stroke,
         fill_enabled,
+        stroke_flow,
     }
 }
 
@@ -2861,6 +2929,7 @@ fn pack_line(object: &FrameObjectState, reveal: f32) -> LineInstance {
 fn should_create_path_reveal_head(object: &FrameObjectState, reveal: f32) -> bool {
     // Sketch meshes play either direction without reallocating the rounded pen head.
     (reveal < 1.0 || object.style.sketch_stroke.is_some())
+        && (object.style.stroke_flow.is_none() || object.style.stroke.is_none())
         && object.style.stroke_cap == StrokeCap::Round
         && object.style.stroke_width > 0.0
         && (object.style.stroke.is_some() || object.style.fill.is_some())
@@ -2930,9 +2999,8 @@ fn pack_path(
     }
 }
 
-/// Phase is reduced once per dirty instance, not per vertex or animation tick
-/// on the geometry cache. Screen-space strokes bake transforms into geometry
-/// and require a separate metric policy before they can use this lane.
+/// Preserve physical phase for per-contour GPU fitting. Preparing a dirty
+/// instance never edits its geometry or evaluates a second clock.
 fn pack_stroke_flow(style: Style) -> [f32; 4] {
     if style.stroke_width_mode != StrokeWidthMode::ScaleWithObject || style.sketch_stroke.is_some()
     {
@@ -2941,14 +3009,23 @@ fn pack_stroke_flow(style: Style) -> [f32; 4] {
     let Some(flow) = style.stroke_flow.filter(|flow| flow.is_valid()) else {
         return [0.0; 4];
     };
-    let period = flow.dash() + flow.gap();
-    [flow.dash(), period, flow.phase().rem_euclid(period), 0.0]
+    [
+        flow.dash(),
+        flow.period(),
+        flow.phase(),
+        if flow.is_dotted() {
+            style.stroke_width * 0.5
+        } else {
+            0.0
+        },
+    ]
 }
 
 const POLYGON_COVERAGE_FLAG: u32 = 1 << 25;
 const POLYGON_QUAD_FLAG: u32 = 1 << 26;
 const POLYGON_CORNER_SHIFT: u32 = 27;
 const POLYGON_TIGHT_FLAG: u32 = 1 << 29;
+const STROKE_FLOW_FLAG: u32 = 1 << 30;
 /// Eligibility only examines bounded planner output so morph preparation stays
 /// local even when an authored contour contains many segments.
 const MAX_CONVEX_MORPH_VERTICES: usize = 129;
@@ -2992,6 +3069,19 @@ fn tessellated_path_bounds(mesh: &TessellatedPath) -> Option<[noon_core::Rect; 2
             max[index].y = max[index].y.max(point.y);
         }
     }
+    if let Some(flow) = mesh.stroke_flow_geometry() {
+        let radius = Vec2::new(flow.stroke_width * 0.5, flow.stroke_width * 0.5);
+        for segment in &flow.segments {
+            for point in [segment.start, segment.end] {
+                for index in 0..2 {
+                    min[index].x = min[index].x.min((point - radius).x);
+                    min[index].y = min[index].y.min((point - radius).y);
+                    max[index].x = max[index].x.max((point + radius).x);
+                    max[index].y = max[index].y.max((point + radius).y);
+                }
+            }
+        }
+    }
     Some([
         noon_core::Rect::new(min[0], max[0]),
         noon_core::Rect::new(min[1], max[1]),
@@ -2999,7 +3089,9 @@ fn tessellated_path_bounds(mesh: &TessellatedPath) -> Option<[noon_core::Rect; 2
 }
 
 pub(crate) fn packed_path_vertex_count(mesh: &TessellatedPath) -> usize {
-    if single_filled_convex_polygon(mesh).is_some() {
+    if let Some((vertices, _)) = stroke_flow::counts(mesh) {
+        vertices
+    } else if single_filled_convex_polygon(mesh).is_some() {
         4
     } else if let Some((vertices, _)) = stroke_coverage::pack(mesh) {
         vertices.len()
@@ -3009,7 +3101,9 @@ pub(crate) fn packed_path_vertex_count(mesh: &TessellatedPath) -> usize {
 }
 
 pub(crate) fn packed_path_index_count(mesh: &TessellatedPath) -> usize {
-    if single_filled_convex_polygon(mesh).is_some() {
+    if let Some((_, indices)) = stroke_flow::counts(mesh) {
+        indices
+    } else if single_filled_convex_polygon(mesh).is_some() {
         6
     } else if let Some((_, indices)) = stroke_coverage::pack(mesh) {
         indices.len()
@@ -3019,6 +3113,9 @@ pub(crate) fn packed_path_index_count(mesh: &TessellatedPath) -> usize {
 }
 
 pub(crate) fn pack_path_mesh(mesh: &TessellatedPath) -> (Vec<PathVertex>, Vec<u32>) {
+    if let Some(packed) = stroke_flow::pack(mesh) {
+        return packed;
+    }
     if let Some(polygon) = single_filled_convex_polygon(mesh) {
         return (
             TRIANGLE_QUAD
@@ -3065,7 +3162,9 @@ pub(crate) fn pack_path_mesh(mesh: &TessellatedPath) -> (Vec<PathVertex>, Vec<u3
 }
 
 pub(crate) fn path_coverage(mesh: &TessellatedPath) -> PathCoverage {
-    if single_filled_convex_polygon(mesh).is_some() {
+    if mesh.stroke_flow_geometry().is_some() {
+        PathCoverage::PolygonalStroke
+    } else if single_filled_convex_polygon(mesh).is_some() {
         PathCoverage::ConvexFill
     } else if stroke_coverage::eligible(mesh) {
         PathCoverage::PolygonalStroke
@@ -4238,7 +4337,7 @@ mod tests {
         let mut preparer = FramePreparer::new();
         let initial = preparer.prepare(&frame).unwrap();
         let vertices = initial.path_vertices.to_vec();
-        assert_eq!(initial.paths[0].stroke_flow, [0.2, 0.5, 0.375, 0.0]);
+        assert_eq!(initial.paths[0].stroke_flow, [0.2, 0.5, -0.125, 0.0]);
         assert!(vertices
             .iter()
             .any(|v| f32::from_bits(v.distance_bits) > 1.0));
@@ -4247,12 +4346,38 @@ mod tests {
             .prepare_incremental(&frame, &FrameChanges::objects(vec![0]))
             .unwrap();
         assert_eq!(advanced.paths[0].stroke_flow, [0.2, 0.5, 0.125, 0.0]);
-        assert_eq!(advanced.paths[1].stroke_flow, [0.2, 0.5, 0.375, 0.0]);
+        assert_eq!(advanced.paths[1].stroke_flow, [0.2, 0.5, -0.125, 0.0]);
         assert_eq!(advanced.path_vertices, vertices.as_slice());
         assert!(!advanced.path_geometry_dirty);
         assert_eq!(advanced.stats.geometry_cache_misses, 0);
         assert_eq!(advanced.path_dirty_ranges.len(), 1);
         assert_eq!(advanced.path_dirty_ranges[0], 0..1);
+    }
+
+    #[test]
+    fn stroke_flow_external_values_preserve_physical_fields() {
+        let dots = noon_core::StrokeFlow::dots(0.7, -3.25).unwrap();
+        let fields = serde_json::to_value(dots).unwrap();
+        assert_eq!(
+            fields.get("spacing").and_then(serde_json::Value::as_f64),
+            Some(f64::from(0.7_f32))
+        );
+        assert!(fields.get("dash").is_none());
+        assert_eq!(
+            serde_json::from_value::<noon_core::StrokeFlow>(fields).unwrap(),
+            dots
+        );
+        let dash_fields = serde_json::json!({"dash":0.2,"gap":0.3,"phase":-4.0});
+        assert_eq!(
+            serde_json::from_value::<noon_core::StrokeFlow>(dash_fields).unwrap(),
+            noon_core::StrokeFlow::new(0.2, 0.3, -4.0).unwrap()
+        );
+        for invalid in [
+            serde_json::json!({"spacing":0.0,"phase":0.0}),
+            serde_json::json!({"dash":-1.0,"gap":1.0,"phase":0.0}),
+        ] {
+            assert!(serde_json::from_value::<noon_core::StrokeFlow>(invalid).is_err());
+        }
     }
 
     #[test]
@@ -4277,7 +4402,7 @@ mod tests {
             let initial = preparer.prepare(&frame).unwrap();
             assert_eq!(initial.paths.len(), 1);
             assert_eq!(initial.circles.len(), 1);
-            assert_eq!(initial.paths[0].stroke_flow, [0.2, 0.5, 0.375, 0.0]);
+            assert_eq!(initial.paths[0].stroke_flow, [0.2, 0.5, -0.125, 0.0]);
             let vertices = initial.path_vertices.to_vec();
             assert!(vertices
                 .iter()
@@ -4290,7 +4415,7 @@ mod tests {
                     .prepare_incremental(&frame, &FrameChanges::objects(vec![0]))
                     .unwrap();
                 assert_eq!(prepared.paths.len(), 1);
-                assert_eq!(prepared.paths[0].stroke_flow[2], phase.rem_euclid(0.5));
+                assert_eq!(prepared.paths[0].stroke_flow[2], phase);
                 assert_eq!(prepared.paths[0].path_params[0], reveal);
                 assert_eq!(prepared.path_vertices, vertices.as_slice());
                 assert!(!prepared.path_geometry_dirty);
@@ -4301,6 +4426,54 @@ mod tests {
                 assert!(prepared.circle_dirty_ranges.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn circular_stroke_flow_updates_only_the_retained_instance_across_seeks() {
+        let path = VectorPath::new()
+            .move_to(Vec2::new(-1.0, -1.0))
+            .line_to(Vec2::new(1.0, -1.0))
+            .line_to(Vec2::new(1.0, 1.0))
+            .close();
+        let mut state = object(1, GeometryRef::path(path));
+        state.style.fill = Some(Color::BLACK);
+        state.style.stroke = Some(Color::WHITE);
+        state.style.stroke_width = 0.2;
+        state.style.background_stroke = Some(Color::WHITE);
+        state.style.background_stroke_width = 0.3;
+        state.style.stroke_flow = noon_core::StrokeFlow::dots(0.7, 0.0);
+        let mut frame = frame(vec![state]);
+        let mut preparer = FramePreparer::new();
+        let initial = preparer.prepare(&frame).unwrap();
+        let vertices = initial.path_vertices.to_vec();
+        let indices = initial.path_indices.to_vec();
+        assert_eq!(initial.paths[0].stroke_flow, [0.0, 0.7, 0.0, 0.1]);
+        assert!(vertices
+            .iter()
+            .any(|v| v.surface & PATH_BACKGROUND_STROKE_FLAG != 0));
+        assert!(vertices.iter().any(|v| v.surface & 1 == 0));
+        for (phase, reveal) in [(4.25, 1.0), (-2.0, 0.4), (0.0, 1.0)] {
+            frame.objects[0].style.stroke_flow = noon_core::StrokeFlow::dots(0.7, phase);
+            frame.reveals[0] = reveal;
+            let prepared = preparer
+                .prepare_incremental(&frame, &FrameChanges::objects(vec![0]))
+                .unwrap();
+            assert_eq!(prepared.paths[0].stroke_flow, [0.0, 0.7, phase, 0.1]);
+            assert_eq!(prepared.path_vertices, vertices);
+            assert_eq!(prepared.path_indices, indices);
+            assert!(!prepared.path_geometry_dirty);
+            assert_eq!(prepared.stats.geometry_cache_misses, 0);
+            assert_eq!(prepared.stats.instances_repacked, 1);
+            assert_eq!(prepared.path_dirty_ranges.len(), 1);
+            assert_eq!(prepared.path_dirty_ranges[0], 0..1);
+        }
+        frame.objects[0].style.stroke_flow = noon_core::StrokeFlow::new(0.3, 0.4, 0.0);
+        let switched = preparer
+            .prepare_incremental(&frame, &FrameChanges::objects(vec![0]))
+            .unwrap();
+        assert_eq!(switched.path_vertices, vertices);
+        assert_eq!(switched.path_indices, indices);
+        assert!(!switched.path_geometry_dirty);
     }
 
     #[test]

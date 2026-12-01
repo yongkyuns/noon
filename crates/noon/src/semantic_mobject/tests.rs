@@ -5,6 +5,7 @@ use crate::{Scene, UnsupportedAuthoringOperation};
 fn authored_stroke_flow_edits_only_the_selected_vector_style() {
     let mut scene = Scene::new();
     let mut options = ManimGeometryOptions::line(-2.0, 0.0, 2.0, 0.0).unwrap();
+    options.set_stroke_width_mode("scale_with_object").unwrap();
     let initial = noon_core::StrokeFlow::new(0.25, 0.75, -0.5).unwrap();
     options.set_stroke_flow(Some(initial));
     let mut line = scene.geometry(options).unwrap();
@@ -32,7 +33,9 @@ fn authored_stroke_flow_edits_only_the_selected_vector_style() {
 #[test]
 fn live_stroke_flow_edits_publish_without_replacing_geometry_or_other_objects() {
     let mut scene = Scene::new();
-    let line = scene.line((-2.0, 0.0), (2.0, 0.0)).unwrap();
+    let mut options = ManimGeometryOptions::line(-2.0, 0.0, 2.0, 0.0).unwrap();
+    options.set_stroke_width_mode("scale_with_object").unwrap();
+    let line = scene.geometry(options).unwrap();
     let other = scene.circle(0.5).unwrap();
     scene.add(&line).unwrap();
     scene.add(&other).unwrap();
@@ -72,12 +75,261 @@ fn live_stroke_flow_edits_publish_without_replacing_geometry_or_other_objects() 
 fn arrow_constructor_patterns_only_the_shaft() {
     let scene = Scene::new();
     let mut options = crate::ManimArrowOptions::double_arrow(-2.0, 0.0, 2.0, 0.0).unwrap();
+    options.set_stroke_width_mode("scale_with_object").unwrap();
     let flow = noon_core::StrokeFlow::new(0.25, 0.75, 0.0).unwrap();
     options.set_stroke_flow(Some(flow));
     let arrow = crate::ManimArrow::create(Rc::clone(scene.integration_store()), options).unwrap();
     assert_eq!(arrow.shaft().stroke_flow().unwrap(), Some(flow));
     assert_eq!(arrow.end_tip().stroke_flow().unwrap(), None);
     assert_eq!(arrow.start_tip().unwrap().stroke_flow().unwrap(), None);
+}
+
+#[test]
+fn stroke_flow_constructor_rejections_preserve_identity_revision_and_resources() {
+    let mut scene = Scene::new();
+    let revision = scene.revision();
+    let resources = scene
+        .integration_store()
+        .borrow()
+        .geometry_resources()
+        .stats();
+    let path = VectorPath::new()
+        .move_to(Vec2::ZERO)
+        .line_to(Vec2::new(0.2, 0.0))
+        .line_to(Vec2::new(0.2, 0.2))
+        .line_to(Vec2::new(0.0, 0.2))
+        .close();
+    // Requested 0.3 spacing exceeds 0.29 diameter, but three fitted repeats on
+    // this 0.8 contour would overlap. Reject before the path resource publishes.
+    let mut crowded = ManimGeometryOptions::path(path.clone()).unwrap();
+    crowded.set_stroke_width_mode("scale_with_object").unwrap();
+    crowded.set_stroke_width(0.29).unwrap();
+    crowded.set_stroke_flow(noon_core::StrokeFlow::dots(0.3, 0.0));
+
+    let mut screen = ManimGeometryOptions::line(0.0, 0.0, 1.0, 0.0).unwrap();
+    screen.set_stroke_flow(noon_core::StrokeFlow::new(0.25, 0.25, 0.0));
+    let mut sketch = screen.clone();
+    sketch.set_stroke_width_mode("scale_with_object").unwrap();
+    sketch.set_sketch_stroke(Color::WHITE, 1.0, 0).unwrap();
+    let mut morph = ManimGeometryOptions::path(path.clone().with_morph_target(path)).unwrap();
+    morph.set_stroke_width_mode("scale_with_object").unwrap();
+    morph.set_stroke_flow(noon_core::StrokeFlow::new(0.25, 0.25, 0.0));
+
+    for options in [crowded, screen, sketch, morph] {
+        assert!(matches!(
+            scene.geometry(options),
+            Err(AuthoringError::Unsupported(
+                UnsupportedAuthoringOperation::StrokeFlowContent
+            ))
+        ));
+        assert_eq!(scene.revision(), revision);
+        assert_eq!(
+            scene
+                .integration_store()
+                .borrow()
+                .geometry_resources()
+                .stats(),
+            resources
+        );
+    }
+}
+
+#[test]
+fn stroke_flow_style_rejections_are_atomic_detached_cold_and_live() {
+    let mut scene = Scene::new();
+    let mut options = ManimGeometryOptions::line(0.0, 0.0, 2.0, 0.0).unwrap();
+    options.set_stroke_width_mode("scale_with_object").unwrap();
+    options.set_stroke_width(0.1).unwrap();
+    options.set_stroke_flow(noon_core::StrokeFlow::dots(0.3, -0.25));
+    let mut line = scene.geometry(options).unwrap();
+    let before = line.state().unwrap();
+    let revision = scene.revision();
+    assert!(line.set_stroke_width(0.31).is_err());
+    assert!(line.set_stroke_width_mode("screen_space").is_err());
+    assert!(scene.set_stroke_width(&line, 0.31).is_err());
+    assert_eq!(line.state().unwrap(), before);
+    assert_eq!(scene.revision(), revision);
+
+    scene.add(&line).unwrap();
+    let mut running = scene.into_execution().unwrap();
+    let publication = running.session().publication_context();
+    let effective = running.scene().effective(&line).unwrap();
+    assert!(running.scene_mut().set_stroke_width(&line, 0.31).is_err());
+    assert!(running
+        .scene_mut()
+        .set_stroke_flow(&line, noon_core::StrokeFlow::dots(0.05, 2.0),)
+        .is_err());
+    assert_eq!(running.session().publication_context(), publication);
+    assert_eq!(running.scene().effective(&line).unwrap(), effective);
+    assert_eq!(line.state().unwrap(), before);
+    running
+        .scene_mut()
+        .set_stroke_flow(&line, noon_core::StrokeFlow::dots(0.3, 2.0))
+        .unwrap();
+    assert_eq!(
+        running
+            .scene()
+            .effective(&line)
+            .unwrap()
+            .style
+            .stroke_flow
+            .unwrap()
+            .phase(),
+        2.0
+    );
+}
+
+#[test]
+fn stroke_flow_shape_morph_rejects_before_animation_publication() {
+    let mut scene = Scene::new();
+    let mut options = ManimGeometryOptions::circle(1.0).unwrap();
+    options.set_stroke_width_mode("scale_with_object").unwrap();
+    options.set_stroke_flow(noon_core::StrokeFlow::new(0.25, 0.25, 0.0));
+    let source = scene.geometry(options).unwrap();
+    let mut options = ManimGeometryOptions::rectangle(1.0, 1.0).unwrap();
+    options.set_stroke_width_mode("scale_with_object").unwrap();
+    options.set_stroke_flow(noon_core::StrokeFlow::new(0.25, 0.25, 1.0));
+    let target = scene.geometry(options).unwrap();
+    scene.add(&source).unwrap();
+    let mut running = scene.into_execution().unwrap();
+    let publication = running.session().publication_context();
+    let state = source.state().unwrap();
+    let rows = running.session().frame().objects.clone();
+    assert!(running
+        .live()
+        .declare_and_activate_transform_to(
+            &source,
+            &target,
+            crate::AnimationOptions::new().run_time(1.0),
+        )
+        .is_err());
+    assert_eq!(running.session().publication_context(), publication);
+    assert_eq!(source.state().unwrap(), state);
+    assert_eq!(running.session().frame().objects, rows);
+}
+
+#[test]
+fn dotted_width_targets_reject_before_activation_even_when_cleared_or_respaced() {
+    let mut scene = Scene::new();
+    let mut options = ManimGeometryOptions::line(0.0, 0.0, 2.0, 0.0).unwrap();
+    options.set_stroke_width_mode("scale_with_object").unwrap();
+    options.set_stroke_width(0.1).unwrap();
+    options.set_stroke_flow(noon_core::StrokeFlow::dots(0.2, 0.0));
+    let source = scene.geometry(options).unwrap();
+    let targets = [None, noon_core::StrokeFlow::dots(0.5, 1.0)].map(|flow| {
+        let mut target = source.target_editor().unwrap();
+        target.set_stroke_flow(flow).unwrap();
+        target.set_stroke_width(0.3).unwrap();
+        target
+    });
+    scene.add(&source).unwrap();
+    let mut running = scene.into_execution().unwrap();
+    let publication = running.session().publication_context();
+    let state = source.state().unwrap();
+    let rows = running.session().frame().objects.clone();
+    for target in &targets {
+        assert!(running
+            .live()
+            .declare_and_activate_transform_to(
+                &source,
+                target,
+                crate::AnimationOptions::new().run_time(1.0),
+            )
+            .is_err());
+        assert_eq!(running.session().publication_context(), publication);
+        assert_eq!(source.state().unwrap(), state);
+        assert_eq!(running.session().frame().objects, rows);
+    }
+}
+
+#[test]
+fn dotted_phase_and_affine_pose_targets_keep_retained_geometry() {
+    let mut scene = Scene::new();
+    let mut options = ManimGeometryOptions::circle(1.0).unwrap();
+    options.set_stroke_width_mode("scale_with_object").unwrap();
+    options.set_stroke_width(0.1).unwrap();
+    options.set_stroke_flow(noon_core::StrokeFlow::dots(0.3, -0.2));
+    let source = scene.geometry(options).unwrap();
+    let mut target = source.target_editor().unwrap();
+    target.set_translation(2.0, -1.0).unwrap();
+    target.set_scale(1.5, 0.75).unwrap();
+    target.set_rotation(std::f64::consts::FRAC_PI_2).unwrap();
+    target
+        .set_stroke_flow(noon_core::StrokeFlow::dots(0.3, 1.0))
+        .unwrap();
+    scene.add(&source).unwrap();
+    let mut running = scene.into_execution().unwrap();
+    let geometry = running.session().frame().objects[0].geometry().cloned();
+    let segment = running
+        .live()
+        .declare_and_activate_transform_to(
+            &source,
+            &target,
+            crate::AnimationOptions::new()
+                .run_time(1.0)
+                .rate_func(crate::RateFunction::Linear),
+        )
+        .unwrap();
+    running.live().advance_segment_to(segment, 0.5).unwrap();
+    let effective = running.scene().effective(&source).unwrap();
+    assert_eq!(effective.transform.translation, Vec2::new(1.0, -0.5));
+    assert_eq!(effective.transform.scale, Vec2::new(1.25, 0.875));
+    assert!((effective.transform.rotation - std::f32::consts::FRAC_PI_4).abs() < 1e-6);
+    assert!((effective.style.stroke_flow.unwrap().phase() - 0.4).abs() < 1e-6);
+    assert_eq!(
+        running.session().frame().objects[0].geometry(),
+        geometry.as_ref()
+    );
+}
+
+#[test]
+fn flow_edits_reject_unfinished_width_and_shape_drivers_atomically() {
+    for morph in [false, true] {
+        let mut scene = Scene::new();
+        let mut options = ManimGeometryOptions::circle(1.0).unwrap();
+        options.set_stroke_width_mode("scale_with_object").unwrap();
+        options.set_stroke_width(0.1).unwrap();
+        let source = scene.geometry(options).unwrap();
+        let target = if morph {
+            let mut options = ManimGeometryOptions::rectangle(1.0, 1.0).unwrap();
+            options.set_stroke_width_mode("scale_with_object").unwrap();
+            options.set_stroke_width(0.1).unwrap();
+            scene.geometry(options).unwrap()
+        } else {
+            let mut target = source.target_editor().unwrap();
+            target.set_stroke_width(0.25).unwrap();
+            target
+        };
+        scene.add(&source).unwrap();
+        let mut running = scene.into_execution().unwrap();
+        let segment = running
+            .live()
+            .declare_and_activate_transform_to(
+                &source,
+                &target,
+                crate::AnimationOptions::new()
+                    .run_time(1.0)
+                    .rate_func(crate::RateFunction::Linear),
+            )
+            .unwrap();
+        running.live().advance_segment_to(segment, 0.8).unwrap();
+        let publication = running.session().publication_context();
+        let state = source.state().unwrap();
+        let rows = running.session().frame().objects.clone();
+        assert!(running
+            .scene_mut()
+            .set_stroke_flow(&source, noon_core::StrokeFlow::dots(0.2, 0.0))
+            .is_err());
+        assert_eq!(running.session().publication_context(), publication);
+        assert_eq!(source.state().unwrap(), state);
+        assert_eq!(running.session().frame().objects, rows);
+        running.live().advance_segment_to(segment, 1.0).unwrap();
+        running.live().complete_segment(segment).unwrap();
+        running
+            .scene_mut()
+            .set_stroke_flow(&source, noon_core::StrokeFlow::dots(0.3, 0.0))
+            .unwrap();
+    }
 }
 
 #[test]

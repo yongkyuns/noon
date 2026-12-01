@@ -409,16 +409,18 @@ impl SketchStroke {
     }
 }
 
-/// A periodic foreground stroke mask in local path-distance units.
+/// A periodic foreground stroke pattern in local path-distance units.
 ///
 /// Phase is signed and unwrapped so the ordinary authored style track can
 /// advance in either direction across a period boundary. The renderer alone
 /// reduces it modulo the period. No clock or geometry is owned by this value.
+/// Closed contours fit the nearest positive whole number of repeats to their
+/// circumference, preserving the dash duty ratio and the physical phase speed.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "StrokeFlowFields", into = "StrokeFlowFields")]
 pub struct StrokeFlow {
-    // A valid positive dash never has zero bits. Use that niche so None does
-    // not add a discriminant to every ordinary style, including saved history.
+    // Positive dash bits encode dashes; negative zero encodes circular dots.
+    // Zero remains an unused niche, so None adds no history/style discriminant.
     dash: std::num::NonZeroU32,
     gap: f32,
     phase: f32,
@@ -426,18 +428,25 @@ pub struct StrokeFlow {
 
 // Keep the external representation as physical floating-point values.
 #[derive(Serialize, Deserialize)]
-struct StrokeFlowFields {
-    dash: f32,
-    gap: f32,
-    phase: f32,
+#[serde(untagged)]
+enum StrokeFlowFields {
+    Dashes { dash: f32, gap: f32, phase: f32 },
+    Dots { spacing: f32, phase: f32 },
 }
 
 impl From<StrokeFlow> for StrokeFlowFields {
     fn from(flow: StrokeFlow) -> Self {
-        Self {
-            dash: flow.dash(),
-            gap: flow.gap(),
-            phase: flow.phase(),
+        if flow.is_dotted() {
+            Self::Dots {
+                spacing: flow.period(),
+                phase: flow.phase(),
+            }
+        } else {
+            Self::Dashes {
+                dash: flow.dash(),
+                gap: flow.gap(),
+                phase: flow.phase(),
+            }
         }
     }
 }
@@ -446,12 +455,19 @@ impl TryFrom<StrokeFlowFields> for StrokeFlow {
     type Error = &'static str;
 
     fn try_from(fields: StrokeFlowFields) -> Result<Self, Self::Error> {
-        Self::new(fields.dash, fields.gap, fields.phase).ok_or("invalid stroke flow")
+        match fields {
+            StrokeFlowFields::Dashes { dash, gap, phase } => Self::new(dash, gap, phase),
+            StrokeFlowFields::Dots { spacing, phase } => Self::dots(spacing, phase),
+        }
+        .ok_or("invalid stroke flow")
     }
 }
 
 impl StrokeFlow {
     pub fn new(dash: f32, gap: f32, phase: f32) -> Option<Self> {
+        if !dash.is_finite() || dash <= 0.0 {
+            return None;
+        }
         let flow = Self {
             dash: std::num::NonZeroU32::new(dash.to_bits())?,
             gap,
@@ -460,10 +476,27 @@ impl StrokeFlow {
         flow.is_valid().then_some(flow)
     }
 
+    /// Circular dots whose diameter is the authored foreground stroke width.
+    /// `spacing` is the positive distance between centers. Phase moves centers
+    /// along the same cumulative physical coordinate as dashed stroke flow.
+    /// Geometry admission requires fitted spacing to be at least the diameter;
+    /// this keeps dot painting independent of centerline subdivision.
+    pub fn dots(spacing: f32, phase: f32) -> Option<Self> {
+        let flow = Self {
+            dash: std::num::NonZeroU32::new((-0.0_f32).to_bits()).unwrap(),
+            gap: spacing,
+            phase,
+        };
+        flow.is_valid().then_some(flow)
+    }
+
+    pub fn is_dotted(self) -> bool {
+        self.dash.get() == (-0.0_f32).to_bits()
+    }
+
     pub fn is_valid(self) -> bool {
         let dash = self.dash();
-        dash.is_finite()
-            && dash > 0.0
+        (self.is_dotted() || (dash.is_finite() && dash > 0.0))
             && self.gap.is_finite()
             && self.gap > 0.0
             && (dash + self.gap).is_finite()
@@ -471,11 +504,21 @@ impl StrokeFlow {
     }
 
     pub fn dash(self) -> f32 {
-        f32::from_bits(self.dash.get())
+        if self.is_dotted() {
+            0.0
+        } else {
+            f32::from_bits(self.dash.get())
+        }
     }
 
     pub fn gap(self) -> f32 {
         self.gap
+    }
+
+    /// Authored repeat distance. Closed contours derive a fitted repeat from
+    /// this value; the authored value remains unchanged.
+    pub fn period(self) -> f32 {
+        self.dash() + self.gap
     }
 
     pub fn phase(self) -> f32 {
@@ -715,6 +758,33 @@ mod tests {
         for dash in [0.0, -0.0, -1.0, f32::INFINITY, f32::NAN] {
             assert!(StrokeFlow::new(dash, 1.0, 0.0).is_none());
         }
+    }
+
+    #[test]
+    fn circular_stroke_flow_keeps_lossless_spacing_and_unwrapped_phase() {
+        for spacing in [f32::from_bits(1), 0.25, 4.0, f32::MAX] {
+            let flow = StrokeFlow::dots(spacing, -3.0).unwrap();
+            assert!(flow.is_dotted());
+            assert!(flow.is_valid());
+            assert_eq!(flow.dash(), 0.0);
+            assert_eq!(flow.period().to_bits(), spacing.to_bits());
+            assert_eq!(StrokeFlow::try_from(StrokeFlowFields::from(flow)), Ok(flow));
+        }
+        for spacing in [0.0, -0.0, -1.0, f32::INFINITY, f32::NAN] {
+            assert!(StrokeFlow::dots(spacing, 0.0).is_none());
+        }
+        assert!(StrokeFlow::dots(1.0, f32::NAN).is_none());
+        let start = StrokeFlow::dots(0.5, -2.0).unwrap();
+        let end = StrokeFlow::dots(0.5, 3.0).unwrap();
+        assert_eq!(start.interpolate(end, 0.5).phase(), 0.5);
+        assert_eq!(
+            start.interpolate(StrokeFlow::dots(1.0, 3.0).unwrap(), 0.5),
+            start
+        );
+        assert_eq!(
+            start.interpolate(StrokeFlow::new(0.2, 0.3, 3.0).unwrap(), 0.5),
+            start
+        );
     }
 
     #[test]
