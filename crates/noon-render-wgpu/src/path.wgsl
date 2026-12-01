@@ -147,41 +147,49 @@ fn padded_stroke_corner(a: vec2<f32>, b: vec2<f32>, c: vec2<f32>, d: vec2<f32>, 
 // remainder so phase/period never overflows. Float bits select the initial
 // divisor without ES 3.10 decomposition built-ins. The 278-step bounds cover
 // every f32 exponent difference, including subnormals; only vertices run this.
-fn physical_phase_remainder(value: f32, period: f32) -> f32 {
-    var remainder = abs(value);
-    if remainder >= period {
-        let quotient = remainder / period;
-        if quotient < 1024.0 {
-            remainder -= floor(quotient) * period;
-        } else {
-            let numerator_bits = bitcast<u32>(remainder);
-            let denominator_bits = bitcast<u32>(period);
-            var power = 0;
-            var scaled_period = period;
-            if (denominator_bits & 0x7f800000u) != 0u {
-                // Both operands are positive and normal here. Keep the
-                // divisor's significand and move it to the numerator's binade.
-                var scaled_bits = (numerator_bits & 0x7f800000u)
-                    | (denominator_bits & 0x007fffffu);
-                if scaled_bits > numerator_bits { scaled_bits -= 0x00800000u; }
-                power = i32(scaled_bits >> 23u) - i32(denominator_bits >> 23u);
-                scaled_period = bitcast<f32>(scaled_bits);
-            } else {
-                // Subnormals have no implicit leading bit. Exact doubling
-                // normalizes them without assuming that bit or overflowing.
-                for (var step = 0u; step < 278u; step += 1u) {
-                    if scaled_period > remainder * 0.5 { break; }
-                    scaled_period *= 2.0;
-                    power += 1;
-                }
-            }
-            for (var step = 0u; step < 278u && power >= 0; step += 1u) {
-                if remainder >= scaled_period { remainder -= scaled_period; }
-                scaled_period *= 0.5;
-                power -= 1;
-            }
-        }
+// Keep these pure stages shallow: Naga recursively validates control-flow
+// blocks on the browser's WASM stack before compiling a WebGL shader.
+fn scaled_phase_remainder(value: f32, divisor: f32, exponent: i32) -> f32 {
+    var remainder = value;
+    var scaled_period = divisor;
+    var power = exponent;
+    for (var step = 0u; step < 278u && power >= 0; step += 1u) {
+        if remainder >= scaled_period { remainder -= scaled_period; }
+        scaled_period *= 0.5;
+        power -= 1;
     }
+    return remainder;
+}
+
+fn positive_phase_remainder(value: f32, period: f32) -> f32 {
+    if value < period { return value; }
+    let quotient = value / period;
+    if quotient < 1024.0 { return value - floor(quotient) * period; }
+    let numerator_bits = bitcast<u32>(value);
+    let denominator_bits = bitcast<u32>(period);
+    if (denominator_bits & 0x7f800000u) != 0u {
+        // Both operands are positive and normal here. Keep the
+        // divisor's significand and move it to the numerator's binade.
+        var scaled_bits = (numerator_bits & 0x7f800000u)
+            | (denominator_bits & 0x007fffffu);
+        if scaled_bits > numerator_bits { scaled_bits -= 0x00800000u; }
+        let power = i32(scaled_bits >> 23u) - i32(denominator_bits >> 23u);
+        return scaled_phase_remainder(value, bitcast<f32>(scaled_bits), power);
+    }
+    // Subnormals have no implicit leading bit. Exact doubling normalizes
+    // them without assuming that bit or overflowing.
+    var scaled_period = period;
+    var power = 0;
+    for (var step = 0u; step < 278u; step += 1u) {
+        if scaled_period > value * 0.5 { break; }
+        scaled_period *= 2.0;
+        power += 1;
+    }
+    return scaled_phase_remainder(value, scaled_period, power);
+}
+
+fn physical_phase_remainder(value: f32, period: f32) -> f32 {
+    var remainder = positive_phase_remainder(abs(value), period);
     if value < 0.0 && remainder > 0.0 { remainder = period - remainder; }
     return select(remainder, 0.0, remainder >= period);
 }

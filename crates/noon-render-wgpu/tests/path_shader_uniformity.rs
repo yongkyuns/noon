@@ -66,13 +66,17 @@ fn partial_reveal_smoothly_fades_fill_instead_of_waiting_for_completion() {
 fn phase_remainder_avoids_es_310_decomposition_builtins() {
     // Naga 30 emits ldexp directly in GLSL ES 3.00 and approximates frexp there.
     // Native shader execution and a WASM build cannot detect that WebGL2 gap.
-    let phase: String = shader_function("physical_phase_remainder")
-        .split_whitespace()
-        .collect();
-    for builtin in ["frexp(", "ldexp("] {
-        assert!(
-            !phase.contains(builtin),
-            "WebGL2 phase reduction cannot use {builtin}"
-        );
+    for helper in [
+        "scaled_phase_remainder",
+        "positive_phase_remainder",
+        "physical_phase_remainder",
+    ] {
+        let phase: String = shader_function(helper).split_whitespace().collect();
+        for builtin in ["frexp(", "ldexp("] {
+            assert!(
+                !phase.contains(builtin),
+                "WebGL2 phase reduction cannot use {builtin} in {helper}"
+            );
+        }
     }
 }
