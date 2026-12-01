@@ -13,9 +13,6 @@ pub const MAX_PATH_MOTION_COMMANDS: usize = 65_536;
 pub struct MorphRenderFrame {
     pub from: crate::Transform2D,
     pub to_translation: crate::Vec2,
-    /// Local bases baked into the fixed path pair, when available.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub anchor_bases: Option<[crate::Transform2D; 2]>,
 }
 
 impl MorphRenderFrame {
@@ -23,23 +20,7 @@ impl MorphRenderFrame {
         Self {
             from: transform,
             to_translation: transform.translation,
-            anchor_bases: None,
         }
-    }
-
-    /// Project a local attachment point through the same point correspondence
-    /// as the renderer, including singular interpolated geometry.
-    pub fn sample_anchor(self, point: crate::Vec2, alpha: f32) -> Option<crate::Vec2> {
-        let [from, to] = self.anchor_bases?;
-        let start = from.transform_point(point);
-        let end = to.transform_point(point);
-        Some(if alpha <= 0.0 {
-            start
-        } else if alpha >= 1.0 {
-            end
-        } else {
-            start + (end - start) * alpha
-        })
     }
 
     pub fn sample(self, alpha: f32) -> crate::Transform2D {
@@ -893,6 +874,10 @@ pub enum TrackValues {
         to: f32,
         geometry: crate::GeometryRef,
         render_frame: Option<MorphRenderFrame>,
+        /// Local attachment bases baked into a fixed-frame path pair. Keep
+        /// these on the morph value so unrelated compiled tracks stay small.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor_bases: Option<[crate::Transform2D; 2]>,
         /// Captured semantic frame of the source. Before activation, geometry
         /// must follow earlier affine drivers, including collapsed entrances.
         source_transform: crate::Transform2D,
@@ -1049,6 +1034,7 @@ impl TrackValues {
                 to,
                 geometry,
                 render_frame,
+                anchor_bases,
                 source_transform,
             } => {
                 if !from.is_finite() || !to.is_finite() {
@@ -1074,11 +1060,11 @@ impl TrackValues {
                     validate_transform(object, frame.sample(0.5)).map_err(|error| {
                         invalid_object_track_value(property, TrackValueEndpoint::To, error)
                     })?;
-                    if let Some([from, to]) = frame.anchor_bases {
-                        validate_transform(object, from).map_err(|error| {
+                    if let Some([from, to]) = anchor_bases {
+                        validate_transform(object, *from).map_err(|error| {
                             invalid_object_track_value(property, TrackValueEndpoint::From, error)
                         })?;
-                        validate_transform(object, to).map_err(|error| {
+                        validate_transform(object, *to).map_err(|error| {
                             invalid_object_track_value(property, TrackValueEndpoint::To, error)
                         })?;
                     }
@@ -2029,6 +2015,7 @@ mod tests {
                             ),
                     ),
                     render_frame: Some(frame),
+                    anchor_bases: None,
                     source_transform: Transform2D::IDENTITY,
                 },
                 timing(),
@@ -2044,7 +2031,6 @@ mod tests {
                     validate(MorphRenderFrame {
                         from: Transform2D::IDENTITY,
                         to_translation: translation,
-                        anchor_bases: None,
                     }),
                     Err(TimelineError::InvalidObjectValue {
                         property: Property::Morph,
@@ -2062,7 +2048,6 @@ mod tests {
                     ..Transform2D::IDENTITY
                 },
                 to_translation: Vec2::new(f32::MAX, 0.0),
-                anchor_bases: None,
             }),
             Err(TimelineError::InvalidObjectValue {
                 property: Property::Morph,

@@ -2850,6 +2850,7 @@ pub(super) fn lower_transform_channels(
                 to: 1.,
                 geometry: noon_core::GeometryRef::MeshMorph(std::sync::Arc::new(pair)),
                 render_frame: None,
+                anchor_bases: None,
                 source_transform: from.transform,
             },
         });
@@ -2964,7 +2965,7 @@ pub(super) fn lower_transform_channels(
         .map_err(|_| AffinePayloadIssue::InvalidEffectiveTransform)?;
     let target_style =
         lower_semantic_style_value(target).map_err(AffinePayloadIssue::InvalidTargetStyle)?;
-    let (prepared, mut render_frame) = crate::transform::compile_content_morph(
+    let (prepared, render_frame) = crate::transform::compile_content_morph(
         &geometry(source.content)?,
         &geometry(target.content)?,
         from.style,
@@ -2973,17 +2974,12 @@ pub(super) fn lower_transform_channels(
         target_transform,
     )
     .map_err(|_| AffinePayloadIssue::UnsupportedContentChange)?;
-    if source.content == target.content {
-        if let Some(frame) = &mut render_frame {
-            frame.anchor_bases =
-                Some(
-                    [from.transform, target_transform].map(|transform| Transform2D {
-                        translation: noon_core::Vec2::ZERO,
-                        ..transform
-                    }),
-                );
-        }
-    }
+    let anchor_bases = (source.content == target.content && render_frame.is_some()).then(|| {
+        [from.transform, target_transform].map(|transform| Transform2D {
+            translation: noon_core::Vec2::ZERO,
+            ..transform
+        })
+    });
     let mut channels = lower_affine_channels(source, target, from.clone())?;
     channels.push(LoweredAffineChannel {
         property: Property::Morph,
@@ -2996,6 +2992,7 @@ pub(super) fn lower_transform_channels(
             to: 1.0,
             geometry: prepared,
             render_frame,
+            anchor_bases,
             source_transform: from.transform,
         },
     });

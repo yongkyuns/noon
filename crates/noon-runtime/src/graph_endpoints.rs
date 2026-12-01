@@ -13,7 +13,7 @@ use noon_compile::{
     CompiledChannelKey, CompiledGraphEdgeDependency, CompiledGraphEdgeKind, CompiledScene,
     TransformGeometryPlan,
 };
-use noon_core::{GeometryRef, PathCommand, Property, Transform2D, Vec2};
+use noon_core::{GeometryRef, PathCommand, Property, TrackValues, Transform2D, Vec2};
 
 use crate::{frame::FrameRowState, FrameState, SceneInstance};
 
@@ -349,13 +349,32 @@ fn attachment_point(
             .iter()
             .rev()
             .find(|track| crate::mapped_track_progress(track, time).is_some())
-            .and_then(|track| match &track.transform_geometry_plan {
-                Some(TransformGeometryPlan::Paired {
-                    geometry: path,
-                    render_frame: Some(render_frame),
-                    ..
-                }) if Arc::ptr_eq(path, geometry) => render_frame.sample_anchor(point, alpha),
-                _ => None,
+            .and_then(|track| {
+                let (
+                    TrackValues::PreparedMorph {
+                        anchor_bases: Some([from, to]),
+                        ..
+                    },
+                    Some(TransformGeometryPlan::Paired {
+                        geometry: path,
+                        render_frame: Some(_),
+                        ..
+                    }),
+                ) = (&track.values, &track.transform_geometry_plan)
+                else {
+                    return None;
+                };
+                Arc::ptr_eq(path, geometry).then(|| {
+                    let start = from.transform_point(point);
+                    let end = to.transform_point(point);
+                    if alpha <= 0.0 {
+                        start
+                    } else if alpha >= 1.0 {
+                        end
+                    } else {
+                        start + (end - start) * alpha
+                    }
+                })
             });
         if let Some(point) = fixed_point {
             return render_pose.transform_point(point);

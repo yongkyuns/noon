@@ -301,7 +301,6 @@ fn compile_path_pair(
                 ..Transform2D::IDENTITY
             },
             to_translation: to_transform.translation,
-            anchor_bases: None,
         };
         let intermediate_translation = render_frame.sample(0.5).translation;
         let frame_source = source.transformed(Transform2D {
@@ -482,6 +481,7 @@ mod tests {
                 to: 1.0,
                 geometry: geometry.clone(),
                 render_frame,
+                anchor_bases: None,
                 source_transform: Transform2D::IDENTITY,
             };
             let Some(TransformGeometryPlan::Paired {

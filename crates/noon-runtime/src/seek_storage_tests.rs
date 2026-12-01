@@ -65,6 +65,7 @@ fn scene() -> CompiledScene {
                 to: 0.75,
                 geometry: pair,
                 render_frame: Some(noon_core::MorphRenderFrame::fixed(Transform2D::IDENTITY)),
+                anchor_bases: None,
                 source_transform: Transform2D::IDENTITY,
             },
             1.0,
