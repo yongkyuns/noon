@@ -17,7 +17,7 @@ video-decode = ["dep:serde", "dep:serde_json", "dep:tempfile"]
 # Convenience product configuration. Geometry-only consumers disable defaults.
 default = ["native-text", "typst", "bundled-fonts", "image-decode", "code"]
 native-text = ["dep:noon-text", "dep:swash"]
-code = ["native-text", "dep:syntect", "dep:two-face"]
+code = ["native-text", "dep:syntect", "dep:two-face", "dep:unicode-ident"]
 latex = ["dep:noon-text"]
 typst = ["dep:noon-typst"]
 # Weak forwarding does not activate the Typst compiler for native-text consumers.
@@ -52,6 +52,7 @@ noon-typst = { version = "0.1.0", path = "../noon-typst", optional = true, defau
 swash = { version = "=0.2.10", optional = true }
 syntect = { version = "=5.3.0", optional = true, default-features = false, features = ["parsing", "regex-fancy", "dump-load"] }
 two-face = { version = "=0.5.2", optional = true, default-features = false, features = ["syntect-fancy"] }
+unicode-ident = { version = "=1.0.27", optional = true }
 typst-assets = { version = "=0.15.1", features = ["fonts"], optional = true }
 usvg = { version = "=0.48.1", default-features = false }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"], optional = true }

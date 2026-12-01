@@ -94,6 +94,50 @@ impl CodeOptions {
         Ok(())
     }
 
+    #[pyo3(name = "setLineNumberLayout")]
+    fn set_line_number_layout(&mut self, min_digits: f64, font_size: Option<f64>) -> PyResult<()> {
+        code_input::line_number_layout(&mut self.0, min_digits, font_size).map_err(engine_error)
+    }
+
+    #[pyo3(name = "setLineNumberColor")]
+    fn set_line_number_color(
+        &mut self,
+        red: f64,
+        green: f64,
+        blue: f64,
+        alpha: f64,
+    ) -> PyResult<()> {
+        self.0.line_number_config.color =
+            Some(code_input::color(red, green, blue, alpha).map_err(engine_error)?);
+        Ok(())
+    }
+
+    #[pyo3(name = "setSyntaxColor")]
+    fn set_syntax_color(
+        &mut self,
+        category: &str,
+        red: f64,
+        green: f64,
+        blue: f64,
+        alpha: f64,
+    ) -> PyResult<()> {
+        let color = code_input::color(red, green, blue, alpha).map_err(engine_error)?;
+        code_input::set_syntax_color(&mut self.0, category, color).map_err(engine_error)
+    }
+
+    #[pyo3(name = "setTokenColor")]
+    fn set_token_color(
+        &mut self,
+        token: String,
+        red: f64,
+        green: f64,
+        blue: f64,
+        alpha: f64,
+    ) -> PyResult<()> {
+        let color = code_input::color(red, green, blue, alpha).map_err(engine_error)?;
+        code_input::set_token_color(&mut self.0, token, color).map_err(engine_error)
+    }
+
     #[pyo3(name = "setReservedSource")]
     fn set_reserved_source(&mut self, source: String) {
         self.0.reserved_source = Some(source);

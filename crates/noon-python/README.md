@@ -110,6 +110,11 @@ For a transition, add `previous` to the scene and play `FadeOut(previous)` with
 `Write(current)`. Source outside the reserved extent is rejected before publication.
 See the [running-total edit](examples/code_row_edit.py).
 
+`syntax_colors` overrides theme categories. `token_colors` selects whole identifiers
+or dotted paths outside comments and strings. Use `line_number_config` for gutter
+font size, color or zero padding. The [CUDA lesson](../../web/python/examples/cuda_transpose_banks.py)
+uses these settings to connect source tokens to data colors.
+
 ### Native video objects
 
 Build the extension with `--video --audio` to import and preview local H.264

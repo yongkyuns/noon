@@ -67,7 +67,8 @@ class Code(_compat.VGroup):
         self, code_file=None, code_string=None, language=None,
         formatter_style="vim", tab_width=4, add_line_numbers=True,
         line_numbers_from=1, background="rectangle", background_config=None,
-        paragraph_config=None, *, reserved_source=None,
+        paragraph_config=None, *, reserved_source=None, syntax_colors=None,
+        token_colors=None, line_number_config=None,
     ):
         if _create_code is None or _new_code_options is None:
             raise RuntimeError("Code requires Noon’s shared Rust authoring runtime")
@@ -100,6 +101,19 @@ class Code(_compat.VGroup):
         panel = _config("background_config", self.default_background_config, background_config,
                         {"buff", "corner_radius", "fill_color", "fill_opacity",
                          "stroke_color", "stroke_width", "stroke_opacity"})
+        syntax = _config("syntax_colors", {}, syntax_colors,
+                         {"foreground", "comment", "keyword", "number", "string", "operator"})
+        if token_colors is not None and not isinstance(token_colors, Mapping):
+            raise TypeError("token_colors must be a mapping")
+        numbers = _config("line_number_config", {}, line_number_config,
+                          {"font_size", "color", "min_digits"})
+        number_size = numbers.get("font_size")
+        if number_size is not None:
+            if isinstance(number_size, bool) or not isinstance(number_size, Real):
+                raise TypeError("line_number_config font_size must be a number")
+            number_size = float(number_size)
+        number_digits = _integer("line_number_config min_digits", numbers.get("min_digits", 1))
+        number_color = numbers.get("color")
         font = paragraph["font"]
         font_face = font if isinstance(font, NativeFontFace) else None
         font_family = font_face.family if font_face is not None else font
@@ -121,6 +135,19 @@ class Code(_compat.VGroup):
             engine_call(options.setParagraph, font_family, font_size, line_spacing,
                         paragraph["disable_ligatures"],
                         None if font_face is None else font_face._clone_for_text())
+            if line_number_config is not None:
+                engine_call(options.setLineNumberLayout, number_digits, number_size)
+                if number_color is not None:
+                    parsed = _compat._as_color("line_number_config color", number_color)
+                    engine_call(options.setLineNumberColor, parsed.red, parsed.green, parsed.blue, parsed.alpha)
+            for key, value in syntax.items():
+                parsed = _compat._as_color("syntax_colors", value)
+                engine_call(options.setSyntaxColor, key, parsed.red, parsed.green, parsed.blue, parsed.alpha)
+            for key, value in ({} if token_colors is None else token_colors).items():
+                if not isinstance(key, str):
+                    raise TypeError("token_colors selectors must be strings")
+                parsed = _compat._as_color("token_colors", value)
+                engine_call(options.setTokenColor, key, parsed.red, parsed.green, parsed.blue, parsed.alpha)
             engine_call(options.setBackgroundGeometry, float(panel["buff"]), float(panel["corner_radius"]))
             engine_call(options.setBackgroundOpacity, float(panel["fill_opacity"]))
             if fill is not None:
@@ -136,6 +163,7 @@ class Code(_compat.VGroup):
         self._code_font = font_family
         self._code_font_face = font_face
         self._code_font_size = font_size
+        self._code_number_size = font_size if number_size is None else number_size
         self._code_line_spacing = line_spacing
         self._initialize_code(handle, context)
 
@@ -149,12 +177,13 @@ class Code(_compat.VGroup):
         numbers = engine_call(handle.lineNumbers)
         if numbers is not None:
             self.line_numbers = known[_handle_key(numbers)]
-            self._text_wrappers(self.line_numbers, engine_call(handle.lineNumberSources), context)
+            self._text_wrappers(self.line_numbers, engine_call(handle.lineNumberSources), context,
+                                default_size=self._code_number_size)
         else:
             self.__dict__.pop("line_numbers", None)
         self._text_wrappers(self.code_lines, engine_call(handle.lineSources), context)
 
-    def _text_wrappers(self, family, sources, context):
+    def _text_wrappers(self, family, sources, context, *, default_size=None):
         # Observe Rust source rows once. Python only gives the returned handles
         # their public Text wrapper class; it neither calculates rows nor places
         # glyphs. Existing wrappers survive copy rehydration and preserve aliases.
@@ -163,7 +192,7 @@ class Code(_compat.VGroup):
             raise RuntimeError("Code line handles and source observations disagree")
         for member, source in zip(members, sources):
             wrapper = member if isinstance(member, Text) else object.__new__(Text)
-            self._initialize_row(wrapper, member._semantic_handle, source, context)
+            self._initialize_row(wrapper, member._semantic_handle, source, context, default_size)
             family._semantic_member_wrappers[_handle_key(member._semantic_handle)] = wrapper
 
     def _rehydrate_semantic_family_handle(self):
@@ -215,8 +244,8 @@ class Code(_compat.VGroup):
         self._initialize_row(row, handle, engine_call(handle.textSource), context)
         return row
 
-    def _initialize_row(self, wrapper, handle, source, context):
-        font_size = getattr(wrapper, "_font_size", self._code_font_size)
+    def _initialize_row(self, wrapper, handle, source, context, default_size=None):
+        font_size = getattr(wrapper, "_font_size", self._code_font_size if default_size is None else default_size)
         wrapper._initialize_text(str(source), font_size, handle, _base.WHITE, 1.0,
                                  presentation_applied=True)
         wrapper._font = getattr(wrapper, "_font", self._code_font)

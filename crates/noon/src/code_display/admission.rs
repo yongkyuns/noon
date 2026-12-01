@@ -179,8 +179,14 @@ impl PreparedCode {
             .as_deref()
             .and_then(highlight::language_for_file_name);
         let language = options.language.as_deref().or(file_language.as_deref());
-        let highlighted = highlight::highlight(&source, language, &options.formatter_style)
-            .map_err(|error| CodeAuthoringError::Highlight(error.to_string()))?;
+        let highlighted = highlight::highlight(
+            &source,
+            language,
+            &options.formatter_style,
+            &options.syntax_colors,
+            &options.token_colors,
+        )
+        .map_err(|error| CodeAuthoringError::Highlight(error.to_string()))?;
         debug_assert_eq!(highlighted.source, source);
         let mut config = options.paragraph_config;
         let face = match config.font_face.take() {
@@ -227,6 +233,13 @@ impl PreparedCode {
             })
             .transpose()?
             .unwrap_or_default();
+        let number_config = CodeParagraphConfig {
+            font_size: options
+                .line_number_config
+                .font_size
+                .unwrap_or(config.font_size),
+            ..config.clone()
+        };
         let mut numbers = options
             .add_line_numbers
             .then(|| {
@@ -236,10 +249,17 @@ impl PreparedCode {
                             + i64::try_from(index)
                                 .map_err(|_| invalid("source", "too many lines"))?;
                         PreparedLine::new(
-                            number.to_string(),
+                            format!(
+                                "{number:0width$}",
+                                width =
+                                    options.line_number_config.min_digits + usize::from(number < 0),
+                            ),
                             Vec::new(),
-                            highlighted.line_number,
-                            config,
+                            options
+                                .line_number_config
+                                .color
+                                .unwrap_or(highlighted.line_number),
+                            &number_config,
                         )
                     })
                     .collect::<Result<Vec<_>, CodeAuthoringError>>()
@@ -338,6 +358,8 @@ impl PreparedCode {
             line_spacing: config.line_spacing,
             disable_ligatures: config.disable_ligatures,
             logical_source_x: gutter - center_x,
+            syntax_colors: options.syntax_colors,
+            token_colors: options.token_colors,
         });
         for (index, line) in lines.iter_mut().enumerate() {
             line.position(gutter - center_x, -(index as f64) * step - center_y);

@@ -1,14 +1,14 @@
 {
-  "schema": 1,
+  "schema": 2,
   "publication": "rendered-cuda-fidelity-frame",
   "id": "showcase-cuda-transpose",
   "sourcePath": "python/examples/cuda_transpose_banks.py",
-  "sourceSha256": "5e6d349cd193bc158d335789e290ff5a2b0df16628b745467aa9d65623f80b5e",
+  "sourceSha256": "e73c64feee8e938cc7f5845297584bf07d6de54d2ea77b2b1eb63ce7d0b23da3",
   "thumbnail": "thumbnails/showcase/showcase-cuda-transpose.png",
   "image": {
     "width": 1280,
     "height": 720,
-    "pngSha256": "f89bee870e3caf80fc50ef5c57eab4e7c622069ac5fbbe265994168f2ae3ab7c"
+    "pngSha256": "968703d9285c4632d7c19f7314dbab5b544d19b863757894939064ec36bd521b"
   },
   "sample": {
     "requestedTime": 64.0499998399999,
@@ -20,6 +20,12 @@
   "capture": {
     "repository": "yongkyuns/noon",
     "script": "scripts/cuda-transpose-qualification.mjs",
+    "origin": "local-browser-qualification",
+    "testedCommit": "ca591682ffcd0ac3674dd3c716d85e3b94f1d7dd",
+    "reportSha256": "5f236d798627f20a46d188eee0eb09efcac3ec54f9dc853f3a1cb855bc49c4a6",
+    "runnerSha256": "6ec8590acfde6c8bee735eb6f907b81fe08b8a62de7b7f18355c8fd32503082d",
+    "probeSha256": "2c574a5d28469c4a02a071acbfe59f54e379891c085d04ed668be41990d23797",
+    "browserVersion": "151.0.7922.34",
     "reportStatus": "passed",
     "authoredDurationSeconds": 76.13999999999993,
     "positiveCases": 3,
@@ -29,8 +35,26 @@
     "rendererBackend": "WebGPU",
     "runtimeBuildIdentity": {
       "schema": 1,
-      "sourceRevision": "391fa2b9841ea0c1bd8d5c7985916446dd5a3086",
-      "buildId": "ee20eeca778a6b235ee23a5311e3c1812b1c5c2c79d3047baa1282981ff2cbd4"
+      "sourceRevision": "ca591682ffcd0ac3674dd3c716d85e3b94f1d7dd",
+      "files": {
+        "worker": {
+          "path": "./python-worker.js",
+          "sha256": "f2323d86d3d5c7c8950ff24b1f7a4556b54629e891d76f196ba287d9bda72248"
+        },
+        "wasm": {
+          "path": "./pkg/noon_web_bg.wasm",
+          "sha256": "a3082a3bf4c85e49e3750f40ad6f236e8e6ae03aa5699afbcb1a85adba28b228"
+        },
+        "glue": {
+          "path": "./pkg/noon_web.js",
+          "sha256": "edd45c7c3ca4179dd2ce5fd72e0e8a3e26b02ea8f4f5ac424ac68dcbdb7234b3"
+        },
+        "verifier": {
+          "path": "./runtime-build-verifier.js",
+          "sha256": "47fe51ed36b24c81e11a6508130e0964f89a20c7d9ad3b9522e495afe63fbb4d"
+        }
+      },
+      "buildId": "37e5ee61e313181ea21bbd1bbbb3b54b9b4369d1537f5be7528120fb810524b4"
     }
   }
 }

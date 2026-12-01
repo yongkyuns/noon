@@ -15,3 +15,4 @@ wgsl-effects = ["dep:naga"]
 [dependencies]
 naga = { version = "=30.0.1", default-features = false, features = ["wgsl-in"], optional = true }
 serde = { version = "1", features = ["derive", "rc"] }
+unicode-ident = "=1.0.27"

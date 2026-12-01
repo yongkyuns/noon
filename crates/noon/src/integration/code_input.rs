@@ -133,3 +133,63 @@ pub fn highlight_options(
     }
     Ok(options)
 }
+
+pub fn line_number_layout(
+    options: &mut CodeOptions,
+    min_digits: f64,
+    font_size: Option<f64>,
+) -> Result<(), AuthoringFailure> {
+    let digits = line_index("line_number_config min_digits", min_digits)?;
+    if digits > 32 {
+        return Err(invalid_option(
+            "line_number_config min_digits (0..=32)",
+            min_digits,
+        ));
+    }
+    options.line_number_config.font_size = font_size
+        .map(|size| finite_f32("line_number_config font_size", size))
+        .transpose()?;
+    options.line_number_config.min_digits = digits;
+    Ok(())
+}
+
+pub fn set_syntax_color(
+    options: &mut CodeOptions,
+    category: &str,
+    color: Color,
+) -> Result<(), AuthoringFailure> {
+    let colors = &mut options.syntax_colors;
+    let target = match category {
+        "foreground" => &mut colors.foreground,
+        "comment" => &mut colors.comment,
+        "keyword" => &mut colors.keyword,
+        "number" => &mut colors.number,
+        "string" => &mut colors.string,
+        "operator" => &mut colors.operator,
+        _ => {
+            return Err(CodeAuthoringError::InvalidOption {
+                name: "syntax_colors category",
+                value: category.to_owned(),
+            }
+            .into())
+        }
+    };
+    *target = Some(color);
+    Ok(())
+}
+
+pub fn set_token_color(
+    options: &mut CodeOptions,
+    token: String,
+    color: Color,
+) -> Result<(), AuthoringFailure> {
+    if !noon_core::is_valid_code_token_selector(&token) {
+        return Err(CodeAuthoringError::InvalidOption {
+            name: "token_colors selector",
+            value: token,
+        }
+        .into());
+    }
+    options.token_colors.insert(token, color);
+    Ok(())
+}

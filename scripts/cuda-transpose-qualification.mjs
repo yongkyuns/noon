@@ -10,7 +10,7 @@ import playwright from 'playwright';
 import {PNG} from 'pngjs';
 import {serveRepository} from './browser-test-server.mjs';
 import {browserArgs} from './manim-raster-support.mjs';
-import {checkSample, checkHighlight, checkTextRegions} from './cuda-transpose-pixels.mjs';
+import {checkSample, checkHighlight, checkTextRegions, checkCodePage} from './cuda-transpose-pixels.mjs';
 import {stringifyEvidence} from './cuda-transpose-report.mjs';
 import {createPyodideResourceCache} from './pyodide-resource-cache.mjs';
 import {disableAuthoringJspi} from './playground-browser-support.mjs';
@@ -19,11 +19,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const artifactDir = path.resolve(process.env.NOON_CUDA_ARTIFACTS ?? path.join(root, 'cuda-transpose-qualification'));
 const sourcePath = 'web/python/examples/cuda_transpose_banks.py';
 const source = await readFile(path.join(root, sourcePath), 'utf8');
-const resourceCache = createPyodideResourceCache(await readFile(path.join(root, 'web/python-worker.js'), 'utf8'));
+const workerSource = await readFile(path.join(root, 'web/python-worker.js'), 'utf8');
+const resourceCache = createPyodideResourceCache(workerSource);
 const probe = await readFile(path.join(root, 'tools/cuda-transpose/visual_probe.py'), 'utf8');
 const sha256 = text => createHash('sha256').update(text).digest('hex');
 const report = {schema: 1, status: 'running', sceneSha256: sha256(source),
-  probeSha256: sha256(probe), oracle: 'independent-cpu-closed-form', cudaValidated: false,
+  probeSha256: sha256(probe), runnerSha256: sha256(await readFile(fileURLToPath(import.meta.url))), oracle: 'independent-cpu-closed-form', cudaValidated: false,
   // Existing source-owned continuations allow monotonic sampling, not rewind.
   seekQualification: 'not supported by the source-owned continuation control API; not claimed', cases: []};
 await mkdir(artifactDir, {recursive: true});
@@ -109,6 +110,7 @@ try {
   assert.ok(identity.ok, 'CUDA qualification requires a served runtime build identity');
   report.runtimeBuildIdentity = await identity.json();
   browser = await playwright.chromium.launch({channel:'chromium', headless:true, args:browserArgs('webgpu')});
+  report.browserVersion = browser.version();
   for (const config of cases) {
     const name = `column-${config.column}-speed-${config.speed}-${config.fault}`;
     const dir = path.join(artifactDir, name); await mkdir(dir, {recursive:true});
@@ -129,13 +131,14 @@ try {
     try {
       await page.goto(`${server.baseUrl}/web/execution-worker-smoke.html`);
       await page.exposeFunction('__cudaFailure', error => queue.push({type:'failure', error}));
-      await page.evaluate(async code => {
+      const runtime = await page.evaluate(async code => {
         const {PythonAuthoringClient} = await import('./authoring-client.js');
         const {AuthoringExecutionClient} = await import('./authoring-execution-client.js');
         document.body.style.margin = '0';
         const canvas = document.querySelector('#scene');
         canvas.width=1280; canvas.height=720; canvas.style.width='1280px'; canvas.style.height='720px';
         const authoring = new PythonAuthoringClient();
+        const runtimeBuildIdentity = await authoring.ready();
         let resolve, reject;
         const attached = new Promise((a,b) => {resolve=a;reject=b;});
         let rejectFailure;
@@ -154,10 +157,14 @@ try {
         window.cudaQualification = {authoring, execution, authored, failure,
           sample: time => Promise.race([execution.sampleToAuthoredTime(time), failure])};
         await Promise.race([attached, failure]);
+        return {runtimeBuildIdentity, rendererBackend:execution.rendererBackend};
       }, assembled(config));
       assert.equal(await page.evaluate(() => window.__noonNoJspiWorkerWrapped), true);
-      evidence.rendererBackend = await page.evaluate(() => window.cudaQualification.execution.rendererBackend);
-      assert.equal(evidence.rendererBackend, 'WebGPU');
+      assert.equal(runtime.rendererBackend, 'WebGPU', 'CUDA fidelity must use the requested renderer');
+      evidence.rendererBackend = report.rendererBackend = runtime.rendererBackend;
+      evidence.runtimeBuildIdentity = runtime.runtimeBuildIdentity;
+      if (report.runtimeBuildIdentity) assert.deepEqual(evidence.runtimeBuildIdentity, report.runtimeBuildIdentity, 'mixed worker builds');
+      else report.runtimeBuildIdentity = evidence.runtimeBuildIdentity;
       let completed = false;
       let midpointChecks = 0;
       while (!completed) {
@@ -167,13 +174,14 @@ try {
         if (event.type === 'observed') { ++evidence.semanticObservations; continue; }
         if (event.type === 'checkpoint') {
           evidence.checkpoints.push(event);
-          if (event.highlights || event.text_regions) {
+          if (event.highlights || event.text_regions || event.code_page) {
             await page.evaluate(time => window.cudaQualification.sample(time), event.time);
             const bytes = await page.locator('#scene').screenshot();
             await writeFile(path.join(dir, `checkpoint-${event.name}-${event.stride}.png`), bytes);
             const image = PNG.sync.read(bytes);
             if (event.highlights) checkHighlight(image, event.highlights);
             if (event.text_regions) checkTextRegions(image, event.text_regions);
+            if (event.code_page) event.renderedCode = checkCodePage(image, event.code_page);
           }
           continue;
         }
