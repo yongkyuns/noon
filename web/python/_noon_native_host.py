@@ -132,6 +132,9 @@ if hasattr(_native, "CodeOptions"):
     noonCodeStylesList = _native.code_styles_list
     noonCodeLanguagesList = _native.code_languages_list
 
+    def noonReplaceCodeLine(code, index, source, context):
+        return code.replaceLine(index, source, context)
+
     def noonCreateCodeLineRegion(code, start, stop, options, attached, context):
         return code.lineRegion(start, stop, options, attached, context)
 

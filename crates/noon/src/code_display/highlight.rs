@@ -20,6 +20,7 @@ use syntect::{
 #[derive(Debug)]
 pub(super) struct HighlightedCode {
     pub source: String,
+    pub resolved_language: String,
     pub lines: Vec<HighlightedLine>,
     pub background: Color,
     pub foreground: Color,
@@ -204,6 +205,11 @@ pub(super) fn highlight(
         .expect("native Code theme has foreground");
     Ok(HighlightedCode {
         source: source.into(),
+        resolved_language: if cuda {
+            "CUDA C++".into()
+        } else {
+            syntax.name.clone()
+        },
         lines,
         background: color(
             theme

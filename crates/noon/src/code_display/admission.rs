@@ -1,9 +1,10 @@
 use super::*;
 use noon_core::{
-    SemanticCodeLayoutMetrics, SemanticCodeLayoutNodes, SemanticMutationTransaction,
-    SemanticNodeCreation, SemanticObjectRole, SemanticObjectState, SemanticPaint, SemanticStyle,
-    SemanticTransactionCodeLayout, SemanticTransform2_5D, StoredGeometry, StrokeCap, StrokeJoin,
-    StrokeWidthMode, TextResource, TextSourceFill, VectorPath,
+    SemanticCodeLayoutMetrics, SemanticCodeLayoutNodes, SemanticCodeSourceRecipe,
+    SemanticMutationTransaction, SemanticNodeCreation, SemanticObjectRole, SemanticObjectState,
+    SemanticPaint, SemanticStyle, SemanticTransactionCodeLayout, SemanticTransform2_5D,
+    StoredGeometry, StrokeCap, StrokeJoin, StrokeWidthMode, TextResource, TextSourceFill,
+    VectorPath,
 };
 
 type TextDependency = (
@@ -40,20 +41,24 @@ impl Publisher<'_> {
         }
     }
 
-    fn publish(
+    pub(super) fn publish_text<T>(
         self,
-        prepared: PreparedCode,
-    ) -> Result<noon_core::SemanticNodeId, CodeAuthoringError> {
+        prepare: impl FnOnce(
+            &mut SemanticStore,
+            &mut dyn FnMut(
+                &mut SemanticStore,
+                SemanticMutationTransaction,
+            )
+                -> Result<noon_core::SemanticMutationTransactionResult, AuthoringError>,
+        ) -> Result<T, TextAuthoringError>,
+    ) -> Result<T, CodeAuthoringError> {
         match self {
-            Self::Store(store) => prepared
-                .publish(&mut store.borrow_mut(), &mut |store, tx| {
-                    tx.apply(store).map_err(AuthoringError::from)
-                })
-                .map_err(Into::into),
-            Self::Scene(scene) => scene
-                .with_semantic_publication(|store, publish| prepared.publish(store, publish))
-                .map_err(Into::into),
+            Self::Store(store) => prepare(&mut store.borrow_mut(), &mut |store, tx| {
+                tx.apply(store).map_err(AuthoringError::from)
+            }),
+            Self::Scene(scene) => scene.with_semantic_publication(prepare),
         }
+        .map_err(Into::into)
     }
 }
 
@@ -66,17 +71,17 @@ pub(super) fn publish(
     // finish before any retained resource or semantic node is published.
     let prepared = PreparedCode::new(source, options)?;
     let store = publisher.store();
-    let root = publisher.publish(prepared)?;
+    let root = publisher.publish_text(|store, publish| prepared.publish(store, publish))?;
     Code::from_family(MobjectFamily::from_node(store, root)?)
 }
 
-struct PreparedLine {
-    dependency: TextDependency,
-    transform: SemanticTransform2_5D,
+pub(super) struct PreparedLine {
+    pub(super) dependency: TextDependency,
+    pub(super) transform: SemanticTransform2_5D,
     style: SemanticStyle,
 }
 impl PreparedLine {
-    fn new(
+    pub(super) fn new(
         source: String,
         fills: Vec<TextSourceFill>,
         color: Color,
@@ -127,7 +132,7 @@ impl PreparedLine {
             .map_or(0.0, |run| run.transform.tx)
     }
 
-    fn ink_horizontal_bounds(&self) -> (f64, f64) {
+    pub(super) fn ink_horizontal_bounds(&self) -> (f64, f64) {
         let resource = self.resource();
         let scale = self.transform.scale.x;
         let recenter = self.recenter_x();
@@ -137,7 +142,7 @@ impl PreparedLine {
         )
     }
 
-    fn vertical_bounds(&self) -> (f64, f64) {
+    pub(super) fn vertical_bounds(&self) -> (f64, f64) {
         let resource = self.resource();
         let scale = self.transform.scale.y;
         (
@@ -146,7 +151,7 @@ impl PreparedLine {
         )
     }
 
-    fn position(&mut self, logical_x: f64, baseline_y: f64) {
+    pub(super) fn position(&mut self, logical_x: f64, baseline_y: f64) {
         // Native Text is centered on ink at compilation. Undo that presentation
         // centering using the retained run origin; never left-align each line's
         // visible ink, which would erase indentation and leading spaces.
@@ -163,6 +168,7 @@ struct PreparedCode {
     panel_style: SemanticStyle,
     buttons: Vec<SemanticObjectState>,
     layout_metrics: SemanticCodeLayoutMetrics,
+    recipe: Arc<SemanticCodeSourceRecipe>,
 }
 impl PreparedCode {
     fn new(source: &str, options: CodeOptions) -> Result<Self, CodeAuthoringError> {
@@ -176,12 +182,51 @@ impl PreparedCode {
         let highlighted = highlight::highlight(&source, language, &options.formatter_style)
             .map_err(|error| CodeAuthoringError::Highlight(error.to_string()))?;
         debug_assert_eq!(highlighted.source, source);
-        let config = &options.paragraph_config;
+        let mut config = options.paragraph_config;
+        let face = match config.font_face.take() {
+            Some(face) => face,
+            None => {
+                crate::bundled_native_font_face(if config.font.eq_ignore_ascii_case("monospace") {
+                    DEFAULT_NATIVE_TEXT_FONT_FAMILY
+                } else {
+                    &config.font
+                })?
+            }
+        };
+        config.font_face = Some(face.clone());
+        let config = &config;
         let mut lines = highlighted
             .lines
             .into_iter()
             .map(|line| PreparedLine::new(line.source, line.fills, highlighted.foreground, config))
             .collect::<Result<Vec<_>, _>>()?;
+        let reserved = options
+            .reserved_source
+            .as_deref()
+            .map(|variant| {
+                let variant = normalize_source(variant, options.tab_width)?;
+                if variant.split('\n').count() != lines.len() {
+                    return Err(invalid(
+                        "reserved_source",
+                        "must have the same row count as source",
+                    ));
+                }
+                variant
+                    .split('\n')
+                    .zip(source.split('\n'))
+                    .filter(|(candidate, original)| candidate != original)
+                    .map(|(candidate, _)| {
+                        PreparedLine::new(
+                            candidate.to_owned(),
+                            Vec::new(),
+                            highlighted.foreground,
+                            config,
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
         let mut numbers = options
             .add_line_numbers
             .then(|| {
@@ -210,7 +255,11 @@ impl PreparedCode {
             config,
         )?;
         let (mut row_bottom, mut row_top) = reference.vertical_bounds();
-        for line in lines.iter().chain(numbers.iter().flatten()) {
+        for line in lines
+            .iter()
+            .chain(&reserved)
+            .chain(numbers.iter().flatten())
+        {
             let (bottom, top) = line.vertical_bounds();
             row_bottom = row_bottom.min(bottom);
             row_top = row_top.max(top);
@@ -233,13 +282,18 @@ impl PreparedCode {
         } else {
             0.0
         };
-        let body_width = gutter + lines.iter().map(PreparedLine::width).fold(0.0f64, f64::max);
+        let body_width = gutter
+            + lines
+                .iter()
+                .chain(&reserved)
+                .map(PreparedLine::width)
+                .fold(0.0f64, f64::max);
         let window = options.background == CodeBackground::Window;
         let mut min_x: f64 = if window { -0.1 } else { 0.0 };
         let mut max_x = body_width.max(if window { 0.7 } else { 0.0 });
         let mut body_left = 0.0f64;
         let mut body_right = 0.0f64;
-        for line in &lines {
+        for line in lines.iter().chain(&reserved) {
             let (left, right) = line.ink_horizontal_bounds();
             body_left = body_left.min(left);
             body_right = body_right.max(right);
@@ -272,6 +326,19 @@ impl PreparedCode {
                 body_left - center_x
             },
         };
+        let recipe = Arc::new(SemanticCodeSourceRecipe {
+            language: highlighted.resolved_language.into(),
+            formatter_style: options.formatter_style.into(),
+            tab_width: options.tab_width,
+            font_family: Arc::clone(&face.family),
+            font_data: Arc::clone(&face.data),
+            font_face_index: face.face_index,
+            font_metrics_profile: face.metrics_profile(),
+            font_size: config.font_size,
+            line_spacing: config.line_spacing,
+            disable_ligatures: config.disable_ligatures,
+            logical_source_x: gutter - center_x,
+        });
         for (index, line) in lines.iter_mut().enumerate() {
             line.position(gutter - center_x, -(index as f64) * step - center_y);
         }
@@ -327,6 +394,7 @@ impl PreparedCode {
             panel_style,
             buttons,
             layout_metrics,
+            recipe,
         })
     }
 
@@ -404,7 +472,8 @@ impl PreparedCode {
                         },
                         self.layout_metrics,
                         panel_geometry,
-                    ),
+                    )
+                    .with_source_recipe(self.recipe),
                 );
                 let result = publish(store, tx).map_err(TextAuthoringError::Semantic)?;
                 result.resolve(root).ok_or(TextAuthoringError::Semantic(

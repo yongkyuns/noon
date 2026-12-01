@@ -58,6 +58,11 @@ impl WasmCodeOptions {
         Ok(())
     }
 
+    #[wasm_bindgen(js_name = setReservedSource)]
+    pub fn set_reserved_source(&mut self, source: String) {
+        self.options.reserved_source = Some(source);
+    }
+
     #[wasm_bindgen(js_name = setBackgroundGeometry)]
     pub fn set_background_geometry(&mut self, buff: f64, corner_radius: f64) {
         self.options.background_config.buff = buff;
@@ -120,6 +125,20 @@ impl WasmCodeHighlightOptions {
 }
 
 #[wasm_bindgen]
+pub struct WasmCodeRowEdit(pub(crate) noon::CodeLineReplacement);
+
+#[wasm_bindgen]
+impl WasmCodeRowEdit {
+    pub fn previous(&self) -> WasmAuthoringMobjectHandle {
+        WasmAuthoringMobjectHandle::from_semantic_mobject(self.0.previous.clone())
+    }
+
+    pub fn current(&self) -> WasmAuthoringMobjectHandle {
+        WasmAuthoringMobjectHandle::from_semantic_mobject(self.0.current.clone())
+    }
+}
+
+#[wasm_bindgen]
 pub struct WasmCodeHandle {
     pub(crate) code: noon::Code,
 }
@@ -163,6 +182,15 @@ impl WasmCodeHandle {
     #[wasm_bindgen(js_name = codeLines)]
     pub fn code_lines(&self) -> WasmAuthoringFamilyHandle {
         WasmAuthoringFamilyHandle::from_semantic_family(self.code.code_lines().clone())
+    }
+
+    #[wasm_bindgen(js_name = replaceLine)]
+    pub fn replace_line(&self, index: f64, source: &str) -> Result<WasmCodeRowEdit, JsValue> {
+        let index = code_input::line_index("line index", index).map_err(js_error)?;
+        self.code
+            .replace_line(index, source)
+            .map(WasmCodeRowEdit)
+            .map_err(js_error)
     }
 
     pub fn highlights(&self) -> WasmAuthoringFamilyHandle {

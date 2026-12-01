@@ -505,3 +505,90 @@ fn allocated_rows_include_empty_lines_and_survive_copy_and_affine_transforms() {
     close(observed.min_x, moved.min_x);
     close(observed.max_y, moved.max_y);
 }
+
+#[test]
+fn replacement_keeps_reserved_slots_and_unaffected_rows_after_copy_and_transform() {
+    let mut scene = Scene::new();
+    let code = Code::new(
+        &mut scene,
+        "one\n    x\nthree",
+        CodeOptions {
+            reserved_source: Some("one\n    longer = one + three\nthree".into()),
+            ..plain()
+        },
+    )
+    .unwrap();
+    let copied = code.family().copy_family().unwrap();
+    let copy = Code::from_family(copied.root().clone()).unwrap();
+    copy.family().scale(1.2, 1.2).unwrap();
+    copy.family()
+        .rotate(0.15, crate::ManimRotationPivot::Center)
+        .unwrap();
+    copy.family().shift(0.25, 0.5).unwrap();
+    let panel = members(copy.background())[0].state().unwrap();
+    let stable = copy.line(2).unwrap();
+    let stable_state = stable.state().unwrap();
+    let gutter = members(copy.line_numbers().unwrap())[1].state().unwrap();
+    let previous = copy.line(1).unwrap();
+    let independent = scene.family(&[(&previous).into()]).unwrap();
+    let replacement = scene
+        .replace_code_line(&copy, 1, "\tlonger = one + three")
+        .unwrap();
+    assert_eq!(replacement.previous.node_id(), previous.node_id());
+    assert_ne!(replacement.current.node_id(), previous.node_id());
+    assert_eq!(members(&independent)[0].node_id(), previous.node_id());
+    assert_eq!(copy.line(2).unwrap().node_id(), stable.node_id());
+    assert_eq!(stable.state().unwrap(), stable_state);
+    assert_eq!(members(copy.background())[0].state().unwrap(), panel);
+    assert_eq!(
+        members(copy.line_numbers().unwrap())[1].state().unwrap(),
+        gutter
+    );
+    assert_eq!(&*copy.line_source(1).unwrap(), "    longer = one + three");
+    assert_eq!(&*code.line_source(1).unwrap(), "    x");
+
+    let before = (scene.revision(), counts(&scene));
+    assert!(matches!(
+        scene.replace_code_line(
+            &copy,
+            1,
+            "this replacement is far beyond the reserved width"
+        ),
+        Err(CodeAuthoringError::SourceDoesNotFit { index: 1 })
+    ));
+    assert!(scene.replace_code_line(&copy, 1, "two\nrows").is_err());
+    assert_eq!((scene.revision(), counts(&scene)), before);
+    assert_eq!(
+        copy.line(1).unwrap().node_id(),
+        replacement.current.node_id()
+    );
+}
+
+#[test]
+fn editing_a_multiline_comment_updates_paint_without_reshaping_the_next_row() {
+    let mut scene = Scene::new();
+    let code = Code::new(
+        &mut scene,
+        "int x = 0;\nint y = 1;\n*/",
+        CodeOptions {
+            language: Some("C".into()),
+            ..plain()
+        },
+    )
+    .unwrap();
+    let second = code.line(1).unwrap();
+    let (before_state, before) = resource(&second);
+    scene.replace_code_line(&code, 0, "/*").unwrap();
+    let (after_state, after) = resource(&second);
+    assert_eq!(code.line(1).unwrap().node_id(), second.node_id());
+    assert_eq!(before_state.transform, after_state.transform);
+    assert_eq!(before.bounds, after.bounds);
+    assert_ne!(before.runs[0].fill, after.runs[0].fill);
+    let glyphs = |text: &TextResource| {
+        text.runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter().cloned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(glyphs(&before), glyphs(&after));
+}

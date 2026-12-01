@@ -7,6 +7,7 @@
 mod admission;
 mod highlight;
 mod regions;
+mod source_update;
 #[cfg(all(test, feature = "bundled-fonts"))]
 mod tests;
 
@@ -85,6 +86,8 @@ pub struct CodeOptions {
     pub background: CodeBackground,
     pub background_config: CodeBackgroundConfig,
     pub paragraph_config: CodeParagraphConfig,
+    /// Measure this same-row-count variant to reserve space for later edits.
+    pub reserved_source: Option<String>,
 }
 impl Default for CodeOptions {
     fn default() -> Self {
@@ -98,6 +101,7 @@ impl Default for CodeOptions {
             background: CodeBackground::Rectangle,
             background_config: CodeBackgroundConfig::default(),
             paragraph_config: CodeParagraphConfig::default(),
+            reserved_source: None,
         }
     }
 }
@@ -142,6 +146,10 @@ pub enum CodeAuthoringError {
         count: usize,
     },
     UnsupportedLineRegion(&'static str),
+    UnsupportedSourceUpdate(&'static str),
+    SourceDoesNotFit {
+        index: usize,
+    },
     Text(TextAuthoringError),
     TextPart(TextPartAuthoringError),
     Semantic(AuthoringError),
@@ -165,6 +173,12 @@ impl std::fmt::Display for CodeAuthoringError {
             ),
             Self::UnsupportedLineRegion(reason) => {
                 write!(f, "Code line region is unavailable: {reason}")
+            }
+            Self::UnsupportedSourceUpdate(reason) => {
+                write!(f, "Code source update is unavailable: {reason}")
+            }
+            Self::SourceDoesNotFit { index } => {
+                write!(f, "Code line {index} exceeds its reserved layout")
             }
             Self::Text(error) => error.fmt(f),
             Self::TextPart(error) => error.fmt(f),
@@ -199,6 +213,13 @@ pub struct Code {
     code_lines: MobjectFamily,
     line_numbers: Option<MobjectFamily>,
 }
+/// One atomic edit's displaced row and its replacement at the same rank.
+#[derive(Clone, Debug)]
+pub struct CodeLineReplacement {
+    pub previous: Mobject,
+    pub current: Mobject,
+}
+
 impl Code {
     pub fn new(
         scene: &mut Scene,
