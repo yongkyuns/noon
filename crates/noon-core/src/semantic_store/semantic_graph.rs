@@ -82,10 +82,32 @@ impl std::hash::Hash for SemanticGraphArrowPolicy {
     }
 }
 
+/// Two authored local points for a planar Line edge. The IEEE representation
+/// makes the value an exact, copyable binding key before renderer lowering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SemanticGraphLineAnchors([[u64; 2]; 2]);
+
+impl SemanticGraphLineAnchors {
+    pub fn new(start: (f64, f64), end: (f64, f64)) -> Self {
+        Self([start, end].map(|(x, y)| [x.to_bits(), y.to_bits()]))
+    }
+
+    pub fn points(self) -> [(f64, f64); 2] {
+        self.0.map(|[x, y]| (f64::from_bits(x), f64::from_bits(y)))
+    }
+
+    pub fn is_valid(self) -> bool {
+        self.points()
+            .into_iter()
+            .all(|(x, y)| x.is_finite() && y.is_finite())
+    }
+}
+
 /// Effective endpoint dependency carried by one Graph edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SemanticGraphEdgeDependency {
     Line,
+    AnchoredLine(SemanticGraphLineAnchors),
     Arrow {
         end_tip: SemanticNodeId,
         start_tip: Option<SemanticNodeId>,
@@ -96,7 +118,7 @@ pub enum SemanticGraphEdgeDependency {
 impl SemanticGraphEdgeDependency {
     fn referenced_nodes(self) -> [Option<SemanticNodeId>; 2] {
         match self {
-            Self::Line => [None, None],
+            Self::Line | Self::AnchoredLine(_) => [None, None],
             Self::Arrow {
                 end_tip, start_tip, ..
             } => [Some(end_tip), start_tip],
@@ -308,6 +330,7 @@ impl SemanticGraphDeclaration {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SemanticTransactionGraphEdgeDependency {
     Line,
+    AnchoredLine(SemanticGraphLineAnchors),
     Arrow {
         end_tip: SemanticTransactionNodeRef,
         start_tip: Option<SemanticTransactionNodeRef>,
@@ -318,7 +341,7 @@ pub enum SemanticTransactionGraphEdgeDependency {
 impl SemanticTransactionGraphEdgeDependency {
     fn node_references(self) -> [Option<SemanticTransactionNodeRef>; 2] {
         match self {
-            Self::Line => [None, None],
+            Self::Line | Self::AnchoredLine(_) => [None, None],
             Self::Arrow {
                 end_tip, start_tip, ..
             } => [Some(end_tip), start_tip],
@@ -347,6 +370,20 @@ impl SemanticTransactionGraphEdgeBinding {
             family,
             line,
             dependency: SemanticTransactionGraphEdgeDependency::Line,
+        }
+    }
+
+    pub const fn new_anchored_line(
+        id: GraphEdgeId,
+        family: SemanticTransactionNodeRef,
+        line: SemanticTransactionNodeRef,
+        anchors: SemanticGraphLineAnchors,
+    ) -> Self {
+        Self {
+            id,
+            family,
+            line,
+            dependency: SemanticTransactionGraphEdgeDependency::AnchoredLine(anchors),
         }
     }
 

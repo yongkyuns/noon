@@ -1941,6 +1941,9 @@ impl<'a> PreparedSemanticMutationTransaction<'a> {
                                 SemanticTransactionGraphEdgeDependency::Line => {
                                     SemanticGraphEdgeDependency::Line
                                 }
+                                SemanticTransactionGraphEdgeDependency::AnchoredLine(anchors) => {
+                                    SemanticGraphEdgeDependency::AnchoredLine(anchors)
+                                }
                                 SemanticTransactionGraphEdgeDependency::Arrow {
                                     end_tip,
                                     start_tip,

@@ -170,10 +170,13 @@ fn apply_prepared_graph_dependency(
         return;
     }
 
-    let start = prepared_render_transform(frame, rows, start_index).translation;
-    let end = prepared_render_transform(frame, rows, end_index).translation;
+    let (start, end) = endpoints(
+        dependency.kind(),
+        prepared_render_transform(frame, rows, start_index),
+        prepared_render_transform(frame, rows, end_index),
+    );
     match dependency.kind() {
-        CompiledGraphEdgeKind::Line => {
+        CompiledGraphEdgeKind::Line | CompiledGraphEdgeKind::AnchoredLine(_) => {
             set_prepared_segment_transform(frame, rows, line_index, start, end);
         }
         CompiledGraphEdgeKind::Arrow {
@@ -297,6 +300,15 @@ fn set_prepared_stroke_width(
         .stroke_width = stroke_width;
 }
 
+fn endpoints(kind: CompiledGraphEdgeKind, start: Transform2D, end: Transform2D) -> (Vec2, Vec2) {
+    match kind {
+        CompiledGraphEdgeKind::AnchoredLine([a, b]) => {
+            (start.transform_point(a), end.transform_point(b))
+        }
+        _ => (start.translation, end.translation),
+    }
+}
+
 fn apply_graph_dependency(
     compiled: &noon_compile::CompiledScene,
     frame: &mut crate::FrameState,
@@ -312,11 +324,14 @@ fn apply_graph_dependency(
         return [None, None, None];
     }
 
-    let start = frame.render_transform(start_index).translation;
-    let end = frame.render_transform(end_index).translation;
+    let (start, end) = endpoints(
+        dependency.kind(),
+        frame.render_transform(start_index),
+        frame.render_transform(end_index),
+    );
 
     match dependency.kind() {
-        CompiledGraphEdgeKind::Line => {
+        CompiledGraphEdgeKind::Line | CompiledGraphEdgeKind::AnchoredLine(_) => {
             let changed = set_effective_segment_transform(frame, line_index, start, end);
             [changed.then_some(line_index), None, None]
         }

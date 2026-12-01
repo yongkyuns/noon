@@ -1201,6 +1201,9 @@ fn lower_existing_graph(
                 .expect("validated graph edge binding");
             let dependency = match binding.dependency() {
                 SemanticGraphEdgeDependency::Line => SemanticTransactionGraphEdgeDependency::Line,
+                SemanticGraphEdgeDependency::AnchoredLine(anchors) => {
+                    SemanticTransactionGraphEdgeDependency::AnchoredLine(anchors)
+                }
                 SemanticGraphEdgeDependency::Arrow {
                     end_tip,
                     start_tip,
@@ -1247,6 +1250,15 @@ fn lower_graph_dependency(
     };
     let kind = match dependency {
         SemanticTransactionGraphEdgeDependency::Line => CompiledGraphDependencyKind::Line,
+        SemanticTransactionGraphEdgeDependency::AnchoredLine(anchors) => {
+            let line = prepared
+                .planned_node_id(line)
+                .expect("validated graph line");
+            CompiledGraphDependencyKind::AnchoredLine(
+                super::projection::lower_graph_line_anchors(anchors)
+                    .map_err(|error| error.with_node(line))?,
+            )
+        }
         SemanticTransactionGraphEdgeDependency::Arrow {
             end_tip,
             start_tip,

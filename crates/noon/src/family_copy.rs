@@ -455,6 +455,14 @@ pub(crate) fn stage_semantic_copy<E: From<AuthoringError>>(
                     copied[&binding.family()].into(),
                     copied[&binding.line()].into(),
                 ),
+                SemanticGraphEdgeDependency::AnchoredLine(anchors) => {
+                    SemanticTransactionGraphEdgeBinding::new_anchored_line(
+                        edge.id,
+                        copied[&binding.family()].into(),
+                        copied[&binding.line()].into(),
+                        anchors,
+                    )
+                }
                 SemanticGraphEdgeDependency::Arrow {
                     end_tip,
                     start_tip,

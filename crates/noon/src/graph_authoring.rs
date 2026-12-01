@@ -89,6 +89,7 @@ pub enum GraphAuthoringError {
     DuplicateMutationVertexKey,
     DuplicateMutationEdgeKey,
     InvalidLayout(&'static str),
+    InvalidConnection(&'static str),
 }
 
 impl From<AuthoringError> for GraphAuthoringError {
@@ -141,6 +142,7 @@ impl std::fmt::Display for GraphAuthoringError {
             Self::DuplicateMutationEdgeKey => {
                 formatter.write_str("duplicate graph edge key in mutation")
             }
+            Self::InvalidConnection(reason) => write!(formatter, "invalid attached line: {reason}"),
             Self::InvalidLayout(reason) => write!(formatter, "invalid graph layout: {reason}"),
         }
     }

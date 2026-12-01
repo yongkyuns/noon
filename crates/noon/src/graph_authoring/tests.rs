@@ -973,3 +973,80 @@ fn late_graph_admission_and_topology_edits_keep_endpoint_dependencies_live() {
         .effective_semantic_object(&store.borrow(), shaft.node_id())
         .is_err());
 }
+
+#[test]
+fn an_anchored_line_follows_live_affine_edits_and_copies_its_anchors() {
+    let mut scene = Scene::new();
+    let left = scene.rectangle(2.0, 1.0).unwrap();
+    let right = scene.rectangle(2.0, 1.0).unwrap();
+    scene.set_translation(&left, -2.5, 0.5).unwrap();
+    scene.set_translation(&right, 3.0, 0.0).unwrap();
+    let before = scene.revision();
+    assert!(scene
+        .connect_line(&left, &left, (1.0, 0.0), (0.0, 0.0))
+        .is_err());
+    assert!(scene
+        .connect_line(&left, &right, (f64::NAN, 0.0), (0.0, 0.0))
+        .is_err());
+    assert_eq!(scene.revision(), before);
+    let family = scene
+        .connect_line(&left, &right, (1.0, 0.0), (-1.0, 0.0))
+        .unwrap();
+
+    let line_for = |family: &MobjectFamily| {
+        let store = family.integration_store();
+        let line = {
+            let store = store.borrow();
+            let declaration = store
+                .semantic_graph_declaration(family.node_id())
+                .unwrap()
+                .unwrap();
+            let edge = declaration.edges().next().unwrap().1;
+            edge.line()
+        };
+        Mobject::from_node(std::rc::Rc::clone(store), line).unwrap()
+    };
+    let line = line_for(&family);
+    let copied = family.copy_family().unwrap();
+    let other_line = line_for(copied.root());
+    scene
+        .add_many(&[(&family).into(), copied.root().into()])
+        .unwrap();
+    let mut running = scene.into_execution().unwrap();
+    let initial = running.scene().effective_line_endpoints(&line).unwrap();
+    assert_eq!(initial.start, (-1.5, 0.5));
+    assert!((initial.end.0 - 2.0).abs() < 1e-6 && initial.end.1.abs() < 1e-6);
+
+    let scene = running.scene_mut();
+    scene.set_scale(&left, 1.5, 1.0).unwrap();
+    scene
+        .set_rotation(&right, std::f64::consts::FRAC_PI_2)
+        .unwrap();
+    let edited = scene.effective_line_endpoints(&line).unwrap();
+    assert!((edited.start.0 + 1.0).abs() < 1e-6);
+    assert!((edited.start.1 - 0.5).abs() < 1e-6);
+    assert!((edited.end.0 - 3.0).abs() < 1e-6);
+    assert!((edited.end.1 + 1.0).abs() < 1e-6);
+    assert_eq!(
+        scene.effective_line_endpoints(&other_line).unwrap(),
+        initial
+    );
+
+    let target = scene.target_editor(&left).unwrap();
+    scene.set_translation(&target, -2.5, 1.5).unwrap();
+    let mut live = running.live();
+    let segment = live
+        .declare_and_activate_transform_to(
+            &left,
+            &target,
+            crate::AnimationOptions::new()
+                .run_time(1.0)
+                .rate_func(crate::RateFunction::Linear),
+        )
+        .unwrap();
+    live.advance_segment_to(segment, 0.5).unwrap();
+    let halfway = running.scene().effective_line_endpoints(&line).unwrap();
+    assert!((halfway.start.0 + 1.0).abs() < 1e-6);
+    assert!((halfway.start.1 - 1.0).abs() < 1e-6);
+    assert!((halfway.end.1 + 1.0).abs() < 1e-6);
+}

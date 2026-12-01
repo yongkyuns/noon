@@ -452,6 +452,7 @@ impl SemanticExecutionProjection {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SemanticExecutionGraphEdgeKind {
     Line,
+    AnchoredLine([noon_core::Vec2; 2]),
     Arrow {
         end_tip: ObjectId,
         start_tip: Option<ObjectId>,
@@ -542,6 +543,7 @@ pub enum SemanticExecutionField {
     BackgroundStrokeOpacity,
     BackgroundStrokeWidth,
     ObjectOpacity,
+    GraphLineAnchor,
     GraphArrowBuff,
     GraphArrowTipLength,
     GraphArrowTipLengthRatio,
@@ -564,6 +566,7 @@ impl std::fmt::Display for SemanticExecutionField {
             Self::BackgroundStrokeOpacity => "background_stroke_opacity",
             Self::BackgroundStrokeWidth => "background_stroke_width",
             Self::ObjectOpacity => "object_opacity",
+            Self::GraphLineAnchor => "graph_line_anchor",
             Self::GraphArrowBuff => "graph_arrow_buff",
             Self::GraphArrowTipLength => "graph_arrow_tip_length",
             Self::GraphArrowTipLengthRatio => "graph_arrow_tip_length_ratio",
@@ -750,6 +753,7 @@ impl std::error::Error for SemanticLoweringError {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum PendingGraphEdgeKind {
     Line,
+    AnchoredLine([noon_core::Vec2; 2]),
     Arrow {
         end_tip: SemanticNodeId,
         start_tip: Option<SemanticNodeId>,
@@ -785,6 +789,9 @@ impl PendingGraphEdgeDependency {
             line: resolve(self.line),
             kind: match self.kind {
                 PendingGraphEdgeKind::Line => SemanticExecutionGraphEdgeKind::Line,
+                PendingGraphEdgeKind::AnchoredLine(anchors) => {
+                    SemanticExecutionGraphEdgeKind::AnchoredLine(anchors)
+                }
                 PendingGraphEdgeKind::Arrow {
                     end_tip,
                     start_tip,
@@ -823,6 +830,20 @@ fn reachable_graph_roots(
     }
     graph_roots.sort_unstable();
     Ok(graph_roots)
+}
+
+pub(super) fn lower_graph_line_anchors(
+    anchors: noon_core::SemanticGraphLineAnchors,
+) -> Result<[noon_core::Vec2; 2], SemanticExecutionValueError> {
+    let [start, end] = anchors.points();
+    let lower = |(x, y)| -> Result<_, SemanticExecutionValueError> {
+        let field = SemanticExecutionField::GraphLineAnchor;
+        Ok(noon_core::Vec2::new(
+            lower_scalar_f32(field, x)?,
+            lower_scalar_f32(field, y)?,
+        ))
+    };
+    Ok([lower(start)?, lower(end)?])
 }
 
 fn lower_graph_dependencies(
@@ -864,6 +885,12 @@ fn lower_graph_dependencies(
 
             let kind = match binding.dependency() {
                 SemanticGraphEdgeDependency::Line => PendingGraphEdgeKind::Line,
+                SemanticGraphEdgeDependency::AnchoredLine(anchors) => {
+                    PendingGraphEdgeKind::AnchoredLine(
+                        lower_graph_line_anchors(anchors)
+                            .map_err(|error| error.with_node(binding.line()))?,
+                    )
+                }
                 SemanticGraphEdgeDependency::Arrow {
                     end_tip,
                     start_tip,

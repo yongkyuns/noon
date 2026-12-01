@@ -417,6 +417,21 @@ def _associate_published_wrappers(
         wrapper._scene = None
 
 
+def _canonical_connect_line(scene, start, end, start_anchor, end_anchor):
+    if any(not isinstance(obj, _base.Mobject) or _semantic_handles._is_shared_family(obj)
+           for obj in (start, end)):
+        raise TypeError("connect_line requires two planar shape objects")
+    ax, ay = start_anchor
+    bx, by = end_anchor
+    context = _context(scene)
+    handle = engine_call(context.connectLine, start._semantic_handle, end._semantic_handle,
+                         float(ax), float(ay), float(bx), float(by),
+                         operation="Scene.connect_line")
+    group = object.__new__(_compat.VGroup)
+    group._semantic_member_wrappers = {_semantic_wrapper_key(obj): obj for obj in (start, end)}
+    return _semantic_handles._attach_shared_family(group, handle, context, leaf_type=_compat.Line)
+
+
 def _canonical_video(scene, source, start_time, source_start, source_end, height):
     context = _context(scene)
     timing = (

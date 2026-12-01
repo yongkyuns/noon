@@ -362,3 +362,93 @@ pub(super) fn arrow_options(
     arrow.set_stroke_width(options.edge_stroke_width)?;
     Ok(arrow)
 }
+
+impl Scene {
+    /// Construct a detached family containing a straight connector and two
+    /// existing endpoint objects. Adding the family enrolls the relationship.
+    ///
+    /// The first child is the connector's single-Line family, followed by the
+    /// original endpoint identities. Each anchor is expressed in its object's
+    /// local geometry coordinates and follows effective affine transforms.
+    pub fn connect_line(
+        &mut self,
+        start: &Mobject,
+        end: &Mobject,
+        start_anchor: (f64, f64),
+        end_anchor: (f64, f64),
+    ) -> Result<MobjectFamily, GraphAuthoringError> {
+        self.require_object(start)?;
+        self.require_object(end)?;
+        if start.node_id() == end.node_id() {
+            return Err(GraphAuthoringError::InvalidConnection(
+                "endpoints must be distinct",
+            ));
+        }
+        {
+            let store = self.integration_store().borrow();
+            if [start, end]
+                .into_iter()
+                .any(|object| store.is_semantic_graph_line(object.node_id()))
+            {
+                return Err(GraphAuthoringError::InvalidConnection(
+                    "a connector cannot be an endpoint",
+                ));
+            }
+        }
+        self.require_effective_capture()?;
+        let initial_point = |object, (x, y)| {
+            let checked = crate::semantic_mobject::authoring_render_f64;
+            let state = self.capture_mobject_state(object)?;
+            if state.content.geometry().is_none() {
+                return Err(GraphAuthoringError::InvalidConnection(
+                    "endpoints must have planar geometry",
+                ));
+            }
+            let pose =
+                state
+                    .transform
+                    .as_planar()
+                    .ok_or(GraphAuthoringError::InvalidConnection(
+                        "endpoints must have planar transforms",
+                    ))?;
+            Ok(pose.transform_xy(checked("anchor x", x)?, checked("anchor y", y)?))
+        };
+        let start_point = initial_point(start, start_anchor)?;
+        let end_point = initial_point(end, end_anchor)?;
+        let line = line_options(start_point, end_point, &GraphOptions::default())?;
+        let mut topology = GraphTopology::new();
+        let start_id = topology.add_vertex();
+        let end_id = topology.add_vertex();
+        let edge = topology.add_edge(start_id, end_id, false)?;
+        let anchors = noon_core::SemanticGraphLineAnchors::new(start_anchor, end_anchor);
+        let store = Rc::clone(self.integration_store());
+        let root = self.with_semantic_publication(|store, publish| {
+            let line = line.into_state(store)?;
+            let mut tx = SemanticMutationTransaction::new();
+            let root = tx.create_node(SemanticNodeCreation::family());
+            let edge_family = tx.create_node(SemanticNodeCreation::family());
+            let line = tx.create_node(SemanticNodeCreation::object(line));
+            tx.add_member(edge_family, line)
+                .add_member(root, edge_family)
+                .add_member(root, start.node_id())
+                .add_member(root, end.node_id());
+            tx.set_graph_declaration(
+                root,
+                SemanticTransactionGraphDeclaration::new(
+                    topology,
+                    [(start_id, start.node_id()), (end_id, end.node_id())],
+                    [SemanticTransactionGraphEdgeBinding::new_anchored_line(
+                        edge,
+                        edge_family.into(),
+                        line.into(),
+                        anchors,
+                    )],
+                ),
+            );
+            publish(store, tx)?
+                .resolve(root)
+                .ok_or(AuthoringError::UnresolvedCreatedNode(root))
+        })?;
+        MobjectFamily::from_node(store, root).map_err(Into::into)
+    }
+}

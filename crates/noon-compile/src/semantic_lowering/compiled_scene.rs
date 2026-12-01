@@ -338,6 +338,9 @@ fn materialize_semantic_projection(
         let line_index = object_indices[&dependency.line];
         let kind = match dependency.kind {
             SemanticExecutionGraphEdgeKind::Line => CompiledGraphEdgeKind::Line,
+            SemanticExecutionGraphEdgeKind::AnchoredLine(anchors) => {
+                CompiledGraphEdgeKind::AnchoredLine(anchors)
+            }
             SemanticExecutionGraphEdgeKind::Arrow {
                 end_tip,
                 start_tip,
@@ -396,7 +399,9 @@ fn materialize_semantic_projection(
                 .push(dependency_index);
         }
         for owned_row in std::iter::once(line_index).chain(match kind {
-            CompiledGraphEdgeKind::Line => [None, None].into_iter().flatten(),
+            CompiledGraphEdgeKind::Line | CompiledGraphEdgeKind::AnchoredLine(_) => {
+                [None, None].into_iter().flatten()
+            }
             CompiledGraphEdgeKind::Arrow {
                 end_tip_index,
                 start_tip_index,

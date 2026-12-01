@@ -128,6 +128,14 @@ fn staged_binding(binding: SemanticGraphEdgeBinding) -> SemanticTransactionGraph
             binding.family().into(),
             binding.line().into(),
         ),
+        SemanticGraphEdgeDependency::AnchoredLine(anchors) => {
+            SemanticTransactionGraphEdgeBinding::new_anchored_line(
+                binding.id(),
+                binding.family().into(),
+                binding.line().into(),
+                anchors,
+            )
+        }
         SemanticGraphEdgeDependency::Arrow {
             end_tip,
             start_tip,

@@ -1093,6 +1093,7 @@ impl CompiledGraphArrowPolicy {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CompiledGraphEdgeKind {
     Line,
+    AnchoredLine([noon_core::Vec2; 2]),
     Arrow {
         end_tip_index: u32,
         start_tip_index: Option<u32>,
