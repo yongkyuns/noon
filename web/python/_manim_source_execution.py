@@ -5080,7 +5080,7 @@ RESOURCE_BARRIER_METHODS = frozenset({
 
 PORTABLE_SCENE_METHODS = frozenset({
     "value_tracker", "bind_position", "bind_opacity", "bind_sampled",
-    "bind_rig_2d", "retarget_rig_2d", "set_scale",
+    "bind_rig_2d", "retarget_rig_2d", "set_scale", "set_motion_blur",
 })
 PORTABLE_VECTOR_METHODS = frozenset({"add_vector", "apply_matrix"})
 CONSTRUCT_SCENE_BARRIERS = frozenset({"play", "wait", "move_camera"}) | PORTABLE_VECTOR_METHODS

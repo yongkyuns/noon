@@ -592,11 +592,12 @@ value: MissingName = 2
         self.assertEqual(original.co_qualname, "AudioWithOrdinaryPlay.construct")
         self.assertTrue(portable.co_flags & inspect.CO_COROUTINE)
 
-    def test_effect_showcases_with_sections_use_portable_continuations(self):
+    def test_showcases_with_sections_use_portable_continuations(self):
         examples = Path(__file__).with_name("examples")
         for filename, scene_name in (
             ("showcase_wave_interference.py", "WaveInterference"),
             ("showcase_editorial_cover.py", "EditorialCover"),
+            ("showcase_night_freight.py", "NightFreight"),
         ):
             with self.subTest(filename=filename):
                 _, pairs = compile_authoring_source(examples.joinpath(filename).read_text(), filename=filename)
