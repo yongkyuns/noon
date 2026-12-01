@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "publication": "captured-preview",
-  "captureRevision": "3a04b2a42d75e7222507f04e9bc145fe4cfcf57d",
+  "captureRevision": "e87fbda4cf4ac567f84a349db8f565b1e8f56c74",
   "backend": "webgl",
   "runtimeBuildIdentity": {
     "schema": 1,
-    "sourceRevision": "3a04b2a42d75e7222507f04e9bc145fe4cfcf57d",
+    "sourceRevision": "e87fbda4cf4ac567f84a349db8f565b1e8f56c74",
     "files": {
       "worker": {
         "path": "./python-worker.js",
@@ -13,24 +13,24 @@
       },
       "wasm": {
         "path": "./pkg/noon_web_bg.wasm",
-        "sha256": "580c4ed68faf994fb32b07ffac03db5c11408437e689f3373b57ef35c64700ba"
+        "sha256": "1b23e353de57e95c0cf505e52e03b699bd86e163c751e509e487e1e9844a60f6"
       },
       "glue": {
         "path": "./pkg/noon_web.js",
-        "sha256": "945aab8c9ad3daecc93c294745031514783a1c61625310fe20c30bc7e9c1c625"
+        "sha256": "10cee671bc2b8089c5441ae08b9fd38b04df68b660f5d65b0029710ca0a3fb13"
       },
       "verifier": {
         "path": "./runtime-build-verifier.js",
         "sha256": "47fe51ed36b24c81e11a6508130e0964f89a20c7d9ad3b9522e495afe63fbb4d"
       }
     },
-    "buildId": "0583b8860b9fc1c7fc8de692a3efa28b6d3f36485cbe46210dfee63c1f411c8e"
+    "buildId": "7f26069a26a6f1ecbb9ed8d9ea50d851d9295a4ce09cb5ff24ba5b60393f49a8"
   },
   "posters": [
     {
       "id": "showcase-night-freight",
-      "captureBuildId": "0583b8860b9fc1c7fc8de692a3efa28b6d3f36485cbe46210dfee63c1f411c8e",
-      "sourceSha256": "b0682b1d241586a3112e87b7489b81ef94dd982d1a0796e6b043b41fc33be654",
+      "captureBuildId": "7f26069a26a6f1ecbb9ed8d9ea50d851d9295a4ce09cb5ff24ba5b60393f49a8",
+      "sourceSha256": "d2008d4cb0386c97c311f9598c3fb9f881b419777b80f34050a439639ec8a3b9",
       "thumbnailTime": 1.8,
       "image": {
         "width": 960,
