@@ -64,7 +64,7 @@ export class PlaygroundPlaybackControls {
   constructor(
     player,
     previewPane,
-    { durationSeconds = 4, onError = null } = {},
+    { durationSeconds = 4, onError = null, audioLabel = "Music" } = {},
   ) {
     validatePlayer(player);
     if (!(previewPane instanceof HTMLElement)) {
@@ -93,7 +93,7 @@ export class PlaygroundPlaybackControls {
     this.#root.addEventListener("keydown", this.#handleKeyboard);
     this.#root.addEventListener("keyup", this.#handleKeyboard);
     this.#root.dataset.undoSupport = String(this.#undoDragSupported);
-    const markup = ensurePlaybackMarkup(this.#root);
+    const markup = ensurePlaybackMarkup(this.#root, audioLabel);
     this.#playButton = markup.playButton;
     this.#playButton.addEventListener("click", this.#handleToggle);
     this.#restartButton = markup.restartButton;
@@ -896,7 +896,7 @@ function renderPlaybackPlaceholder(root) {
   audioControls.hidden = true;
 }
 
-function ensurePlaybackMarkup(root) {
+function ensurePlaybackMarkup(root, audioLabel = "Music") {
   const child = (parent, selector, tag, className) => {
     let element = parent.querySelector(selector);
     if (element === null) {
@@ -947,14 +947,14 @@ function ensurePlaybackMarkup(root) {
   const muteButton = child(audioControls, ".playback-mute", "button", "playback-button playback-mute");
   muteButton.type = "button";
   const volumeLabel = child(audioControls, ".playback-volume-label", "label", "playback-volume-label");
-  if (volumeLabel.children.length === 0) volumeLabel.textContent = "Music";
+  if (volumeLabel.children.length === 0) volumeLabel.textContent = audioLabel;
   const volume = child(volumeLabel, "input", "input", "");
   volume.type = "range";
   volume.min = "0";
   volume.max = "1";
   volume.step = "0.01";
   volume.value = "1";
-  volume.setAttribute("aria-label", "Music volume");
+  volume.setAttribute("aria-label", `${audioLabel} volume`);
   return { playButton, restartButton, undoDragButton, scrubber, timeOutput,
     liveStatus, sectionMarkers, previousSection, nextSection, sectionNames,
     sectionControls, muteButton, volume, audioControls };

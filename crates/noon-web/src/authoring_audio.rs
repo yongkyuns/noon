@@ -95,6 +95,15 @@ mod wasm {
 
     #[wasm_bindgen]
     impl WasmPreparedNarration {
+        #[wasm_bindgen(getter)]
+        pub fn duration(&self) -> f64 {
+            self.0.duration_seconds()
+        }
+
+        pub fn waveform(&self) -> Vec<f32> {
+            self.0.waveform()
+        }
+
         #[wasm_bindgen(js_name = fromWav)]
         pub fn from_wav(
             wav: &[u8],

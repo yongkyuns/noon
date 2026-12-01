@@ -69,6 +69,17 @@ already passed leaves the current time in place.
 See [the three-reveal example](examples/narration_cues.py) for predeclared
 geometry, a lead-in, and a timing edit that reuses the recording.
 
+The [browser cue editor](../../web/narration-cues.html) shows a WAV's waveform
+and lets you drag cue edges or enter seconds. Save a cue sheet to reopen the
+same recording's timings later. Rebuild preview explicitly to apply changes
+to a finite scene using `PreparedNarration.from_upload()`.
+
+A saved cue sheet contains `version`, the WAV's SHA-256 as `recording`, and
+`cues` entries with `name`, `start`, `end`, and `provenance`. To use it in
+native Python, check the WAV digest against `recording` and pass the entries
+to `recording.with_cues({cue["name"]: (cue["start"], cue["end"]) for cue in sheet["cues"]})`
+after preparing the WAV.
+
 ### Motion blur in native export
 
 Render [Night Freight](../../web/python/examples/showcase_night_freight.py) with a shutter angle and a
