@@ -700,6 +700,8 @@ jobs:
           NOON_SPATIAL_SURFACE_BACKEND: webgpu
           NOON_SPATIAL_SURFACE_ARTIFACTS: browser-smoke-artifacts/webgpu/spatial-surface-light
         run: node scripts/spatial-surface-light-qualification.mjs
+      - name: Qualify retained stroke flow through Rust and Python
+        run: node scripts/stroke-flow-qualification.mjs
       - name: Qualify shared camera and surface-cell capability cases
         env:
           NOON_CAMERA_ARTIFACTS: browser-smoke-artifacts/webgpu/special-camera
@@ -753,8 +755,6 @@ jobs:
         run: node scripts/noise-paint-qualification.mjs
       - name: Qualify paired hatch paint authoring
         run: node scripts/hatch-paint-qualification.mjs
-      - name: Qualify retained stroke flow through Rust and Python
-        run: node scripts/stroke-flow-qualification.mjs
       - name: Qualify G4 authoring and rendered cold-pass admission
         run: node scripts/glow-profile-qualification.mjs
       - name: Test mixed painter order in WebGPU

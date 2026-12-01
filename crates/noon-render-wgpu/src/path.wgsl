@@ -194,6 +194,19 @@ fn physical_phase_remainder(value: f32, period: f32) -> f32 {
     return select(remainder, 0.0, remainder >= period);
 }
 
+// Keep corner recovery outside the coverage-mode branches. Naga validates each
+// function separately, so the switch does not deepen the browser's WASM stack.
+fn tessellated_path_point(local: vec2<f32>, input: PathVertexInput, morph: f32, packed_stroke: bool) -> vec2<f32> {
+    if !packed_stroke { return local; }
+    let corner = (input.surface_and_progress.x >> POLYGON_CORNER_SHIFT) & 3u;
+    switch corner {
+        case 1u: { return mix(input.polygon_b.xy, input.polygon_b.zw, morph); }
+        case 2u: { return mix(input.polygon_c.xy, input.polygon_c.zw, morph); }
+        case 3u: { return mix(input.polygon_d.xy, input.polygon_d.zw, morph); }
+        default: { return local; }
+    }
+}
+
 fn path_vertex(input: PathVertexInput) -> PathVertexOutput {
     let is_stroke = (input.surface_and_progress.x & 1u) == 1u;
     let encoded_progress = (input.surface_and_progress.x & PATH_PROGRESS_MASK) >> 1u;
@@ -291,16 +304,7 @@ fn path_vertex(input: PathVertexInput) -> PathVertexOutput {
         output.polygon_d = d;
         output.polygon_count = select(3u, 4u, is_quad);
     } else {
-        var point = local;
-        if packed_polygon && is_stroke && !flow_piece {
-            let corner = (input.surface_and_progress.x >> POLYGON_CORNER_SHIFT) & 3u;
-            switch corner {
-                case 1u: { point = mix(input.polygon_b.xy, input.polygon_b.zw, morph); }
-                case 2u: { point = mix(input.polygon_c.xy, input.polygon_c.zw, morph); }
-                case 3u: { point = mix(input.polygon_d.xy, input.polygon_d.zw, morph); }
-                default: {}
-            }
-        }
+        let point = tessellated_path_point(local, input, morph, packed_polygon && is_stroke && !flow_piece);
         let world = transform_path_point(point, input);
         output.position = vec4<f32>((world - camera.center) * camera.clip_scale, 0.0, 1.0);
         output.polygon_a = vec2<f32>(0.0);

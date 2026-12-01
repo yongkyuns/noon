@@ -80,3 +80,87 @@ fn phase_remainder_avoids_es_310_decomposition_builtins() {
         }
     }
 }
+
+fn control_flow_depth(block: &wgpu::naga::Block) -> usize {
+    use wgpu::naga::Statement;
+
+    block
+        .iter()
+        .map(|statement| match statement {
+            Statement::Block(child) => 1 + control_flow_depth(child),
+            Statement::If { accept, reject, .. } => {
+                1 + control_flow_depth(accept).max(control_flow_depth(reject))
+            }
+            Statement::Switch { cases, .. } => {
+                1 + cases
+                    .iter()
+                    .map(|case| control_flow_depth(&case.body))
+                    .max()
+                    .unwrap_or(0)
+            }
+            Statement::Loop {
+                body, continuing, ..
+            } => 1 + control_flow_depth(body).max(control_flow_depth(continuing)),
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+#[test]
+fn assembled_path_shaders_keep_webgl_validation_depth_bounded() {
+    use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+
+    // Naga's WASM validator reserves a large stack frame per nested IR block.
+    // These complete assemblies had depths 3 and 4 before retained flow;
+    // nesting another branch around path_vertex's corner switch overflowed
+    // WebGL initialization. Calls validate separately, so pure helpers retain
+    // the existing limits without increasing the browser's stack allocation.
+    for (profile, color, linear) in [
+        (
+            "compatibility",
+            include_str!("../src/cairo_color.wgsl"),
+            false,
+        ),
+        ("linear", include_str!("../src/linear_color.wgsl"), true),
+    ] {
+        let path = [SHADER, color, include_str!("../src/polygon_coverage.wgsl")].join("\n");
+        let working = format!(
+            "const LINEAR_WORKING_COLOR: bool = {linear};\n{}",
+            include_str!("../src/working_color.wgsl")
+        );
+        let paint = [
+            path.as_str(),
+            working.as_str(),
+            include_str!("../src/gpu/raster_sampling.wgsl"),
+            include_str!("../src/paint.wgsl"),
+            include_str!("../src/paint_path.wgsl"),
+        ]
+        .join("\n");
+        for (kind, source, maximum_depth) in [("path", &path, 3), ("paint", &paint, 4)] {
+            let module = wgpu::naga::front::wgsl::parse_str(source).unwrap_or_else(|error| {
+                panic!("{profile} {kind}: {}", error.emit_to_string(source))
+            });
+            Validator::new(ValidationFlags::all(), Capabilities::all())
+                .validate(&module)
+                .unwrap_or_else(|error| panic!("{profile} {kind}: {error:?}"));
+            for (name, function) in module
+                .functions
+                .iter()
+                .map(|(_, function)| (function.name.as_deref().unwrap_or("unnamed"), function))
+                .chain(
+                    module
+                        .entry_points
+                        .iter()
+                        .map(|entry| (entry.name.as_str(), &entry.function)),
+                )
+            {
+                let depth = control_flow_depth(&function.body);
+                assert!(
+                    depth <= maximum_depth,
+                    "{profile} {kind} {name}: Naga block depth {depth} exceeds {maximum_depth}"
+                );
+            }
+        }
+    }
+}
