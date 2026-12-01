@@ -28,6 +28,8 @@ pub use translation_drag::{TranslationDragError, TranslationDragReceipt, Transla
 mod hover;
 pub use hover::PointerHoverTransition;
 mod feedback;
+mod scene_inspection;
+pub use scene_inspection::SceneInspection;
 mod picking;
 pub use feedback::{FeedbackTarget, FeedbackTargets};
 pub use picking::{PointerFillOutcome, PointerFillQuery, PointerFillUnsupported};

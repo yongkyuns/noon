@@ -10,6 +10,7 @@ import { PlaygroundPlaybackControls } from "./playground-playback-controls.js";
 import { createRunRequestRouter } from "./playground-run-request-router.js";
 import { installPreviewFullscreen } from "./playground-fullscreen.js";
 import { installPlaygroundFeedback } from "./playground-feedback.js";
+import { installSceneInspection } from "./playground-scene-inspection.js";
 import { appendSourceFeedback } from "./playground-feedback-capture.js";
 import {
   exampleUrl,
@@ -430,6 +431,31 @@ let metricsEpoch = 0;
 let autoRunTimer = null;
 let autoRunEpoch = 0;
 
+const inspection = installSceneInspection({
+  button: document.querySelector("#preview-inspect"),
+  panel: document.querySelector("#scene-inspection"),
+  target: document.querySelector("#scene-inspection-target"),
+  editor: sceneSourceEditor,
+  getContext() {
+    const active = player;
+    const run = activeRunIdentity;
+    const currentCanvas = canvas;
+    const isCurrent = () => isPreparedPlayback(active) && player === active && canvas === currentCanvas &&
+      activeRunIdentity === run && run?.exampleId === selectedExampleId && isCurrentRun(run.token) &&
+      busyDepth === 0 && !playerNeedsRestart && runtimeRecoveryPromise === null;
+    if (!run || !isCurrent()) {
+      throw new Error("Run a scene with seekable playback to inspect its objects.");
+    }
+    feedback.close();
+    cancelAutoRun();
+    return { player: active, source: run.source, canvas: currentCanvas, isCurrent };
+  },
+  onPaused(state) {
+    playbackControls?.sync(state);
+    setPlaybackRuntimeStatus(state);
+  },
+});
+
 const feedback = installPlaygroundFeedback(document.querySelector("#preview-comment"), {
   getContext() {
     const active = player;
@@ -442,6 +468,7 @@ const feedback = installPlaygroundFeedback(document.querySelector("#preview-comm
         playerNeedsRestart || runtimeRecoveryPromise !== null) {
       throw new Error("Run a scene and wait for seekable playback before adding feedback.");
     }
+    inspection.close();
     cancelAutoRun();
     const capturedCanvas = canvas;
     const release = beginBusy();
@@ -556,6 +583,7 @@ function playbackPresentation(playbackState, durationSeconds = playbackDurationS
 }
 
 function setPlaybackRuntimeStatus(playbackState, detail = "") {
+  inspection.sync(playbackState);
   const sourceOwnsPlayback = sceneRunPromise !== null && activeSourceContinuation !== null &&
     playbackState?.preparedPlayback !== true && playbackState?.sourcePlaybackControllable !== true;
   const failedPreparation = playbackState?.preparedPlayback === true &&
@@ -572,6 +600,7 @@ function setPlaybackRuntimeStatus(playbackState, detail = "") {
 }
 
 function setBusy(busy) {
+  if (busy) inspection.close();
   updatePreviewRecoveryControl();
   // Unchanged warmup joins its current build. Edited source retires that
   // build before starting its replacement.
@@ -1992,6 +2021,7 @@ try {
       activeSourceContinuation = null;
       diagnosticPanel.invalidate();
       previousPreview.clear();
+      inspection.close();
       feedback?.close();
       if (!event.persisted) {
         diagnosticPanel.dispose();

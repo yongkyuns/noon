@@ -1879,6 +1879,20 @@ export async function attachSemanticEngine(
         if (message.type === "stop") { stop(); return; }
         if (!Number.isSafeInteger(message.requestId) || message.requestId < 0) throw new Error("invalid engine request ID");
         if (message.type === "state") { post({ requestId: message.requestId, ...state("state"), sceneJson: null }); return; }
+        if (message.type === "inspect_scene_point") {
+          const query = message.query;
+          const displayed = confirmedPresentationReceipt();
+          const receipt = lastPresentedPublication?.pointerReceipt;
+          const observed = query?.receipt;
+          const matches = displayed && receipt && observed && pendingPointerInvalidation === null &&
+            observed.session === receipt.session && observed.sequence === receipt.sequence &&
+            observed.presentation === receipt.presentation && observed.view_revision === receipt.view_revision;
+          const object = prepared !== null && player !== null && matches
+            ? JSON.parse(player.inspectScenePointJson(context, JSON.stringify(query))) : null;
+          post({ requestId: message.requestId, type: "inspect_scene_point",
+            sceneInspection: object && { time: displayed.time, object } });
+          return;
+        }
         if (message.type === "feedback_targets") {
           const query = message.query;
           const displayed = lastPresentedDeltaMetadata;
@@ -1886,7 +1900,7 @@ export async function attachSemanticEngine(
             samePublication(lastSentPublication, lastPresentedPublication) &&
             query.session === displayed.session && query.sequence === displayed.sequence &&
             Number.isSafeInteger(query.viewRevision) && query.viewRevision === lastPresentedPublication.pointerReceipt?.view_revision;
-          const feedbackTargets = prepared !== null && player !== null && !receiverFailed && matches
+          const feedbackTargets = prepared !== null && player !== null && matches
             ? JSON.parse(player.feedbackTargetsJson(context, JSON.stringify(query))) : null;
           post({ requestId: message.requestId, type: "feedback_targets", feedbackTargets });
           return;

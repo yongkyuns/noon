@@ -43,6 +43,7 @@ function fixture() {
   }
   const initial = makePlayer();
   const context = {
+    inspection: { sync() {} },
     player: initial, metricsPending: null, playbackPending: null, metricsNextPollAt: 0,
     metricsEpoch: 0, metricsTimer: null, rendererBackend: "WebGPU",
     presentationRate: new PresentationRate(), patchStatus: { dataset: { state: "running" } },

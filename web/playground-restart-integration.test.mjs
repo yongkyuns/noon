@@ -64,6 +64,7 @@ function navigationFixture() {
     authoringSourceDocument,
     previousPreview: { hold() {}, showLive() {}, accept() {}, clear() {}, dispose() {} },
     feedback: { close() { feedbackClosures++; }, dispose() { feedbackDisposals++; } },
+    inspection: { close() {} },
     diagnosticPanel: {
       beginRun(document, source) { diagnosticBegins.push({ document, source }); },
       invalidate() { diagnosticInvalidations += 1; },
@@ -427,6 +428,7 @@ function busyControlsFixture() {
     canonicalSource: "source", gallerySearch: {}, categorySelect: {}, paritySelect: {},
     previousGalleryPage: {}, nextGalleryPage: {}, galleryPage: 0,
     galleryGrid: { querySelectorAll: () => cards },
+    inspection: { close() {} },
     playbackControls: { setBusy(value) { context.playbackBusy = value; } },
     activeRunRequest: null, sceneRunPromise: null, activeSourceContinuation: null,
     current: true, isCurrentRun: () => context.current,

@@ -393,6 +393,61 @@ mod wasm {
 
     #[wasm_bindgen]
     impl PreparedExecutionPlayer {
+        #[wasm_bindgen(js_name = inspectScenePointJson)]
+        pub fn inspect_scene_point_json(
+            &self,
+            context: &CanonicalAuthoringSceneContext,
+            json: &str,
+        ) -> Result<String, JsValue> {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Query {
+                receipt: crate::worker_pointer_presentation::WorkerPointerReceipt,
+                point: [f32; 2],
+            }
+            let query: Query = serde_json::from_str(json)
+                .map_err(|error| JsValue::from_str(&error.to_string()))?;
+            let observation = (!self.prepared_playing())
+                .then(|| {
+                    self.pointer
+                        .inspect_viewer_point(query.receipt, query.point)
+                })
+                .flatten()
+                .and_then(|(frame, object)| {
+                    self.playback.reader.inspect_scene_object(
+                        frame,
+                        object,
+                        &context.inner.source_site_store(),
+                    )
+                });
+            let node = |id: noon_core::SemanticNodeId, site: Option<noon_core::SourceSite>| {
+                serde_json::json!({
+                    "id": format!("{}:{}", id.slot(), id.generation()),
+                    "line": site.map(|site| site.line.get()),
+                    "callerLine": site.and_then(|site| site.caller_line.map(|line| line.get())),
+                })
+            };
+            Ok(observation
+                .map(|object| {
+                    serde_json::json!({
+                        "kind": object.kind,
+                        "object": node(object.object, object.source),
+                        "group": object.group.map(|id| node(id, object.group_source)),
+                        "bounds": object.bounds,
+                        "spatial": object.spatial,
+                        "position": object.position,
+                        "visible": object.visible,
+                        "opacity": object.opacity,
+                        "strokeWidth": object.stroke_width,
+                        "reveal": object.reveal,
+                        "driven": object.driven,
+                        "timelineProperties": object.timeline_properties,
+                    })
+                })
+                .unwrap_or_default()
+                .to_string())
+        }
+
         #[wasm_bindgen(js_name = feedbackTargetsJson)]
         pub fn feedback_targets_json(
             &self,
@@ -423,7 +478,7 @@ mod wasm {
                 return Ok("null".into());
             }
             let reader = &self.playback.reader;
-            let source = context.inner.feedback_source();
+            let source = context.inner.source_site_store();
             let Some(result) = self
                 .pointer
                 .capture(reader)

@@ -258,6 +258,18 @@ export class AuthoringExecutionClient {
     });
   }
 
+  get inspectionPresentation() {
+    const viewport = this.#pointerViewport;
+    if (this.#transition !== null || viewport === null ||
+        viewport[0] !== this.#canvas.clientWidth || viewport[1] !== this.#canvas.clientHeight ||
+        viewport[2] !== (window.devicePixelRatio || 1)) return null;
+    return this.#player?.pointerPresentation ?? null;
+  }
+
+  async inspectScenePoint(query) {
+    return this.#withStablePlayer(player => player.inspectScenePoint(query));
+  }
+
   async feedbackTargets(query) {
     return this.#withStablePlayer((player) => player.feedbackTargets(query));
   }

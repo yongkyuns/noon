@@ -394,7 +394,7 @@ impl ExecutionSession {
         output
     }
 
-    fn viewer_spatial_bounds(
+    pub(super) fn viewer_spatial_bounds(
         &self,
         index: usize,
         world: noon_core::SemanticWorldTransform3D,

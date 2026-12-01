@@ -30,6 +30,17 @@ export function failureTechnicalDetails(error) {
   }
 }
 
+export function focusSourceRange(editor, { from, to }) {
+  const view = editor.editorView;
+  if (view) {
+    view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
+    view.focus();
+  } else {
+    editor.focus();
+    editor.setSelectionRange(from, to);
+  }
+}
+
 /** Presentation only. Does not restart workers, decide recovery, or mutate a scene. */
 export function createPlaygroundDiagnostics({ editor, details, traceback }) {
   const document = editor.ownerDocument;
@@ -92,14 +103,7 @@ export function createPlaygroundDiagnostics({ editor, details, traceback }) {
   const jumpToSource = () => {
     const range = currentRange();
     if (range === null) { invalidate(); return; }
-    const view = editor.editorView;
-    if (view) {
-      view.dispatch({ selection: { anchor: range.from, head: range.to }, scrollIntoView: true });
-      view.focus();
-    } else {
-      editor.focus();
-      editor.setSelectionRange(range.from, range.to);
-    }
+    focusSourceRange(editor, range);
   };
   navigate.addEventListener("click", jumpToSource);
   // CodeMirror forwards committed changes through this same textarea event.

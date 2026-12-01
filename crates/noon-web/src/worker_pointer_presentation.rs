@@ -381,6 +381,40 @@ mod admission {
             true
         }
 
+        /// Inspect the same retained pick root that already serves viewer input.
+        #[cfg(target_arch = "wasm32")]
+        pub(crate) fn inspect_viewer_point(
+            &self,
+            receipt: WorkerPointerReceipt,
+            point: [f32; 2],
+        ) -> Option<(&PointerFrameSnapshot, noon_core::ObjectId)> {
+            if !point.iter().all(|v| (0.0..=1.0).contains(v))
+                || !self
+                    .view
+                    .is_some_and(|view| view.drawable() && view.revision == receipt.view_revision)
+            {
+                return None;
+            }
+            let (_, frame) = self
+                .presented_viewer
+                .iter()
+                .find(|(key, _)| *key == receipt)?;
+            let size = frame.mapping.view().viewport();
+            let [x, y] = point;
+            let aspect = size.x / size.y;
+            let object = if let Some(spatial) = &frame.spatial {
+                spatial.pick(Vec2::new(x * aspect, y), f64::from(aspect))
+            } else {
+                let scene = frame
+                    .mapping
+                    .position(Vec2::new(x * size.x, y * size.y))
+                    .ok()?
+                    .scene();
+                frame.planar.as_ref()?.pick_object(scene)
+            }?;
+            Some((&frame.mapping, object))
+        }
+
         pub(crate) fn retire_viewer_frames(&mut self) {
             if !self.issued_viewer.is_empty() || !self.presented_viewer.is_empty() {
                 self.issued_viewer.clear();

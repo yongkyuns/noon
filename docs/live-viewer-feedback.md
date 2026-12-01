@@ -18,3 +18,16 @@ Use **Save .py** to save the annotated scene. An agent can use the `Noon feedbac
 comments, recorded times, and object hints to address the notes in the Python
 source. Coordinates start at the top-left of the captured image. Use **Run** to
 play the revised scene.
+
+## Inspect a paused object
+
+Select **Inspect** in the Playground, then click an object in a scene with
+prepared playback. The panel reports the picked object, its unambiguous outer
+group when available, its bounds and current values, and the timeline channels
+known for that object. **Line** and **Called from line** jump to the Python
+source that produced the frame when the editor still matches that Run. Click
+again after scrubbing to inspect the newly displayed frame.
+
+The panel uses the existing viewer pickers. Planar coverage follows their
+shape and bounds rules. The 3D picker follows filled mesh triangles. An object
+with no recorded Python site can still be inspected.

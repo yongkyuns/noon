@@ -67,6 +67,11 @@ pub struct PlanarPickFrame {
 }
 
 impl PlanarPickFrame {
+    /// The frontmost object under a point in the captured scene coordinates.
+    pub fn pick_object(&self, point: Vec2) -> Option<ObjectId> {
+        self.pick(point).map(|(object, _)| object)
+    }
+
     pub(in crate::execution_session::inspection) fn pick(
         &self,
         point: Vec2,

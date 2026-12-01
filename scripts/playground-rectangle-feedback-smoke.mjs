@@ -51,6 +51,27 @@ try {
   }, target);
 
   const original = await page.locator("#python-scene-source").inputValue();
+  const subtitleLine = original.split("\n").findIndex(line =>
+    line.includes('meta = label("CUDA shared-memory transpose')) + 1;
+  await page.getByRole("button", { name: "Inspect", exact: true }).click();
+  const inspector = page.getByRole("region", { name: "Scene inspection" });
+  const inspectTarget = page.locator("#scene-inspection-target");
+  await inspectTarget.waitFor();
+  const inspectBox = await inspectTarget.boundingBox();
+  // The subtitle is centered at world y=3.14 in the eight-unit frame.
+  await inspectTarget.click({ position: { x: inspectBox.width / 2, y: inspectBox.height * (0.5 - 3.14 / 8) } });
+  await inspector.getByRole("list", { name: "Selected object hierarchy" }).waitFor();
+  assert.ok((await inspector.innerText()).includes("Frame 1.25 s"));
+  assert.ok((await inspector.innerText()).includes("Bounds"));
+  await inspector.getByRole("button", { name: new RegExp(`line ${subtitleLine}$`, "i") }).click();
+  assert.ok((await page.locator("#python-scene-source").evaluate(textarea => {
+    const { from, to } = textarea.editorView.state.selection.main;
+    return textarea.value.slice(from, to);
+  })).includes("CUDA shared-memory transpose"));
+  await page.getByRole("button", { name: "Inspect", exact: true }).click();
+  await inspector.waitFor({ state: "hidden" });
+
+  console.log("The inspector read the paused subtitle and opened its Python call site.");
   await page.locator("#auto-run").uncheck();
   const editor = page.locator("#scene-editor-panel .cm-content");
   await editor.click();
@@ -106,7 +127,6 @@ try {
   const expected = [0.18, 0.08, 0.64, 0.055];
   assert.ok(expected.every((value, i) => Math.abs(Number(coordinates[i + 1]) - value) < 0.01),
     `rectangle misaligned in ${coordinates[0]}`);
-  const subtitleLine = original.split("\n").findIndex(line => line.includes('meta = label("CUDA shared-memory transpose')) + 1;
   const hints = note.split("\n").filter(line => line.startsWith("# Object hint "));
   assert.ok(hints.length <= 4);
   assert.ok(hints.some(line => line.includes('Text("CUDA shared-memory transpose') &&
