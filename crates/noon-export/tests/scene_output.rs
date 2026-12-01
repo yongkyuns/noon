@@ -15,7 +15,8 @@ use noon_core::{
     NativePointerPosition, Vec2,
 };
 use noon_export::output::{
-    export_scene_file, export_scene_file_with_interrupt, OutputOptions, SessionFileExportError,
+    export_scene_file, export_scene_file_with_interrupt, MotionBlur, OutputOptions,
+    SessionFileExportError,
 };
 use noon_export::{Backends, CaptureOptions};
 
@@ -100,6 +101,93 @@ fn capture() -> CaptureOptions {
         backends: Backends::VULKAN,
         force_fallback_adapter: true,
         ..CaptureOptions::new(160, 90)
+    }
+}
+
+#[test]
+#[ignore = "requires FFmpeg and a native GPU adapter"]
+fn shutter_spreads_object_and_camera_motion_without_changing_output_timing() {
+    let root = Directory::new();
+    for camera_moves in [false, true] {
+        let make_scene = || {
+            let mut scene = Scene::new();
+            let camera = scene.camera_frame().unwrap();
+            let mut marker = scene.square(0.85).unwrap();
+            marker.set_fill(1.0, 1.0, 1.0, 1.0).unwrap();
+            marker.disable_stroke().unwrap();
+            scene.add(&marker).unwrap();
+            let moving = if camera_moves { &camera } else { &marker };
+            let mut target = moving.target_editor().unwrap();
+            target.shift(8.0, 0.0).unwrap();
+            let animation = scene
+                .declare_transform_to(
+                    moving,
+                    &target,
+                    AnimationOptions::new()
+                        .run_time(1.0)
+                        .rate_func(noon::RateFunction::Linear),
+                )
+                .unwrap();
+            let root = scene
+                .declare_animation(
+                    noon_core::SemanticAnimationIntent::Composition {
+                        kind: noon_core::SemanticAnimationCompositionKind::Parallel,
+                        children: vec![animation.node_id()],
+                    },
+                    AnimationOptions::new(),
+                )
+                .unwrap();
+            scene.into_execution_with_animation_root(&root).unwrap()
+        };
+        let frame_options = ExportFrameOptions {
+            frame_rate: FrameRate::new(4, 1).unwrap(),
+            start_frame: 1,
+            stop: ExportStop::FrameCount(1),
+            ..frames()
+        };
+        let render = |blur: bool| {
+            let destination = root.0.join(format!("camera-{camera_moves}-blur-{blur}"));
+            let mut output = OutputOptions::png_sequence(&destination);
+            if blur {
+                output.motion_blur = Some(MotionBlur::new(360.0, 8).unwrap());
+            }
+            let summary = export_scene_file(
+                &mut make_scene(),
+                frame_options,
+                CaptureOptions::new(160, 90),
+                output,
+            )
+            .unwrap();
+            let pixels = Command::new("ffmpeg")
+                .args(["-v", "error", "-i"])
+                .arg(destination.join("frames/frame-0000000000.png"))
+                .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+                .output()
+                .unwrap();
+            assert!(
+                pixels.status.success(),
+                "{}",
+                String::from_utf8_lossy(&pixels.stderr)
+            );
+            let row = &pixels.stdout[45 * 160 * 3..46 * 160 * 3];
+            let lit = row
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|pixel| pixel[0] > 24)
+                .count();
+            (summary.capture, lit)
+        };
+        let (sharp, sharp_width) = render(false);
+        let (blurred, blurred_width) = render(true);
+        assert_eq!(sharp.sampling, blurred.sampling);
+        assert_eq!(sharp.readbacks, 1);
+        assert_eq!(blurred.readbacks, 8);
+        assert!(sharp_width >= 6);
+        assert!(
+            blurred_width > sharp_width + 12,
+            "{sharp_width} -> {blurred_width}"
+        );
     }
 }
 

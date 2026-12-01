@@ -245,6 +245,22 @@ for (const mode of ["transferable", "shared"]) {
     } finally { f.close(); }
   });
 
+  test(`prepared ${mode} resets motion before publishing a held frame`, { timeout: 3000 }, async () => {
+    const f = fixture(mode);
+    try {
+      await f.attach(); f.acknowledge(); await f.present();
+      f.player.executionWake = () => ({ cadence: "timer", timerAfterMilliseconds: 100 });
+      const start = f.messages.length;
+      f.publishOnTick(); f.tick();
+      await f.when(() => f.deltas.length === 2);
+      const publicationMessage = mode === "shared" ? "shared_delta" : "execution_delta";
+      const sent = f.messages.slice(start)
+        .filter(message => ["reset_playback_motion", publicationMessage].includes(message.type));
+      assert.deepEqual(sent.map(message => message.type), ["reset_playback_motion", publicationMessage]);
+      assert.deepEqual(sent[0].publication, { session: 7, sequence: 1 });
+    } finally { f.close(); }
+  });
+
   test(`prepared ${mode} diagnostics close a frontier wait when terminal history is adopted`, { timeout: 3000 }, async () => {
     const events = [], f = fixture(mode, { onExecutionDiagnostic: event => events.push(event) });
     try {

@@ -1086,6 +1086,18 @@ impl NativeApp {
                             noon_render_wgpu::DEFAULT_EFFECT_TEXTURE_BUDGET,
                         )
                         .map_err(|error| NativeHostError::Gpu(error.to_string()))?;
+                    let strength = publication.playback_motion_blur();
+                    gpu.renderer.prepare_playback_motion_blur(
+                        &gpu.device,
+                        &gpu.queue,
+                        (strength > 0.0).then(|| {
+                            now.saturating_duration_since(self.interaction_wall_origin)
+                                .as_secs_f64()
+                                * 1000.0
+                        }),
+                        publication.frame().time,
+                        strength,
+                    );
                     let _draw = gpu
                         .renderer
                         .encode_retained_with_transient_presentations_and_overlay(

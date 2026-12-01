@@ -5,13 +5,16 @@ use std::{error::Error, fmt, io};
 use noon::integration::scene_execution::ExecutionSession;
 use noon::integration::{
     ExportEndReason, ExportFrameOptions, ExportFramePolicy, ExportFramePolicyError,
-    ExportFramePolicyStatus, SampleObservation,
+    ExportFramePolicyStatus, ExportStop, SampleObservation,
 };
 use noon::{EvaluationError, ExecutionSessionInputError, SceneExecution};
 
 use super::{audio::Soundtrack, check_publication_cancellation, FileExportSummary, FileSink};
-use super::{OutputFormat, OutputOptions};
-use crate::{CaptureOptions, CaptureReceipt, CapturedFrame, SessionCapture, SessionCaptureError};
+use super::{motion_blur::Exposure, OutputFormat, OutputOptions};
+use crate::{
+    CaptureOptions, CapturePixelFormat, CaptureReceipt, CapturedFrame, SessionCapture,
+    SessionCaptureError, SessionFrame,
+};
 
 /// Export a complete finite scene through the shared frame policy and renderer.
 ///
@@ -195,6 +198,12 @@ fn export_source(
     } else {
         None
     };
+    let motion_blur = output.motion_blur;
+    let exposure_end = match frame_options.stop {
+        ExportStop::EndTime(end) => source_end.min(end),
+        _ => source_end,
+    };
+    let mut exposure = None;
     let cancellation = capture_options.cancellation.clone();
     let mut sink = FileSink::with_soundtrack(
         output,
@@ -238,18 +247,63 @@ fn export_source(
             }
             ExportFramePolicyStatus::SampleReady(sample) => {
                 if let Some(frame) = sample.frame {
-                    let captured = capture
+                    let SessionFrame {
+                        receipt,
+                        width,
+                        height,
+                        format,
+                        rgba,
+                    } = capture
                         .capture(source.session_mut())
                         .map_err(SessionFileExportError::Capture)?;
-                    check_receipt(captured.receipt, sample.observation)?;
+                    check_receipt(receipt, sample.observation)?;
+                    let mut work = receipt.work;
+                    let start = frame.source_sample.authored_time();
+                    let rgba = if let Some(blur) =
+                        motion_blur.filter(|_| !frame.held && start < exposure_end)
+                    {
+                        require_exposure_format(format)?;
+                        if exposure.is_none() {
+                            exposure =
+                                Some(Exposure::new(rgba).map_err(SessionFileExportError::Output)?);
+                        }
+                        let exposure = exposure.as_mut().expect("allocated exposure");
+                        exposure.add(rgba);
+                        for time in blur.sample_times(start, exposure_end, frame_options.frame_rate)
+                        {
+                            interrupt().map_err(SessionFileExportError::Output)?;
+                            check_publication_cancellation(&cancellation)
+                                .map_err(SessionFileExportError::Output)?;
+                            if source.session().frame().time != time {
+                                source.sample(time)?;
+                            }
+                            let observation = SampleObservation {
+                                requested_time: time,
+                                published_time: time,
+                                publication: source.session().publication_context(),
+                            };
+                            let sample = capture
+                                .capture(source.session_mut())
+                                .map_err(SessionFileExportError::Capture)?;
+                            check_receipt(sample.receipt, observation)?;
+                            require_exposure_format(sample.format)?;
+                            exposure.add(sample.rgba);
+                            work.geometry_instances_repacked +=
+                                sample.receipt.work.geometry_instances_repacked;
+                            work.retained_upload_bytes += sample.receipt.work.retained_upload_bytes;
+                        }
+                        exposure.finish(blur)
+                    } else {
+                        rgba
+                    };
                     sink.write(CapturedFrame {
                         frame,
                         observation: sample.observation,
-                        width: captured.width,
-                        height: captured.height,
-                        format: captured.format,
-                        rgba: captured.rgba,
-                        work: captured.receipt.work,
+                        width,
+                        height,
+                        format,
+                        rgba,
+                        work,
                     })
                     .map_err(SessionFileExportError::Output)?;
                 } else {
@@ -287,6 +341,16 @@ fn export_source(
         format,
         encoder_diagnostics,
     })
+}
+
+fn require_exposure_format(format: CapturePixelFormat) -> Result<(), SessionFileExportError> {
+    if format != CapturePixelFormat::RendererRgba8UnormOpaque {
+        return Err(SessionFileExportError::Output(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "motion blur currently requires the SDR compatibility view",
+        )));
+    }
+    Ok(())
 }
 
 pub(super) fn check_receipt(

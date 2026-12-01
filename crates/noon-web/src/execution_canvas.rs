@@ -591,6 +591,17 @@ mod wasm {
             }
         }
 
+        fn playback_motion_blur(&self) -> f32 {
+            match &self.authority {
+                DirectSourceAuthority::Session { session, .. } => {
+                    session.session().playback_motion_blur()
+                }
+                DirectSourceAuthority::Program(program) => program.session().playback_motion_blur(),
+                #[cfg(feature = "prepared-prefix")]
+                DirectSourceAuthority::Prepared(playback) => playback.reader.playback_motion_blur(),
+            }
+        }
+
         // Only live source variants have an authored session. A prepared reader
         // never exposes or borrows the producer through canvas audio/control APIs.
         fn authored_session(&self) -> Result<&ExecutionSession, JsValue> {
@@ -1731,6 +1742,11 @@ mod wasm {
                 ));
             }
             self.source.seek(time)?;
+            let motion_blur = self.source.playback_motion_blur() > 0.0;
+            if motion_blur {
+                self.renderer.reset_playback_motion_blur();
+                self.surface_frame_pending = true;
+            }
             let pending = self.source.frame_pending();
             let camera = self.source.inspection_camera().map_err(js_error);
             self.pending_scene_control = None;
@@ -1752,7 +1768,7 @@ mod wasm {
                     return Err(error);
                 }
             }
-            Ok(pending || self.selection_pending())
+            Ok(pending || (motion_blur && self.surface_frame_pending) || self.selection_pending())
         }
 
         /// Unlock browser audio from a user gesture without advancing the scene.
@@ -1814,7 +1830,12 @@ mod wasm {
                 self.stop_audio();
                 return Err(error);
             }
-            Ok(self.source.frame_pending())
+            let motion_blur = self.source.playback_motion_blur() > 0.0;
+            if motion_blur {
+                self.renderer.reset_playback_motion_blur();
+                self.surface_frame_pending = true;
+            }
+            Ok(self.source.frame_pending() || motion_blur)
         }
 
         /// Resume at the next accepted browser wake using the existing direct
@@ -3366,6 +3387,19 @@ mod wasm {
                 let profiler = self.timestamp_profiler.as_ref();
                 let query_set =
                     timestamp_slot.map(|slot| profiler.expect("reserved profiler").query_set(slot));
+                let strength = publication.playback_motion_blur();
+                let motion_time = (strength > 0.0).then(|| {
+                    web_sys::window()
+                        .and_then(|window| window.performance())
+                        .map_or_else(js_sys::Date::now, |clock| clock.now())
+                });
+                self.renderer.prepare_playback_motion_blur(
+                    &self.device,
+                    &self.queue,
+                    motion_time,
+                    publication.frame().time,
+                    strength,
+                );
                 let draw = self
                     .renderer
                     .encode_retained_with_transient_presentations_and_overlay(

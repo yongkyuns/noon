@@ -8,6 +8,7 @@ mod blocking;
 #[cfg(feature = "prepared-prefix")]
 mod completed_prefix;
 mod destination;
+mod motion_blur;
 mod prepared;
 mod process;
 mod session;
@@ -20,6 +21,7 @@ pub use blocking::{
 
 #[cfg(feature = "prepared-prefix")]
 pub use completed_prefix::export_completed_prefix_file;
+pub use motion_blur::MotionBlur;
 pub use prepared::{
     export_prepared_capture, PreparedCaptureLimits, PreparedCaptureManifest, PreparedCaptureSource,
     PreparedCaptureSourceKind, PreparedCaptureSummary, PreparedFrameOptions, PreparedFrameRate,
@@ -66,6 +68,8 @@ pub struct OutputOptions {
     pub crf: u8,
     /// Per input-write / EOF-finalization deadline, not a limit on user callbacks.
     pub io_timeout: Duration,
+    /// Shutter integration for finite native exports. None uses one sharp sample.
+    pub motion_blur: Option<MotionBlur>,
 }
 
 impl OutputOptions {
@@ -77,6 +81,7 @@ impl OutputOptions {
             overwrite: false,
             crf: 18,
             io_timeout: Duration::from_secs(30),
+            motion_blur: None,
         }
     }
 
@@ -85,6 +90,16 @@ impl OutputOptions {
             format: OutputFormat::PngSequence,
             ..Self::mp4(path)
         }
+    }
+
+    fn require_single_sample(&self) -> io::Result<()> {
+        if self.motion_blur.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "motion blur requires a finite native timeline or sealed SceneExecution",
+            ));
+        }
+        Ok(())
     }
 
     fn validate(&self, rate: FrameRate, width: u32, height: u32) -> io::Result<()> {
@@ -152,6 +167,9 @@ pub fn export_file<C: LiveContinuation>(
     capture_options: CaptureOptions,
     output: OutputOptions,
 ) -> Result<FileExportSummary, FileExportError<C::Error>> {
+    output
+        .require_single_sample()
+        .map_err(FileExportError::Output)?;
     // Live continuation audio needs its own qualified source/history contract.
     // Finite immutable plans use export_session_file; never silently drop audio.
     if output.format == OutputFormat::Mp4 && program.session().has_audio() {

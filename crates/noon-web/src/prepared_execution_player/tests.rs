@@ -1735,3 +1735,35 @@ fn default_planar_viewer_indicates_on_demand_and_pans_without_scene_rows() {
     assert_eq!(restored.camera, noon_core::Camera2DState::default());
     assert_eq!(player.execution_wake(2_600.0).unwrap().cadence(), "idle");
 }
+
+#[test]
+fn scene_motion_blur_reaches_prepared_snapshots() {
+    let mut scene = Scene::new();
+    for invalid in [-0.01, 1.01, f64::NAN, f64::INFINITY] {
+        assert!(scene.set_motion_blur_strength(invalid).is_err());
+    }
+    scene.set_motion_blur_strength(0.4).unwrap();
+    let mut source = scene.into_execution().unwrap();
+    assert!(source.scene_mut().set_motion_blur(false).is_err());
+    source
+        .session_mut()
+        .begin_replay_retention(ReplayLimits::default())
+        .unwrap();
+    let segment = source.session_mut().wait_segment(1.0).unwrap();
+    source.session_mut().advance_to(1.0).unwrap();
+
+    let (_, reader) = source.session().create_prepared_prefix(segment).unwrap();
+    let mut player = PreparedExecutionPlayer::from_reader(reader, 34);
+    let first = decode(&player.initial_delta_json().unwrap());
+    assert!(first.retained.snapshot);
+    assert_eq!(first.playback_motion_blur, 0.4);
+    let mut legacy = serde_json::to_value(first).unwrap();
+    legacy["playback_motion_blur"] = serde_json::Value::Bool(true);
+    let legacy: RetainedFamilyExecutionDeltaEnvelope = serde_json::from_value(legacy).unwrap();
+    assert_eq!(legacy.playback_motion_blur, 1.0);
+    assert!(player.seek_delta_json(0.5).is_ok());
+    player.reset_receiver(35).unwrap();
+    let replacement = decode(&player.initial_delta_json().unwrap());
+    assert!(replacement.retained.snapshot);
+    assert_eq!(replacement.playback_motion_blur, 0.4);
+}
