@@ -68,6 +68,7 @@ try {
       const page = await context.newPage(); page.setDefaultTimeout(180_000);
       const failureTrace = createBrowserFailureTrace();
       const detachFailureTrace = failureTrace.attach(browser, context, page);
+      let browserSession = null;
       page.on("pageerror", error => result.errors.push(String(error)));
       page.on("console", message => result.console.push(message.text()));
       const state = () => page.evaluate(() => ({
@@ -86,6 +87,14 @@ try {
         await page.mouse.click(rect.x + 320, rect.y + 180);
       };
       try {
+        // Page errors cannot explain a dead Chromium renderer. Keep its native
+        // status outside the page, including events arriving after the snapshot.
+        browserSession = await browser.newBrowserCDPSession();
+        browserSession.on("Target.targetCrashed", ({ targetId, status, errorCode }) => {
+          result.chromiumCrash = { targetId, status, errorCode };
+          failureTrace.record("chromium-target-crash", result.chromiumCrash);
+        });
+        await browserSession.send("Target.setDiscoverTargets", { discover: true });
         failureTrace.setPhase("navigation");
         await page.goto(`${server.baseUrl}/web/execution-worker-smoke.html`);
         failureTrace.setPhase("source-bootstrap");
@@ -123,11 +132,15 @@ try {
               host.source = context;
               // Canonical Rust completes its actual pending receipt. No Python
               // wrapper or JS test guesses an end time or drives individual frames.
+              if (host.bridge === null) console.debug("prepared-construct: preparing first segment");
               context.livePrepareSegment();
               if (host.bridge === null) {
+                console.debug("prepared-construct: creating first canvas fixture");
                 host.bridge = new wasm.InterpreterCanvasFixture(context);
                 const canvas = document.querySelector("#scene");
+                console.debug("prepared-construct: initializing renderer");
                 const renderer = await host.bridge.createCanvas(canvas.transferControlToOffscreen());
+                console.debug("prepared-construct: renderer initialized");
                 if (signal.aborted) { renderer.free(); signal.throwIfAborted(); }
                 host.renderer = renderer; renderer.setPreparedPlaying(false);
                 host.detach = attachNativeInputs(renderer, canvas, { inspectionZoom: true,
@@ -267,7 +280,10 @@ await execute_construct(scene, portable_constructs=pairs)
         throw error;
       } finally {
         try { await context.close(); }
-        finally { detachFailureTrace(); }
+        finally {
+          detachFailureTrace();
+          await browserSession?.detach().catch(() => {});
+        }
       }
     }
     await browser.close(); browser = null;

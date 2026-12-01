@@ -301,7 +301,7 @@ jobs:
           node scripts/prepared-canvas-qualification.mjs
           node scripts/prepared-source-qualification.mjs
           node scripts/prepared-python-qualification.mjs
-          node scripts/prepared-construct-qualification.mjs
+          DEBUG=pw:browser node scripts/prepared-construct-qualification.mjs
           node scripts/prepared-worker-qualification.mjs
           NOON_PREPARED_WORKER_SOURCE=python node scripts/prepared-worker-qualification.mjs
           node scripts/prepared-authoring-worker-qualification.mjs
