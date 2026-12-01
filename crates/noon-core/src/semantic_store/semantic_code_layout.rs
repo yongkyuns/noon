@@ -4,10 +4,10 @@
 //! only an identity guard for that frame; the panel object owns its resource.
 
 use crate::{
-    GeometryResourceHandle, NativeFontMetricsProfile, SemanticLocalResourceToken, SemanticNodeId,
-    SemanticTransactionNodeRef,
+    CodeSyntaxColors, Color, GeometryResourceHandle, NativeFontMetricsProfile,
+    SemanticLocalResourceToken, SemanticNodeId, SemanticTransactionNodeRef,
 };
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// Immutable authoring inputs for editing an allocated listing. Font bytes are
 /// shared immutable inputs, not a resource handle or another text scene. Current
@@ -26,6 +26,8 @@ pub struct SemanticCodeSourceRecipe {
     pub disable_ligatures: bool,
     /// Logical column zero, before glyph ink centering, in the panel frame.
     pub logical_source_x: f64,
+    pub syntax_colors: CodeSyntaxColors,
+    pub token_colors: BTreeMap<String, Color>,
 }
 
 impl SemanticCodeSourceRecipe {
@@ -38,6 +40,10 @@ impl SemanticCodeSourceRecipe {
             && self.line_spacing.is_finite()
             && self.line_spacing >= -1.0
             && self.logical_source_x.is_finite()
+            && self.syntax_colors.is_valid()
+            && self.token_colors.iter().all(|(token, color)| {
+                crate::is_valid_code_token_selector(token) && crate::is_valid_code_color(*color)
+            })
     }
 }
 

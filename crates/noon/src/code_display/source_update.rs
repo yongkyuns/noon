@@ -60,9 +60,14 @@ impl Code {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let highlighted =
-            highlight::highlight(&source, Some(&recipe.language), &recipe.formatter_style)
-                .map_err(|error| CodeAuthoringError::Highlight(error.to_string()))?;
+        let highlighted = highlight::highlight(
+            &source,
+            Some(&recipe.language),
+            &recipe.formatter_style,
+            &recipe.syntax_colors,
+            &recipe.token_colors,
+        )
+        .map_err(|error| CodeAuthoringError::Highlight(error.to_string()))?;
 
         let mut recolors = Vec::new();
         let mut line = None;

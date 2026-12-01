@@ -58,6 +58,54 @@ impl WasmCodeOptions {
         Ok(())
     }
 
+    #[wasm_bindgen(js_name = setLineNumberLayout)]
+    pub fn set_line_number_layout(
+        &mut self,
+        min_digits: f64,
+        font_size: Option<f64>,
+    ) -> Result<(), JsValue> {
+        code_input::line_number_layout(&mut self.options, min_digits, font_size).map_err(js_error)
+    }
+
+    #[wasm_bindgen(js_name = setLineNumberColor)]
+    pub fn set_line_number_color(
+        &mut self,
+        red: f64,
+        green: f64,
+        blue: f64,
+        alpha: f64,
+    ) -> Result<(), JsValue> {
+        self.options.line_number_config.color =
+            Some(code_input::color(red, green, blue, alpha).map_err(js_error)?);
+        Ok(())
+    }
+
+    #[wasm_bindgen(js_name = setSyntaxColor)]
+    pub fn set_syntax_color(
+        &mut self,
+        category: &str,
+        red: f64,
+        green: f64,
+        blue: f64,
+        alpha: f64,
+    ) -> Result<(), JsValue> {
+        let color = code_input::color(red, green, blue, alpha).map_err(js_error)?;
+        code_input::set_syntax_color(&mut self.options, category, color).map_err(js_error)
+    }
+
+    #[wasm_bindgen(js_name = setTokenColor)]
+    pub fn set_token_color(
+        &mut self,
+        token: String,
+        red: f64,
+        green: f64,
+        blue: f64,
+        alpha: f64,
+    ) -> Result<(), JsValue> {
+        let color = code_input::color(red, green, blue, alpha).map_err(js_error)?;
+        code_input::set_token_color(&mut self.options, token, color).map_err(js_error)
+    }
+
     #[wasm_bindgen(js_name = setReservedSource)]
     pub fn set_reserved_source(&mut self, source: String) {
         self.options.reserved_source = Some(source);

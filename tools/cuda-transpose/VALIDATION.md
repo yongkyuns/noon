@@ -65,6 +65,12 @@ promise, so a failed check cannot leave a sample waiting on a stopped source.
 The existing pinned Pyodide resource cache reuses immutable downloads across
 fresh per-case contexts without sharing scene or interpreter state.
 
+The six displayed Code pages use their retained row regions as bounds. Source
+and gutter ink must fit those regions. The probe checks smaller zero-padded
+numbers, source/data token colors and clearance between the compact read page
+and packet paths. The padded declaration edit preserves the panel, gutter,
+focus and the other nine source rows.
+
 The default report explicitly says `oracle: independent-cpu-closed-form` and
 `cudaValidated: false`. Passing it is **not** evidence that CUDA executed.
 
