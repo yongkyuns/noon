@@ -30,6 +30,39 @@ fn authored_stroke_flow_edits_only_the_selected_vector_style() {
 }
 
 #[test]
+fn live_stroke_flow_edits_publish_without_replacing_geometry_or_other_objects() {
+    let mut scene = Scene::new();
+    let line = scene.line((-2.0, 0.0), (2.0, 0.0)).unwrap();
+    let other = scene.circle(0.5).unwrap();
+    scene.add(&line).unwrap();
+    scene.add(&other).unwrap();
+    let original = line.state().unwrap();
+    let other_original = other.state().unwrap();
+    let mut running = scene.into_execution().unwrap();
+    let id = running.session().execution_object_id(line.node_id()).unwrap();
+    let other_style = running.scene().effective(&other).unwrap().style;
+    let first = noon_core::StrokeFlow::new(0.25, 0.75, -0.5).unwrap();
+    let second = noon_core::StrokeFlow::new(0.25, 0.75, 1.5).unwrap();
+
+    for flow in [Some(first), Some(second), None] {
+        running.scene_mut().set_stroke_flow(&line, flow).unwrap();
+        let mut expected = original.clone();
+        expected.style.stroke_flow = flow;
+        assert_eq!(line.state().unwrap(), expected);
+        assert_eq!(
+            running.session().execution_object_id(line.node_id()),
+            Some(id)
+        );
+        assert_eq!(
+            running.scene().effective(&line).unwrap().style.stroke_flow,
+            flow
+        );
+        assert_eq!(other.state().unwrap(), other_original);
+        assert_eq!(running.scene().effective(&other).unwrap().style, other_style);
+    }
+}
+
+#[test]
 fn arrow_constructor_patterns_only_the_shaft() {
     let scene = Scene::new();
     let mut options = crate::ManimArrowOptions::double_arrow(-2.0, 0.0, 2.0, 0.0).unwrap();

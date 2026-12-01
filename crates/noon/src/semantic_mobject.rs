@@ -732,8 +732,18 @@ impl Mobject {
         flow: Option<noon_core::StrokeFlow>,
     ) -> Result<(), AuthoringError> {
         let mut state = self.state()?;
+        self.validate_stroke_flow_content(state.content, flow)?;
+        state.style.stroke_flow = flow;
+        self.commit_state(state)
+    }
+
+    pub(crate) fn validate_stroke_flow_content(
+        &self,
+        content: SemanticObjectContent,
+        flow: Option<noon_core::StrokeFlow>,
+    ) -> Result<(), AuthoringError> {
         if flow.is_some() {
-            let supported = match state.content {
+            let supported = match content {
                 SemanticObjectContent::Geometry(StoredGeometry::Resource(handle)) => matches!(
                     self.store.borrow().geometry_resources().get(handle),
                     Some(GeometryResource::VectorPath(_))
@@ -747,8 +757,7 @@ impl Mobject {
                 ));
             }
         }
-        state.style.stroke_flow = flow;
-        self.commit_state(state)
+        Ok(())
     }
 
     /// The currently authored pattern, not a sampled animation value.

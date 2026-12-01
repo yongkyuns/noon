@@ -167,6 +167,15 @@ impl ScriptScene {
         self.with_scene(|scene| Ok(scene.set_stroke_width(object, width)?))
     }
 
+    /// Set or clear the retained foreground pattern at an authored boundary.
+    pub fn set_stroke_flow(
+        &self,
+        object: &Mobject,
+        flow: Option<noon_core::StrokeFlow>,
+    ) -> Result<(), ScriptError> {
+        self.with_scene(|scene| Ok(scene.set_stroke_flow(object, flow)?))
+    }
+
     /// Publish a persistent scene-space translation.
     pub fn shift(&self, object: &Mobject, delta: Vec2) -> Result<(), ScriptError> {
         self.with_scene(|scene| Ok(scene.shift(object, delta)?))
