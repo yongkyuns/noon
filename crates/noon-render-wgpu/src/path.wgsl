@@ -144,8 +144,9 @@ fn padded_stroke_corner(a: vec2<f32>, b: vec2<f32>, c: vec2<f32>, d: vec2<f32>, 
 }
 
 // The common authored phase uses one quotient. Large finite phases use binary
-// remainder so phase/period never overflows. The 278-step bound covers every
-// f32 exponent difference, including subnormals; this runs only in vertices.
+// remainder so phase/period never overflows. Float bits select the initial
+// divisor without ES 3.10 decomposition built-ins. The 278-step bounds cover
+// every f32 exponent difference, including subnormals; only vertices run this.
 fn physical_phase_remainder(value: f32, period: f32) -> f32 {
     var remainder = abs(value);
     if remainder >= period {
@@ -153,11 +154,27 @@ fn physical_phase_remainder(value: f32, period: f32) -> f32 {
         if quotient < 1024.0 {
             remainder -= floor(quotient) * period;
         } else {
-            let numerator = frexp(remainder);
-            let denominator = frexp(period);
-            var power = numerator.exp - denominator.exp;
-            if denominator.fract > numerator.fract { power -= 1; }
-            var scaled_period = ldexp(denominator.fract, denominator.exp + power);
+            let numerator_bits = bitcast<u32>(remainder);
+            let denominator_bits = bitcast<u32>(period);
+            var power = 0;
+            var scaled_period = period;
+            if (denominator_bits & 0x7f800000u) != 0u {
+                // Both operands are positive and normal here. Keep the
+                // divisor's significand and move it to the numerator's binade.
+                var scaled_bits = (numerator_bits & 0x7f800000u)
+                    | (denominator_bits & 0x007fffffu);
+                if scaled_bits > numerator_bits { scaled_bits -= 0x00800000u; }
+                power = i32(scaled_bits >> 23u) - i32(denominator_bits >> 23u);
+                scaled_period = bitcast<f32>(scaled_bits);
+            } else {
+                // Subnormals have no implicit leading bit. Exact doubling
+                // normalizes them without assuming that bit or overflowing.
+                for (var step = 0u; step < 278u; step += 1u) {
+                    if scaled_period > remainder * 0.5 { break; }
+                    scaled_period *= 2.0;
+                    power += 1;
+                }
+            }
             for (var step = 0u; step < 278u && power >= 0; step += 1u) {
                 if remainder >= scaled_period { remainder -= scaled_period; }
                 scaled_period *= 0.5;
