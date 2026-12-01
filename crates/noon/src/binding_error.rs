@@ -114,6 +114,12 @@ impl From<crate::CodeAuthoringError> for AuthoringFailure {
             UnsupportedLineRegion(_) => {
                 Self::new("unsupported_operation", "code.line_region", error)
             }
+            UnsupportedSourceUpdate(_) => {
+                Self::new("unsupported_operation", "code.source_update", error)
+            }
+            SourceDoesNotFit { .. } => {
+                Self::new("invalid_input", "code.source_does_not_fit", error)
+            }
             Text(error) => error.into(),
             TextPart(error) => error.into(),
             Semantic(error) => error.into(),

@@ -1,7 +1,7 @@
 use super::wasm::CanonicalAuthoringSceneContext;
 use crate::{
     authoring_error::js_error, WasmAuthoringMobjectHandle, WasmCodeHandle,
-    WasmCodeHighlightOptions, WasmCodeOptions,
+    WasmCodeHighlightOptions, WasmCodeOptions, WasmCodeRowEdit,
 };
 use wasm_bindgen::prelude::*;
 
@@ -22,6 +22,23 @@ impl CanonicalAuthoringSceneContext {
             .map_err(js_error)?
             .code_line_highlight(&code.code, range, options.0, attached)
             .map(WasmAuthoringMobjectHandle::from_semantic_mobject)
+            .map_err(js_error)
+    }
+
+    #[wasm_bindgen(js_name = replaceCodeLine)]
+    pub fn replace_code_line(
+        &mut self,
+        code: &WasmCodeHandle,
+        index: f64,
+        source: &str,
+    ) -> Result<WasmCodeRowEdit, JsValue> {
+        let index =
+            noon::integration::code_input::line_index("line index", index).map_err(js_error)?;
+        self.inner
+            .local_authoring_scene()
+            .map_err(js_error)?
+            .replace_code_line(&code.code, index, source)
+            .map(WasmCodeRowEdit)
             .map_err(js_error)
     }
 

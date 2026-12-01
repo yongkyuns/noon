@@ -103,6 +103,13 @@ Pass `include_line_numbers=True` to extend the rectangle over the gutter.
 
 See the [animated prefix-sum example](examples/code_line_highlight.py).
 
+Reserve room for a wider replacement with `Code(code_string=..., reserved_source=...)`.
+The variant must have the same number of lines. `previous, current = code.replace_line(index, source)`
+publishes the replacement in the same row and keeps the previous Text available.
+For a transition, add `previous` to the scene and play `FadeOut(previous)` with
+`Write(current)`. Source outside the reserved extent is rejected before publication.
+See the [running-total edit](examples/code_row_edit.py).
+
 ### Native video objects
 
 Build the extension with `--video --audio` to import and preview local H.264

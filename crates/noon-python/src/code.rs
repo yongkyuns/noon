@@ -94,6 +94,11 @@ impl CodeOptions {
         Ok(())
     }
 
+    #[pyo3(name = "setReservedSource")]
+    fn set_reserved_source(&mut self, source: String) {
+        self.0.reserved_source = Some(source);
+    }
+
     fn free(&self) {}
 }
 
@@ -121,6 +126,22 @@ impl CodeHighlightInput {
 }
 
 #[pyclass(unsendable, skip_from_py_object, module = "_noon_native")]
+struct CodeRowEdit(noon::CodeLineReplacement);
+
+#[pymethods]
+impl CodeRowEdit {
+    fn previous(&self) -> crate::mobject::MobjectHandle {
+        crate::mobject::MobjectHandle::from_semantic_mobject(self.0.previous.clone())
+    }
+
+    fn current(&self) -> crate::mobject::MobjectHandle {
+        crate::mobject::MobjectHandle::from_semantic_mobject(self.0.current.clone())
+    }
+
+    fn free(&self) {}
+}
+
+#[pyclass(unsendable, skip_from_py_object, module = "_noon_native")]
 struct CodeHandle(noon::Code);
 
 #[pymethods]
@@ -136,6 +157,24 @@ impl CodeHandle {
     #[pyo3(name = "codeLines")]
     fn code_lines(&self) -> FamilyHandle {
         FamilyHandle::from_semantic_family(self.0.code_lines().clone())
+    }
+
+    #[pyo3(name = "replaceLine", signature = (index, source, context))]
+    fn replace_line(
+        &self,
+        index: f64,
+        source: &str,
+        context: Option<&mut Context>,
+    ) -> PyResult<CodeRowEdit> {
+        let index = code_input::line_index("line index", index).map_err(engine_error)?;
+        let edited = match context {
+            Some(context) => {
+                context.available()?;
+                context.scene.replace_code_line(&self.0, index, source)
+            }
+            None => self.0.replace_line(index, source),
+        };
+        edited.map(CodeRowEdit).map_err(engine_error)
     }
 
     fn highlights(&self) -> FamilyHandle {
@@ -233,6 +272,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<CodeOptions>()?;
     module.add_class::<CodeHighlightInput>()?;
     module.add_class::<CodeHandle>()?;
+    module.add_class::<CodeRowEdit>()?;
     module.add_function(wrap_pyfunction!(create_code, module)?)?;
     module.add_function(wrap_pyfunction!(code_from_family, module)?)?;
     module.add_function(wrap_pyfunction!(code_styles_list, module)?)?;

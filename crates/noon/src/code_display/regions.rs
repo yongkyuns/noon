@@ -95,6 +95,29 @@ impl Code {
         Ok(layout)
     }
 
+    pub(super) fn panel_state(
+        &self,
+        layout: &SemanticCodeLayout,
+        scene: Option<&Scene>,
+    ) -> Result<SemanticObjectState, CodeAuthoringError> {
+        let store = self.family.integration_store();
+        let panel = Mobject::from_node(Rc::clone(store), layout.nodes().panel)?;
+        let panel_state = match scene {
+            Some(scene) => {
+                scene.require_effective_capture()?;
+                scene.capture_mobject_state(&panel)?
+            }
+            None => panel.state()?,
+        };
+        if panel_state.content.geometry() != Some(StoredGeometry::Resource(layout.panel_geometry()))
+        {
+            return Err(CodeAuthoringError::UnsupportedLineRegion(
+                "the original panel geometry was replaced or baked",
+            ));
+        }
+        Ok(panel_state)
+    }
+
     /// Prepare geometry without allocation; also used by live publication tests.
     pub(super) fn highlighted_state(
         &self,
@@ -112,21 +135,7 @@ impl Code {
                 count: metrics.line_count,
             });
         }
-        let store = self.family.integration_store();
-        let panel = Mobject::from_node(Rc::clone(store), layout.nodes().panel)?;
-        let panel_state = match scene {
-            Some(scene) => {
-                scene.require_effective_capture()?;
-                scene.capture_mobject_state(&panel)?
-            }
-            None => panel.state()?,
-        };
-        if panel_state.content.geometry() != Some(StoredGeometry::Resource(layout.panel_geometry()))
-        {
-            return Err(CodeAuthoringError::UnsupportedLineRegion(
-                "the original panel geometry was replaced or baked",
-            ));
-        }
+        let panel_state = self.panel_state(&layout, scene)?;
         let transform =
             panel_state
                 .transform

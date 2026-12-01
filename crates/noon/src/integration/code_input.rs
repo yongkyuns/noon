@@ -99,13 +99,15 @@ pub fn line_range(
     start: f64,
     stop: Option<f64>,
 ) -> Result<std::ops::Range<usize>, AuthoringFailure> {
-    let index = |name, value: f64| {
-        if value.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&value) {
-            return Err(invalid_option(name, value));
-        }
-        Ok(value as usize)
-    };
-    Ok(index("highlight start", start)?..index("highlight stop", stop.unwrap_or(start + 1.0))?)
+    Ok(line_index("highlight start", start)?
+        ..line_index("highlight stop", stop.unwrap_or(start + 1.0))?)
+}
+
+pub fn line_index(name: &'static str, value: f64) -> Result<usize, AuthoringFailure> {
+    if value.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&value) {
+        return Err(invalid_option(name, value));
+    }
+    Ok(value as usize)
 }
 
 pub fn highlight_options(

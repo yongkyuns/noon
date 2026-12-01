@@ -67,7 +67,7 @@ class Code(_compat.VGroup):
         self, code_file=None, code_string=None, language=None,
         formatter_style="vim", tab_width=4, add_line_numbers=True,
         line_numbers_from=1, background="rectangle", background_config=None,
-        paragraph_config=None,
+        paragraph_config=None, *, reserved_source=None,
     ):
         if _create_code is None or _new_code_options is None:
             raise RuntimeError("Code requires Noon’s shared Rust authoring runtime")
@@ -83,6 +83,8 @@ class Code(_compat.VGroup):
             source, source_path = code_string, None
         else:
             raise ValueError("Code requires code_string or code_file")
+        if reserved_source is not None and not isinstance(reserved_source, str):
+            raise TypeError("reserved_source must be a string or None")
         if language is not None and not isinstance(language, str):
             raise TypeError("language must be a string or None")
         if not isinstance(formatter_style, str):
@@ -114,6 +116,8 @@ class Code(_compat.VGroup):
         options = engine_call(_new_code_options, language, source_path, formatter_style,
                               tab_width, add_line_numbers, line_numbers_from, background)
         try:
+            if reserved_source is not None:
+                engine_call(options.setReservedSource, reserved_source)
             engine_call(options.setParagraph, font_family, font_size, line_spacing,
                         paragraph["disable_ligatures"],
                         None if font_face is None else font_face._clone_for_text())
@@ -159,14 +163,7 @@ class Code(_compat.VGroup):
             raise RuntimeError("Code line handles and source observations disagree")
         for member, source in zip(members, sources):
             wrapper = member if isinstance(member, Text) else object.__new__(Text)
-            font_size = getattr(wrapper, "_font_size", self._code_font_size)
-            wrapper._initialize_text(str(source), font_size, member._semantic_handle,
-                                     _base.WHITE, 1.0, presentation_applied=True)
-            wrapper._font = getattr(wrapper, "_font", self._code_font)
-            wrapper._font_face = getattr(wrapper, "_font_face", self._code_font_face)
-            wrapper._line_spacing = getattr(wrapper, "_line_spacing", self._code_line_spacing)
-            if context is not None:
-                wrapper._canonical_live_target_context = context
+            self._initialize_row(wrapper, member._semantic_handle, source, context)
             family._semantic_member_wrappers[_handle_key(member._semantic_handle)] = wrapper
 
     def _rehydrate_semantic_family_handle(self):
@@ -179,6 +176,54 @@ class Code(_compat.VGroup):
     def code_string(self):
         """The current normalized source as observed from retained Rust rows."""
         return "\n".join(str(source) for source in engine_call(self._code_handle.lineSources))
+
+    def replace_line(self, index, source):
+        """Replace one allocated row and return the previous and current Text.
+
+        The new row must fit the measured layout. The previous row's other
+        memberships survive, so it can still participate in an exit animation.
+        """
+        from _noon_host import noonReplaceCodeLine
+
+        index = _integer("index", index)
+        if not isinstance(source, str):
+            raise TypeError("source must be a string")
+        context = _path_authoring_context(self)
+        replacement = engine_call(noonReplaceCodeLine, self._code_handle, index, source, context,
+                                  operation="Code.replace_line")
+        try:
+            previous_handle = engine_call(replacement.previous)
+            current_handle = engine_call(replacement.current)
+        finally:
+            replacement.free()
+        known = self.code_lines._semantic_member_wrappers
+        previous = known.pop(_handle_key(previous_handle), None)
+        if previous is None:
+            previous = self._row_wrapper(previous_handle, context)
+        else:
+            previous._source = str(engine_call(previous_handle.textSource))
+        current = self._row_wrapper(current_handle, context)
+        known[_handle_key(current_handle)] = current
+        scene = getattr(previous, "_scene", None) or getattr(self, "_scene", None)
+        if scene is not None:
+            from _manim_scene import _associate_published_wrappers
+            _associate_published_wrappers(scene, (previous, current), operation="Code.replace_line")
+        return previous, current
+
+    def _row_wrapper(self, handle, context):
+        row = object.__new__(Text)
+        self._initialize_row(row, handle, engine_call(handle.textSource), context)
+        return row
+
+    def _initialize_row(self, wrapper, handle, source, context):
+        font_size = getattr(wrapper, "_font_size", self._code_font_size)
+        wrapper._initialize_text(str(source), font_size, handle, _base.WHITE, 1.0,
+                                 presentation_applied=True)
+        wrapper._font = getattr(wrapper, "_font", self._code_font)
+        wrapper._font_face = getattr(wrapper, "_font_face", self._code_font_face)
+        wrapper._line_spacing = getattr(wrapper, "_line_spacing", self._code_line_spacing)
+        if context is not None:
+            wrapper._canonical_live_target_context = context
 
     def get_highlighted_lines(
         self, start, stop=None, *, include_line_numbers=False,
