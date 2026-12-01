@@ -32,6 +32,11 @@ For visible, fully revealed text in 2D, **Frame edge** flags text bounds
 that extend past the displayed frame. Check the paused picture to see which
 letters are cut off, then follow the source link to adjust the label.
 
+**Text overlap** shows one other visible label whose bounds intersect yours
+inside the frame and links to its source when available. The inspector searches
+a bounded set of nearby objects. Check the picture to see whether the overlap
+affects readability or is intentional.
+
 The panel uses the existing viewer pickers. Planar coverage follows their
 shape and bounds rules. The 3D picker follows filled mesh triangles. An object
 with no recorded Python site can still be inspected.

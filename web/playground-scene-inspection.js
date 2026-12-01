@@ -39,15 +39,14 @@ export function installSceneInspection({ button, panel, target, editor, getConte
   function show(data, time, run) {
     const tuple = list => list.slice(0, data.spatial ? 3 : 2)
       .map(value => Number(value.toFixed(3))).join(", ");
-    const entry = (label, node) => {
-      const li = document.createElement("li");
-      li.textContent = label;
+    const appendSourceLinks = (element, node) => {
       const lines = node.line === node.callerLine ? [node.line] : [node.line, node.callerLine];
       for (const [index, line] of lines.entries()) {
         if (!Number.isSafeInteger(line)) continue;
         const jump = document.createElement("button");
         jump.className = "secondary-button";
         jump.type = "button";
+        jump.disabled = editor.value !== run.source;
         jump.textContent = `${index ? "Called from line" : "Line"} ${line}`;
         jump.addEventListener("click", () => {
           if (run.isCurrent() && editor.value === run.source &&
@@ -56,8 +55,13 @@ export function installSceneInspection({ button, panel, target, editor, getConte
             if (range) focusSourceRange(editor, range);
           }
         });
-        li.append(jump);
+        element.append(jump);
       }
+    };
+    const entry = (label, node) => {
+      const li = document.createElement("li");
+      li.textContent = label;
+      appendSourceLinks(li, node);
       return li;
     };
     if (data.group) path.append(entry("Group", data.group));
@@ -67,6 +71,9 @@ export function installSceneInspection({ button, panel, target, editor, getConte
       ["Bounds", data.bounds ? data.bounds.map(tuple).join(" to ") : "Unavailable"],
       ["Visibility", data.visible ? "Visible" : "Hidden"],
       ...(data.textCrossesFrame ? [["Frame edge", "Text bounds extend past the displayed frame."]] : []),
+      ...(data.overlappingText
+        ? [["Text overlap", "Bounds overlap another label.", data.overlappingText]]
+        : []),
       ["Opacity", Number(data.opacity.toFixed(3))],
       ["Stroke width", Number(data.strokeWidth.toFixed(3))],
       ["Reveal", Number(data.reveal.toFixed(3))],
@@ -74,14 +81,14 @@ export function installSceneInspection({ button, panel, target, editor, getConte
         typeof property === "string" ? property.replaceAll("_", " ") : "shader parameter").join(", ") || "None"],
       ["Effective driver", data.driven ? "Reported by runtime" : "None reported"],
     ];
-    for (const [label, text] of readouts) {
+    for (const [label, text, node] of readouts) {
       const name = document.createElement("dt");
       const value = document.createElement("dd");
       name.textContent = label;
       value.textContent = text;
+      if (node) appendSourceLinks(value, node);
       values.append(name, value);
     }
-    for (const jump of path.querySelectorAll("button")) jump.disabled = editor.value !== run.source;
     path.hidden = values.hidden = false;
     status.textContent = `Frame ${Number(time.toFixed(3))} s · ${data.spatial ? "World" : "Scene"} coordinates` +
       (editor.value === run.source ? "" : " · Source links available after Run");

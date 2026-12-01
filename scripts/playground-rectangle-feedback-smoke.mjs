@@ -155,6 +155,8 @@ try {
       "class MovingLabel(Scene):",
       "    def construct(self):",
       '        label = Text("A moving label", font_size=54)',
+      '        anchor = Text("Anchor", font_size=34, color=YELLOW).move_to((5.7, 0, 0))',
+      "        self.add(anchor)",
       "        self.add(label)",
       "        self.play(label.animate.shift(12 * RIGHT), run_time=2, rate_func=linear)",
     ].join("\n");
@@ -176,14 +178,21 @@ try {
   await clipping.waitFor();
   const sourceLine = inspector.getByRole("button", { name: "Line 4", exact: true });
   await sourceLine.waitFor();
-  await page.screenshot({ path: path.join(output, "text-clipping.png") });
+  const overlap = inspector.locator("dd").filter({ hasText: "Bounds overlap another label." });
+  await overlap.getByRole("button", { name: "Line 5", exact: true }).click();
+  assert.match(await page.locator("#python-scene-source").evaluate(textarea => {
+    const { from, to } = textarea.editorView.state.selection.main;
+    return textarea.value.slice(from, to);
+  }), /anchor = Text/);
+  await page.screenshot({ path: path.join(output, "text-overlap.png") });
   await seek(0);
   await clipping.waitFor({ state: "hidden" });
   await inspectTarget.click({ position: { x: box.width / 2, y: box.height / 2 } });
   await sourceLine.waitFor();
   assert.equal(await clipping.count(), 0);
+  assert.equal(await overlap.count(), 0);
   assert.deepEqual(errors, []);
-  console.log("The inspector flagged the clipped label and cleared the warning after scrubbing back.");
+  console.log("The inspector flagged clipping and linked the overlapping label, then cleared both after scrubbing back.");
 } finally {
   await browser?.close();
   await server.close();

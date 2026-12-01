@@ -387,7 +387,11 @@ mod admission {
             &self,
             receipt: WorkerPointerReceipt,
             point: [f32; 2],
-        ) -> Option<(&PointerFrameSnapshot, noon_core::ObjectId)> {
+        ) -> Option<(
+            &PointerFrameSnapshot,
+            noon_core::ObjectId,
+            Option<&noon::PlanarPickFrame>,
+        )> {
             if !point.iter().all(|v| (0.0..=1.0).contains(v))
                 || !self
                     .view
@@ -412,7 +416,7 @@ mod admission {
                     .scene();
                 frame.planar.as_ref()?.pick_object(scene)
             }?;
-            Some((&frame.mapping, object))
+            Some((&frame.mapping, object, frame.planar.as_ref()))
         }
 
         pub(crate) fn retire_viewer_frames(&mut self) {

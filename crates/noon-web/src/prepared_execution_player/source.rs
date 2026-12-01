@@ -413,11 +413,12 @@ mod wasm {
                         .inspect_viewer_point(query.receipt, query.point)
                 })
                 .flatten()
-                .and_then(|(frame, object)| {
+                .and_then(|(frame, object, planar)| {
                     self.playback.reader.inspect_scene_object(
                         frame,
                         object,
                         &context.inner.source_site_store(),
+                        planar,
                     )
                 });
             let node = |id: noon_core::SemanticNodeId, site: Option<noon_core::SourceSite>| {
@@ -438,6 +439,7 @@ mod wasm {
                         "position": object.position,
                         "visible": object.visible,
                         "textCrossesFrame": object.text_crosses_frame,
+                        "overlappingText": object.overlapping_text.map(|(id, site)| node(id, site)),
                         "opacity": object.opacity,
                         "strokeWidth": object.stroke_width,
                         "reveal": object.reveal,

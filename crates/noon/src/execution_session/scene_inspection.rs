@@ -1,8 +1,8 @@
 //! Read-only observation of one target in the currently presented execution frame.
 
-use noon_core::{GeometryRef, ObjectId, SemanticNodeId, SemanticStore, SourceSite};
+use noon_core::{GeometryRef, ObjectId, Rect, SemanticNodeId, SemanticStore, SourceSite, Vec2};
 
-use super::{ExecutionSession, PointerFrameSnapshot};
+use super::{ExecutionSession, PlanarPickFrame, PointerFrameSnapshot};
 
 #[derive(Debug)]
 pub struct SceneInspection {
@@ -16,6 +16,7 @@ pub struct SceneInspection {
     pub position: [f64; 3],
     pub visible: bool,
     pub text_crosses_frame: bool,
+    pub overlapping_text: Option<(SemanticNodeId, Option<SourceSite>)>,
     pub opacity: f32,
     pub stroke_width: f32,
     pub reveal: f32,
@@ -24,11 +25,14 @@ pub struct SceneInspection {
 }
 
 impl ExecutionSession {
+    /// Observe a current selection. The optional planar pick root must be the
+    /// one retained by the host for the same displayed picture.
     pub fn inspect_scene_object(
         &self,
         displayed: &PointerFrameSnapshot,
         object: ObjectId,
         source: &SemanticStore,
+        planar: Option<&PlanarPickFrame>,
     ) -> Option<SceneInspection> {
         displayed
             .validate_presentation(self, displayed.view())
@@ -45,6 +49,7 @@ impl ExecutionSession {
         let visible = frame.is_drawable(index) && row.style.opacity > 0.0 && row.appearance > 0.0;
         let reveal = frame.reveal(index);
         let mut text_crosses_frame = false;
+        let mut overlapping_text = None;
         let (position, bounds) = if let Some(world) = world {
             let (min, max) = self.viewer_spatial_bounds(index, world);
             let xyz = |p: noon_core::SemanticVec3| [p.x, p.y, p.z];
@@ -63,15 +68,37 @@ impl ExecutionSession {
                 let camera = view.camera();
                 // Allow one logical pixel so rounding at the edge does not flag the text.
                 let pixel = camera.height / size.y;
-                text_crosses_frame =
-                    camera
-                        .viewport_bounds(size.x / size.y)
-                        .is_some_and(|viewport| {
-                            viewport.min.x - bounds.min.x > pixel
-                                || viewport.min.y - bounds.min.y > pixel
-                                || bounds.max.x - viewport.max.x > pixel
-                                || bounds.max.y - viewport.max.y > pixel
-                        });
+                if let Some(viewport) = camera.viewport_bounds(size.x / size.y) {
+                    text_crosses_frame = viewport.min.x - bounds.min.x > pixel
+                        || viewport.min.y - bounds.min.y > pixel
+                        || bounds.max.x - viewport.max.x > pixel
+                        || bounds.max.y - viewport.max.y > pixel;
+                    let visible_bounds = Rect {
+                        min: Vec2::new(
+                            bounds.min.x.max(viewport.min.x),
+                            bounds.min.y.max(viewport.min.y),
+                        ),
+                        max: Vec2::new(
+                            bounds.max.x.min(viewport.max.x),
+                            bounds.max.y.min(viewport.max.y),
+                        ),
+                    };
+                    overlapping_text = planar.and_then(|pick| {
+                        pick.find_overlapping(visible_bounds, pixel, |other| {
+                            let index = self.runtime.frame_index_for_object(other)?;
+                            let row = &frame.objects[index];
+                            if other == object
+                                || row.content.text().is_none()
+                                || !super::picking::viewer_row_visible(frame, index)
+                                || frame.reveal(index) < 1.0
+                            {
+                                return None;
+                            }
+                            let id = self.interaction_semantic_object_id(other)?;
+                            Some((id, source.source_site(id)))
+                        })
+                    });
+                }
             }
             (
                 xy(frame.render_transform(index).translation),
@@ -105,6 +132,7 @@ impl ExecutionSession {
             position,
             visible,
             text_crosses_frame,
+            overlapping_text,
             opacity: row.style.opacity * row.appearance,
             stroke_width: row.style.stroke_width,
             reveal,
@@ -157,7 +185,7 @@ mod tests {
         };
         let initial = capture(&session);
         let start = session
-            .inspect_scene_object(&initial, object, &source)
+            .inspect_scene_object(&initial, object, &source, None)
             .unwrap();
         assert_eq!(start.position, [0.0, 0.0, 0.0]);
         assert_eq!(start.group, Some(group.node_id()));
@@ -166,20 +194,27 @@ mod tests {
         assert!(!start.text_crosses_frame);
         session.seek(1.0).unwrap();
         assert!(session
-            .inspect_scene_object(&initial, object, &source)
+            .inspect_scene_object(&initial, object, &source, None)
             .is_none());
         let middle = session
-            .inspect_scene_object(&capture(&session), object, &source)
+            .inspect_scene_object(&capture(&session), object, &source, None)
             .unwrap();
         assert_eq!(middle.position, [2.0, 0.0, 0.0]);
         assert!((middle.bounds.unwrap().0[0] - start.bounds.unwrap().0[0] - 2.0).abs() < 1e-6);
     }
 
     #[test]
-    fn text_clipping_uses_the_paused_frame_and_its_viewport() {
+    fn text_diagnostics_follow_the_paused_frame_and_its_viewport() {
         let mut scene = Scene::new();
         let text = scene.text("A label").unwrap();
-        scene.add_many(&[(&text).into()]).unwrap();
+        let other = scene.text("Other label").unwrap();
+        scene.shift(&other, Vec2::new(5.5, 0.0)).unwrap();
+        scene.add_many(&[(&text).into(), (&other).into()]).unwrap();
+        scene
+            .integration_store()
+            .borrow_mut()
+            .record_source_site(other.node_id(), 12, 0)
+            .unwrap();
         let tracker = scene.value_tracker(0.0).unwrap();
         let position = scene
             .position_from_tracker(
@@ -199,21 +234,35 @@ mod tests {
         let object = session
             .interaction_execution_object_id(text.node_id())
             .unwrap();
-        let clips = |session: &ExecutionSession, width| {
+        let inspect = |session: &ExecutionSession, width| {
             let view = session
                 .inspection_pointer_view(1, Vec2::new(width, 450.0))
                 .unwrap();
             let frame = session.capture_pointer_frame(view).unwrap();
+            let planar = crate::PlanarPickCache::default().capture(
+                &session.resource_publication(),
+                true,
+                f64::from(view.camera().height) / 450.0,
+            );
             session
-                .inspect_scene_object(&frame, object, &source)
+                .inspect_scene_object(&frame, object, &source, Some(&planar))
                 .unwrap()
-                .text_crosses_frame
         };
-        assert!(!clips(&session, 450.0));
+        let first = inspect(&session, 450.0);
+        assert!(!first.text_crosses_frame);
+        assert!(first.overlapping_text.is_none());
         session.seek(1.0).unwrap();
-        assert!(clips(&session, 450.0));
-        assert!(!clips(&session, 1000.0));
+        let narrow = inspect(&session, 200.0);
+        assert!(narrow.text_crosses_frame);
+        assert!(narrow.overlapping_text.is_none());
+        let wide = inspect(&session, 1000.0);
+        assert!(!wide.text_crosses_frame);
+        let (id, site) = wide.overlapping_text.unwrap();
+        assert_eq!(id, other.node_id());
+        assert_eq!(site.unwrap().line.get(), 12);
         session.seek(0.0).unwrap();
-        assert!(!clips(&session, 450.0));
+        let back = inspect(&session, 450.0);
+        assert!(!back.text_crosses_frame);
+        assert!(back.overlapping_text.is_none());
     }
 }
