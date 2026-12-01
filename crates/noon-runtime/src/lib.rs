@@ -4049,6 +4049,7 @@ mod tests {
                                 ..Transform2D::IDENTITY
                             },
                             to_translation: to,
+                            anchor_bases: None,
                         }),
                         source_transform,
                     },

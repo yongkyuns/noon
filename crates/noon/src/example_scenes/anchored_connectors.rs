@@ -40,7 +40,7 @@ pub fn program() -> Result<LiveProgram<SceneScript>, Box<dyn std::error::Error>>
         let timing = AnimationOptions::new().run_time(0.8);
         scene.wait(0.65).await?;
         scene
-            .play_with(queue_card.animate().scale(1.35), timing)
+            .play_with(queue_card.animate().scale(1.35).rotate(0.15), timing)
             .await?;
         scene.wait(0.25).await?;
         scene

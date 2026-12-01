@@ -301,6 +301,7 @@ fn compile_path_pair(
                 ..Transform2D::IDENTITY
             },
             to_translation: to_transform.translation,
+            anchor_bases: None,
         };
         let intermediate_translation = render_frame.sample(0.5).translation;
         let frame_source = source.transformed(Transform2D {

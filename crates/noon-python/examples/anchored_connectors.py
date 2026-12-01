@@ -18,7 +18,7 @@ class QueueAndWorker(Scene):
         self.add(title, VGroup(connection, queue, worker_label))
         self.wait(0.65)
 
-        self.play(queue_card.animate.scale(1.35), run_time=0.8)
+        self.play(queue_card.animate.scale(1.35).rotate(0.15), run_time=0.8)
         self.wait(0.25)
         self.play(queue.animate.shift((0.25, 0.9, 0)), run_time=0.8)
         self.wait(0.6)

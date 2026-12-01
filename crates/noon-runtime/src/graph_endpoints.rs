@@ -9,10 +9,13 @@ use std::{
     sync::Arc,
 };
 
-use noon_compile::{CompiledGraphEdgeDependency, CompiledGraphEdgeKind};
-use noon_core::{GeometryRef, PathCommand, Transform2D, Vec2};
+use noon_compile::{
+    CompiledChannelKey, CompiledGraphEdgeDependency, CompiledGraphEdgeKind, CompiledScene,
+    TransformGeometryPlan,
+};
+use noon_core::{GeometryRef, PathCommand, Property, Transform2D, Vec2};
 
-use crate::{frame::FrameRowState, SceneInstance};
+use crate::{frame::FrameRowState, FrameState, SceneInstance};
 
 impl SceneInstance {
     pub(crate) fn apply_graph_dependency_patch(
@@ -125,6 +128,7 @@ impl SceneInstance {
     pub(crate) fn refresh_prepared_graph_dependencies(
         &self,
         rows: &mut BTreeMap<usize, FrameRowState>,
+        time: f64,
     ) {
         let mut dependencies = BTreeSet::new();
         for &object_index in rows.keys() {
@@ -144,7 +148,7 @@ impl SceneInstance {
                 debug_assert!(false, "compiled Graph dependency index remains in range");
                 continue;
             };
-            apply_prepared_graph_dependency(&self.compiled, &self.frame, rows, dependency);
+            apply_prepared_graph_dependency(&self.compiled, &self.frame, rows, dependency, time);
         }
     }
 
@@ -159,6 +163,7 @@ fn apply_prepared_graph_dependency(
     frame: &crate::FrameState,
     rows: &mut BTreeMap<usize, FrameRowState>,
     dependency: CompiledGraphEdgeDependency,
+    time: f64,
 ) {
     let start_index = dependency.start_vertex_index() as usize;
     let end_index = dependency.end_vertex_index() as usize;
@@ -170,11 +175,23 @@ fn apply_prepared_graph_dependency(
         return;
     }
 
-    let (start, end) = endpoints(
-        dependency.anchors(),
-        prepared_render_transform(frame, rows, start_index),
-        prepared_render_transform(frame, rows, end_index),
-    );
+    let (start, end) = match dependency.anchors() {
+        Some([a, b]) => (
+            attachment_point(
+                compiled,
+                frame,
+                rows.get(&start_index),
+                start_index,
+                a,
+                time,
+            ),
+            attachment_point(compiled, frame, rows.get(&end_index), end_index, b, time),
+        ),
+        None => (
+            prepared_render_transform(frame, rows, start_index).translation,
+            prepared_render_transform(frame, rows, end_index).translation,
+        ),
+    };
     match dependency.kind() {
         CompiledGraphEdgeKind::Line => {
             set_prepared_segment_transform(frame, rows, line_index, start, end);
@@ -300,11 +317,51 @@ fn set_prepared_stroke_width(
         .stroke_width = stroke_width;
 }
 
-fn endpoints(anchors: Option<[Vec2; 2]>, start: Transform2D, end: Transform2D) -> (Vec2, Vec2) {
-    match anchors {
-        Some([a, b]) => (start.transform_point(a), end.transform_point(b)),
-        None => (start.translation, end.translation),
+fn attachment_point(
+    compiled: &CompiledScene,
+    frame: &FrameState,
+    row: Option<&FrameRowState>,
+    index: usize,
+    point: Vec2,
+    time: f64,
+) -> Vec2 {
+    let (pose, render_pose, geometry, alpha) = match row {
+        Some(row) => (
+            row.transform,
+            row.render_transform,
+            row.render_geometry.as_ref(),
+            row.morph,
+        ),
+        None => (
+            frame.objects[index].transform,
+            frame.render_transforms[index],
+            frame.render_geometries[index].as_ref(),
+            frame.morphs[index],
+        ),
+    };
+    // A fixed-frame morph bakes each endpoint pose into the path. The render
+    // transform alone then positions that path's frame, not its local anchors.
+    if let (Some(render_pose), Some(geometry)) = (render_pose, geometry) {
+        let tracks =
+            compiled.channel_tracks(CompiledChannelKey::new(index as u32, Property::Morph));
+        let cursor = tracks.partition_point(|track| track.timing.start_time <= time);
+        let fixed_point = tracks[..cursor]
+            .iter()
+            .rev()
+            .find(|track| crate::mapped_track_progress(track, time).is_some())
+            .and_then(|track| match &track.transform_geometry_plan {
+                Some(TransformGeometryPlan::Paired {
+                    geometry: path,
+                    render_frame: Some(render_frame),
+                    ..
+                }) if Arc::ptr_eq(path, geometry) => render_frame.sample_anchor(point, alpha),
+                _ => None,
+            });
+        if let Some(point) = fixed_point {
+            return render_pose.transform_point(point);
+        }
     }
+    render_pose.unwrap_or(pose).transform_point(point)
 }
 
 fn apply_graph_dependency(
@@ -322,11 +379,16 @@ fn apply_graph_dependency(
         return [None, None, None];
     }
 
-    let (start, end) = endpoints(
-        dependency.anchors(),
-        frame.render_transform(start_index),
-        frame.render_transform(end_index),
-    );
+    let (start, end) = match dependency.anchors() {
+        Some([a, b]) => (
+            attachment_point(compiled, frame, None, start_index, a, frame.time),
+            attachment_point(compiled, frame, None, end_index, b, frame.time),
+        ),
+        None => (
+            frame.render_transform(start_index).translation,
+            frame.render_transform(end_index).translation,
+        ),
+    };
 
     match dependency.kind() {
         CompiledGraphEdgeKind::Line => {

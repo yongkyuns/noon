@@ -1058,7 +1058,7 @@ fn an_anchored_line_follows_live_affine_edits_and_copies_its_anchors() {
 }
 
 #[test]
-fn attached_arrow_tip_follows_the_end_anchor_on_live_admission_and_resize() {
+fn attached_arrow_tip_follows_rendered_anchors_through_live_edits_and_point_morphs() {
     use noon_core::{GeometryRef, PathCommand};
 
     let mut scene = Scene::new();
@@ -1123,4 +1123,35 @@ fn attached_arrow_tip_follows_the_end_anchor_on_live_admission_and_resize() {
         .set_rotation(&end, std::f64::consts::FRAC_PI_2)
         .unwrap();
     check_tip(&running, 2.625, -0.5);
+
+    let scene = running.scene_mut();
+    let target = scene.target_editor(&end).unwrap();
+    scene.set_scale(&target, 1.2, 1.0).unwrap();
+    scene.set_rotation(&target, 0.0).unwrap();
+    scene.set_translation(&target, 3.5, 0.0).unwrap();
+    let options = crate::AnimationOptions::new()
+        .run_time(1.0)
+        .rate_func(crate::RateFunction::Linear);
+    let mut live = running.live();
+    let segment = live
+        .declare_and_activate_composition(
+            &crate::AnimationCompositionRequest::TransformTo(
+                crate::TransformToRequest::point_correspondence(&end, &target, options),
+            ),
+            crate::AnimationOptions::new(),
+        )
+        .unwrap();
+    live.advance_segment_to(segment, 0.5).unwrap();
+    let store_ref = store.borrow();
+    let endpoint = running
+        .session()
+        .effective_semantic_object(&store_ref, end.node_id())
+        .unwrap();
+    assert!(
+        endpoint.render_transform.is_some(),
+        "this fixture must use the fixed render frame"
+    );
+    assert!((endpoint.morph - 0.5).abs() < 1e-6);
+    drop(store_ref);
+    check_tip(&running, (2.625 + 2.3) * 0.5, (-0.5 + 0.25) * 0.5);
 }
