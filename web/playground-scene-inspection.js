@@ -66,6 +66,7 @@ export function installSceneInspection({ button, panel, target, editor, getConte
       ["Position", tuple(data.position)],
       ["Bounds", data.bounds ? data.bounds.map(tuple).join(" to ") : "Unavailable"],
       ["Visibility", data.visible ? "Visible" : "Hidden"],
+      ...(data.textCrossesFrame ? [["Frame edge", "Text bounds extend past the displayed frame."]] : []),
       ["Opacity", Number(data.opacity.toFixed(3))],
       ["Stroke width", Number(data.strokeWidth.toFixed(3))],
       ["Reveal", Number(data.reveal.toFixed(3))],

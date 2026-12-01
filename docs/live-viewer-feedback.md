@@ -28,6 +28,10 @@ known for that object. **Line** and **Called from line** jump to the Python
 source that produced the frame when the editor still matches that Run. Click
 again after scrubbing to inspect the newly displayed frame.
 
+For visible, fully revealed text in 2D, **Frame edge** flags text bounds
+that extend past the displayed frame. Check the paused picture to see which
+letters are cut off, then follow the source link to adjust the label.
+
 The panel uses the existing viewer pickers. Planar coverage follows their
 shape and bounds rules. The 3D picker follows filled mesh triangles. An object
 with no recorded Python site can still be inspected.

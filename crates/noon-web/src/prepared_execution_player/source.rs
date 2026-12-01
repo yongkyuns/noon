@@ -437,6 +437,7 @@ mod wasm {
                         "spatial": object.spatial,
                         "position": object.position,
                         "visible": object.visible,
+                        "textCrossesFrame": object.text_crosses_frame,
                         "opacity": object.opacity,
                         "strokeWidth": object.stroke_width,
                         "reveal": object.reveal,
