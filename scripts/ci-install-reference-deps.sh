@@ -35,13 +35,13 @@ else
   done
 fi
 
-# Prefer the official HTTPS repositories and let APT fall back to the Azure
-# mirror if downloads fail. Keep the image's suites, components and signing keys.
+# Prefer the official HTTPS repositories. Select the Azure mirror if an
+# endpoint is unreachable before APT begins downloading the signed indexes.
 source_dir=$(mktemp -d)
 trap 'rm -rf "$source_dir"' EXIT
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 python3 -S "$script_dir/ci_reference_apt_sources.py" \
-  /etc/apt/sources.list.d/ubuntu.sources --mirror-directory "$source_dir" > "$source_dir/ubuntu.sources"
+  /etc/apt/sources.list.d/ubuntu.sources --select-reachable-mirrors > "$source_dir/ubuntu.sources"
 chmod 755 "$source_dir"
 chmod 644 "$source_dir/ubuntu.sources"
 
