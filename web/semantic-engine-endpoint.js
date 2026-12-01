@@ -255,7 +255,9 @@ export async function attachSemanticEngine(
       if (carrier !== null) json = carrier.packet;
       if (timing !== null) timing.deltaMetadataMs += performance.now() - metadataStartedAtMs;
       const transportStartedAtMs = timing === null ? 0 : performance.now();
-      if (resetMotion) {
+      // Explicit authored-time captures must agree with seeks regardless of
+      // the wall-clock gap between samples.
+      if (resetMotion || pacing === SEMANTIC_PACING_EXTERNAL_SAMPLES) {
         renderPort.postMessage({
           type: "reset_playback_motion",
           publication: { session: metadata.session, sequence: metadata.sequence },
