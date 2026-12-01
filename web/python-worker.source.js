@@ -48,6 +48,7 @@ import initNoonWeb, {
 import { resolveAnimationOptionsPlain } from "./animation-options.js";
 import { attachSemanticEngine } from "./semantic-engine-endpoint.js";
 import { createPreparedInterpreterDriver } from "./prepared-interpreter-driver.js";
+import { NarrationRecording } from "./narration-recording.js";
 import { decodeSoundtrack, loadMp4, videoImportError } from "./video-source.js";
 import { createWorkerTaskYield } from "./worker-task-yield.js";
 import { PYTHON_COMPAT_MODULES } from "./python-compat-modules.js";
@@ -84,6 +85,7 @@ let requestQueue = Promise.resolve();
 const semanticContexts = new Map();
 let nextSemanticContext = 0;
 let nextContinuationGeneration = 1;
+const narrationRecording = new NarrationRecording(wav => WasmPreparedNarration.fromWav(wav, "", ""));
 let activeAuthoringRun = null;
 let authoringStore = null;
 let latexCompiler = null;
@@ -415,6 +417,12 @@ async function initializePyodide() {
     authoringStore.createManimArrow(options);
   self.noonAudioSource = WasmAudioSource;
   self.noonPreparedNarration = WasmPreparedNarration;
+  self.noonUploadedNarration = () => {
+    if (!activeAuthoringRun?.narration) {
+      throw new Error("Load a WAV and apply its cue timings in the narration editor before running this scene");
+    }
+    return activeAuthoringRun.narration;
+  };
   self.noonAudioClipOptions = (...args) => new WasmAudioClipOptions(...args);
   self.noonCreateAuthoringSvgHandle = (source, shouldCenter, height, width) =>
     authoringStore.createSvgFromString(source, shouldCenter, height, width);
@@ -1574,9 +1582,15 @@ async function handleRequest(request) {
       return;
     }
     const pyodide = await pyodidePromise;
+    if (request.type === "select_narration_recording") {
+      const summary = await narrationRecording.select(request.file);
+      post("narration_recording_selected", { requestId, summary });
+      return;
+    }
     if (request.type === "run") {
       const run = {
         requestId, continuation: null, continuationCallbackSession: null,
+        narration: null,
         videoFile: request.videoFile, videoPreparation: null, videoSource: null,
         videoAbort: request.videoFile ? new AbortController() : null,
         videoContexts: request.videoFile ? new WeakSet() : null,
@@ -1591,10 +1605,11 @@ async function handleRequest(request) {
           exportSourcePreparationLimitJson(JSON.stringify(request.historyExportOptions)),
         preparedDriver: null, completedPreparedContextId: null,
       };
-      activeAuthoringRun = run;
-      if (run.preparedPlayback) run.preparedDriver = createPreparedSourceDriver(run);
       let completed = false;
       try {
+        if (request.narration !== undefined) run.narration = narrationRecording.prepareRun(request.narration);
+        activeAuthoringRun = run;
+        if (run.preparedPlayback) run.preparedDriver = createPreparedSourceDriver(run);
         const workerRunStartedAtMs = performance.now();
         const execute = async () => {
           try {
@@ -1650,7 +1665,10 @@ async function handleRequest(request) {
           }
         }
         run.videoAbort?.abort();
-        if (!fatalAuthoringFailure) run.videoSource?.free();
+        if (!fatalAuthoringFailure) {
+          run.videoSource?.free();
+          run.narration?.free();
+        }
         if (activeAuthoringRun === run) activeAuthoringRun = null;
       }
       return;
@@ -2258,6 +2276,10 @@ function validateRequest(request) {
     if (!(request.port instanceof MessagePort)) throw new Error("runtime module delivery requires a MessagePort");
     return;
   }
+  if (request.type === "select_narration_recording") {
+    if (!(request.file instanceof Blob)) throw new Error("Narration recording must be a Blob");
+    return;
+  }
   if (request.type === "run") {
     if (typeof request.source !== "string" || request.source.trim() === "") {
       throw new Error("Python authoring source must be a non-empty string");
@@ -2267,6 +2289,9 @@ function validateRequest(request) {
     }
     if (request.videoFile !== undefined && !(request.videoFile instanceof Blob)) {
       throw new Error("uploaded video must be a Blob");
+    }
+    if (request.narration !== undefined && !isRecord(request.narration)) {
+      throw new Error("Narration input must be a cue sheet");
     }
     if (request.preparedPlayback !== undefined && typeof request.preparedPlayback !== "boolean") {
       throw new Error("preparedPlayback must be a boolean");

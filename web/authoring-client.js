@@ -94,11 +94,20 @@ export class PythonAuthoringClient {
     return this.#resultFor(requestId);
   }
 
+  async selectNarrationRecording(file) {
+    if (!(file instanceof Blob)) throw new TypeError("Narration recording must be a Blob");
+    await this.ready();
+    const requestId = this.#beginRequest();
+    const result = this.#resultFor(requestId);
+    this.#worker.postMessage(envelope("select_narration_recording", { requestId, file }));
+    return result;
+  }
+
   async run(
     source,
     context = {},
     { onSemanticContinuation = null, preparedPlayback = false, preparationLookaheadSeconds = 1,
-      diagnosticPreparationTiming = false, loopPlayback = true, videoFile = null, historyExportOptions = null } = {},
+      diagnosticPreparationTiming = false, loopPlayback = true, videoFile = null, historyExportOptions = null, narration = null } = {},
   ) {
     if (typeof source !== "string" || source.trim() === "") {
       throw new TypeError("Python authoring source must be a non-empty string");
@@ -129,6 +138,7 @@ export class PythonAuthoringClient {
       throw new Error("history export requires complete nonlooping source preparation");
     }
     if (videoFile !== null && !(videoFile instanceof Blob)) throw new TypeError("videoFile must be a Blob");
+    if (narration !== null && !isRecord(narration)) throw new TypeError("Narration input must be a cue sheet");
     await this.ready();
     const requestId = this.#beginRequest();
     const playground = context.playground ?? {};
@@ -152,6 +162,7 @@ export class PythonAuthoringClient {
         source,
         context,
         ...(videoFile === null ? {} : { videoFile }),
+        ...(narration === null ? {} : { narration }),
         ...(preparedPlayback ? { preparedPlayback, preparationLookaheadSeconds } : {}),
         ...(preparedPlayback && !loopPlayback ? { loopPlayback } : {}),
         ...(historyExportOptions === null ? {} : { historyExportOptions }),
@@ -410,6 +421,11 @@ export class PythonAuthoringClient {
             }
           }, () => {}); // The registration failure path owns its own rejection.
         }
+        return;
+      }
+
+      if (message.type === "narration_recording_selected") {
+        this.#settle(message.requestId, ({ resolve }) => resolve(message.summary));
         return;
       }
 

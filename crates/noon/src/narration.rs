@@ -119,7 +119,7 @@ pub struct PreparedNarration {
 impl PreparedNarration {
     /// Prepare supplied PCM and an unverified transcript without any I/O.
     ///
-    /// Captions may be empty or differ from pronunciation-friendly spoken text.
+    /// Transcript and caption text are optional and may differ.
     /// Cues may overlap, but their starts must be ordered and names unique.
     pub fn new(
         audio: AudioResource,
@@ -129,8 +129,8 @@ impl PreparedNarration {
     ) -> Result<Self, NarrationError> {
         let spoken_text = spoken_text.into();
         let caption_text = caption_text.into();
-        validate_text(&spoken_text, "spoken_text", false)?;
-        validate_text(&caption_text, "caption_text", true)?;
+        validate_text(&spoken_text, "spoken_text")?;
+        validate_text(&caption_text, "caption_text")?;
         if audio.pcm_bytes() > DEFAULT_AUDIO_RESOURCE_BYTE_BUDGET {
             return Err(NarrationError::AudioResource(
                 AudioResourceError::PcmByteLimitExceeded {
@@ -182,6 +182,31 @@ impl PreparedNarration {
         self.audio.duration_seconds()
     }
 
+    /// At most 512 pairs of minimum/maximum PCM values, in recording order.
+    ///
+    /// Buckets cover complete frames and include all channels so signals of
+    /// opposite polarity cannot cancel. Compute this once for an authoring
+    /// view, outside scene preparation and playback.
+    pub fn waveform(&self) -> Vec<f32> {
+        let frames = self.audio.frames();
+        let buckets = frames.min(512);
+        let channels = usize::from(self.audio.channels());
+        let mut peaks = Vec::with_capacity(buckets * 2);
+        let mut begin = 0;
+        for bucket in 1..=buckets {
+            let end = (bucket as u64 * frames as u64 / buckets as u64) as usize * channels;
+            let samples = &self.audio.samples()[begin..end];
+            let (min, max) = samples[1..]
+                .iter()
+                .fold((samples[0], samples[0]), |(min, max), &value| {
+                    (min.min(value), max.max(value))
+                });
+            peaks.extend([min, max]);
+            begin = end;
+        }
+        peaks
+    }
+
     pub fn spoken_text(&self) -> &str {
         &self.metadata.spoken_text
     }
@@ -225,12 +250,8 @@ pub(crate) fn validate_cues(
     Ok(())
 }
 
-pub(crate) fn validate_text(
-    text: &str,
-    field: &'static str,
-    empty: bool,
-) -> Result<(), NarrationError> {
-    if text.len() > MAX_TEXT_BYTES || text.contains('\0') || (!empty && text.trim().is_empty()) {
+fn validate_text(text: &str, field: &'static str) -> Result<(), NarrationError> {
+    if text.len() > MAX_TEXT_BYTES || text.contains('\0') {
         return Err(NarrationError::InvalidText(field));
     }
     Ok(())
@@ -265,7 +286,7 @@ pub enum NarrationError {
 impl std::fmt::Display for NarrationError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidText(field) => write!(formatter, "{field} must be bounded UTF-8 without NUL; spoken text must be nonblank"),
+            Self::InvalidText(field) => write!(formatter, "{field} must be bounded UTF-8 without NUL"),
             Self::TooManyCues(count) => write!(formatter, "narration has {count} cues; at most {MAX_CUES} are supported"),
             Self::InvalidCue(reason) => formatter.write_str(reason),
             Self::DuplicateCue(name) => write!(formatter, "duplicate narration cue {name:?}"),
@@ -292,5 +313,28 @@ impl std::error::Error for NarrationError {
 impl From<AudioResourceError> for NarrationError {
     fn from(error: AudioResourceError) -> Self {
         Self::AudioResource(error)
+    }
+}
+
+#[cfg(test)]
+mod waveform_tests {
+    use super::*;
+
+    #[test]
+    fn waveform_preserves_stereo_extremes_in_a_bounded_view() {
+        let pcm = (0..1026)
+            .flat_map(|i| match i {
+                0 => [0.75, -0.5],
+                1025 => [-0.9, 1.0],
+                _ => [0.25, 0.125],
+            })
+            .collect::<Vec<_>>();
+        let audio = AudioResource::from_interleaved(8_000, 2, pcm, 1026 * 8).unwrap();
+        let peaks = PreparedNarration::new(audio, "", "", vec![])
+            .unwrap()
+            .waveform();
+        assert_eq!(peaks.len(), 1024);
+        assert_eq!(peaks[..4], [-0.5, 0.75, 0.125, 0.25]);
+        assert_eq!(peaks[1022..], [-0.9, 1.0]);
     }
 }

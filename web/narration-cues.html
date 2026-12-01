@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#12171d">
+    <title>Narration cues · Noon</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./narration-cues.css">
+  </head>
+  <body>
+    <main>
+      <header class="masthead">
+        <a href="./">Noon Playground</a>
+        <h1>Narration cues</h1>
+      </header>
+      <p id="editor-status" role="status">Choose a PCM16 WAV to begin.</p>
+
+      <div class="workspace">
+        <section class="card" aria-labelledby="recording-title">
+          <h2 id="recording-title">Recording</h2>
+          <fieldset id="cue-inputs">
+            <div class="actions">
+              <label class="button">Choose WAV
+                <input id="recording-file" type="file" accept=".wav,audio/wav,audio/wave,audio/x-wav">
+              </label>
+              <output id="recording-details"></output>
+            </div>
+            <div class="waveform">
+              <canvas id="waveform" width="768" height="160" aria-label="Recording waveform and cue markers"></canvas>
+              <div class="scale"><span>0 s</span><output id="recording-duration">—</output></div>
+            </div>
+
+            <div class="cue-heading">
+              <h3>Cues</h3>
+              <button type="button" id="add-cue" disabled>Add cue</button>
+            </div>
+            <p id="cue-help" hidden>Drag the selected cue’s edges on the waveform or enter exact times.</p>
+            <div id="cues" class="cues"></div>
+            <div class="actions cue-files">
+              <label class="button">Open cue sheet
+                <input id="cue-file" type="file" accept=".json,application/json" disabled>
+              </label>
+              <button type="button" id="save-cues" disabled>Save cue sheet</button>
+            </div>
+          </fieldset>
+        </section>
+
+        <section class="card" aria-labelledby="preview-title">
+          <div class="cue-heading">
+            <h2 id="preview-title">Scene preview</h2>
+            <button type="button" id="build-preview" class="primary" disabled>Rebuild preview</button>
+          </div>
+          <div id="preview" class="preview">
+            <div class="stage"><canvas id="scene" width="640" height="360" aria-label="Animated Noon scene"></canvas></div>
+          </div>
+          <details>
+            <summary>Python source</summary>
+            <label class="sr-only" for="scene-source">Finite Python scene</label>
+            <textarea id="scene-source" rows="12" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+            <p>Use <code>PreparedNarration.from_upload()</code> in a finite <code>result = Scene()</code> script.</p>
+          </details>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="./narration-cues.js"></script>
+  </body>
+</html>

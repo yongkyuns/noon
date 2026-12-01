@@ -175,6 +175,17 @@ class PreparedNarration:
             _text(caption_text), operation="PreparedNarration.from_audio",
         ))
 
+    @classmethod
+    def from_upload(cls):
+        """Reuse the WAV and saved timings applied by the narration cue editor."""
+        try:
+            from _noon_host import noonUploadedNarration
+        except ImportError as error:
+            raise RuntimeError("use PreparedNarration.from_wav outside the browser cue editor") from error
+        return cls._from_handle(engine_call(
+            noonUploadedNarration, operation="PreparedNarration.from_upload",
+        ))
+
     def with_cues(self, cues):
         """Return new timings for the same recording from {name: (start, end)}."""
         from _noon_host import array_value
