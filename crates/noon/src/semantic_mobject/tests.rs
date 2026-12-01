@@ -39,7 +39,10 @@ fn live_stroke_flow_edits_publish_without_replacing_geometry_or_other_objects() 
     let original = line.state().unwrap();
     let other_original = other.state().unwrap();
     let mut running = scene.into_execution().unwrap();
-    let id = running.session().execution_object_id(line.node_id()).unwrap();
+    let id = running
+        .session()
+        .execution_object_id(line.node_id())
+        .unwrap();
     let other_style = running.scene().effective(&other).unwrap().style;
     let first = noon_core::StrokeFlow::new(0.25, 0.75, -0.5).unwrap();
     let second = noon_core::StrokeFlow::new(0.25, 0.75, 1.5).unwrap();
@@ -58,7 +61,10 @@ fn live_stroke_flow_edits_publish_without_replacing_geometry_or_other_objects() 
             flow
         );
         assert_eq!(other.state().unwrap(), other_original);
-        assert_eq!(running.scene().effective(&other).unwrap().style, other_style);
+        assert_eq!(
+            running.scene().effective(&other).unwrap().style,
+            other_style
+        );
     }
 }
 
