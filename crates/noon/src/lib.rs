@@ -320,7 +320,8 @@ pub use camera_authoring::CameraAutoFrame;
 #[cfg(feature = "code")]
 pub use code_display::{
     Code, CodeAuthoringError, CodeBackground, CodeBackgroundConfig, CodeHighlightOptions,
-    CodeLineNumberConfig, CodeLineReplacement, CodeOptions, CodeParagraphConfig, CodeSyntaxColors,
+    CodeLineNumberConfig, CodeLineReplacement, CodeLineSplice, CodeOptions, CodeParagraphConfig,
+    CodeSyntaxColors,
 };
 pub use composite_entry::CompositeEntryHandle;
 #[cfg(all(feature = "native-text", feature = "latex"))]

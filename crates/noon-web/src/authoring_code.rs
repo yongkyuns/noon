@@ -111,6 +111,13 @@ impl WasmCodeOptions {
         self.options.reserved_source = Some(source);
     }
 
+    #[wasm_bindgen(js_name = setLineCapacity)]
+    pub fn set_line_capacity(&mut self, capacity: f64) -> Result<(), JsValue> {
+        self.options.line_capacity =
+            Some(code_input::line_index("line_capacity", capacity).map_err(js_error)?);
+        Ok(())
+    }
+
     #[wasm_bindgen(js_name = setBackgroundGeometry)]
     pub fn set_background_geometry(&mut self, buff: f64, corner_radius: f64) {
         self.options.background_config.buff = buff;
@@ -187,6 +194,30 @@ impl WasmCodeRowEdit {
 }
 
 #[wasm_bindgen]
+pub struct WasmCodeLineSplice(pub(crate) noon::CodeLineSplice);
+
+#[wasm_bindgen]
+impl WasmCodeLineSplice {
+    pub fn removed(&self) -> Vec<WasmAuthoringMobjectHandle> {
+        self.0
+            .removed
+            .iter()
+            .cloned()
+            .map(WasmAuthoringMobjectHandle::from_semantic_mobject)
+            .collect()
+    }
+
+    pub fn inserted(&self) -> Vec<WasmAuthoringMobjectHandle> {
+        self.0
+            .inserted
+            .iter()
+            .cloned()
+            .map(WasmAuthoringMobjectHandle::from_semantic_mobject)
+            .collect()
+    }
+}
+
+#[wasm_bindgen]
 pub struct WasmCodeHandle {
     pub(crate) code: noon::Code,
 }
@@ -238,6 +269,21 @@ impl WasmCodeHandle {
         self.code
             .replace_line(index, source)
             .map(WasmCodeRowEdit)
+            .map_err(js_error)
+    }
+
+    #[wasm_bindgen(js_name = spliceLines)]
+    pub fn splice_lines(
+        &self,
+        start: f64,
+        stop: f64,
+        replacement: Vec<String>,
+    ) -> Result<WasmCodeLineSplice, JsValue> {
+        let range = code_input::splice_range(start, stop).map_err(js_error)?;
+        let rows = replacement.iter().map(String::as_str).collect::<Vec<_>>();
+        self.code
+            .splice_lines(range, &rows)
+            .map(WasmCodeLineSplice)
             .map_err(js_error)
     }
 

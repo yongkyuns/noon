@@ -8,7 +8,10 @@ from pathlib import Path
 from _noon_errors import engine_call
 import noon as _base
 import _manim_compat as _compat
-from _manim_semantic_handles import _attach_shared_family, _attach_shared_handle, _path_authoring_context
+from _manim_semantic_handles import (
+    _attach_shared_family, _attach_shared_handle, _fork_group_wrapper_references,
+    _path_authoring_context,
+)
 from _manim_typst import NativeFontFace, Text
 
 try:
@@ -68,7 +71,7 @@ class Code(_compat.VGroup):
         formatter_style="vim", tab_width=4, add_line_numbers=True,
         line_numbers_from=1, background="rectangle", background_config=None,
         paragraph_config=None, *, reserved_source=None, syntax_colors=None,
-        token_colors=None, line_number_config=None,
+        token_colors=None, line_number_config=None, line_capacity=None,
     ):
         if _create_code is None or _new_code_options is None:
             raise RuntimeError("Code requires Noon’s shared Rust authoring runtime")
@@ -132,6 +135,8 @@ class Code(_compat.VGroup):
         try:
             if reserved_source is not None:
                 engine_call(options.setReservedSource, reserved_source)
+            if line_capacity is not None:
+                engine_call(options.setLineCapacity, _integer("line_capacity", line_capacity))
             engine_call(options.setParagraph, font_family, font_size, line_spacing,
                         paragraph["disable_ligatures"],
                         None if font_face is None else font_face._clone_for_text())
@@ -225,23 +230,83 @@ class Code(_compat.VGroup):
             current_handle = engine_call(replacement.current)
         finally:
             replacement.free()
-        known = self.code_lines._semantic_member_wrappers
-        previous = known.pop(_handle_key(previous_handle), None)
-        if previous is None:
-            previous = self._row_wrapper(previous_handle, context)
-        else:
-            previous._source = str(engine_call(previous_handle.textSource))
+        _fork_group_wrapper_references(self.code_lines)
+        previous = self._remove_row_wrapper(previous_handle, context)
         current = self._row_wrapper(current_handle, context)
-        known[_handle_key(current_handle)] = current
+        self.code_lines._semantic_member_wrappers[_handle_key(current_handle)] = current
         scene = getattr(previous, "_scene", None) or getattr(self, "_scene", None)
         if scene is not None:
             from _manim_scene import _associate_published_wrappers
             _associate_published_wrappers(scene, (previous, current), operation="Code.replace_line")
         return previous, current
 
-    def _row_wrapper(self, handle, context):
+    def splice_lines(self, start, stop, replacement):
+        """Replace a zero-based half-open range and return (removed, inserted) Text tuples.
+
+        An empty range inserts. An empty replacement deletes. Surviving rows
+        keep their handles and move to their new slots within the reserved panel.
+        """
+        from _noon_host import array_value, noonSpliceCodeLines
+
+        start, stop = _integer("start", start), _integer("stop", stop)
+        if isinstance(replacement, str):
+            raise TypeError("replacement must be a sequence of row strings")
+        rows = list(replacement)
+        if any(not isinstance(row, str) for row in rows):
+            raise TypeError("replacement must be a sequence of row strings")
+        context = _path_authoring_context(self)
+        numbers = getattr(self, "line_numbers", None)
+        change = len(rows) - (stop - start)
+        old_numbers = numbers.submobjects if numbers is not None and change else None
+        edited = engine_call(noonSpliceCodeLines, self._code_handle, start, stop, array_value(rows),
+                             context, operation="Code.splice_lines")
+        try:
+            removed_handles = list(engine_call(edited.removed))
+            inserted_handles = list(engine_call(edited.inserted))
+        finally:
+            edited.free()
+
+        if removed_handles or inserted_handles:
+            _fork_group_wrapper_references(self.code_lines)
+        removed = tuple(self._remove_row_wrapper(handle, context) for handle in removed_handles)
+        inserted = tuple(self._row_wrapper(handle, context) for handle in inserted_handles)
+        known = self.code_lines._semantic_member_wrappers
+        for row in inserted:
+            known[_handle_key(row._semantic_handle)] = row
+
+        changed_numbers = []
+        if old_numbers is not None:
+            _fork_group_wrapper_references(numbers)
+            known_numbers = numbers._semantic_member_wrappers
+            if change < 0:
+                changed_numbers = old_numbers[change:]
+                for row in changed_numbers:
+                    known_numbers.pop(_handle_key(row._semantic_handle))
+            else:
+                family_handle = numbers._semantic_family_handle
+                for index in range(len(old_numbers), len(old_numbers) + change):
+                    handle = engine_call(family_handle.memberMobject, index)
+                    row = self._row_wrapper(handle, context, default_size=self._code_number_size)
+                    known_numbers[_handle_key(handle)] = row
+                    changed_numbers.append(row)
+        scene = next((row._scene for row in removed if row._scene is not None),
+                     self.background.submobjects[0]._scene)
+        if scene is not None:
+            from _manim_scene import _associate_published_wrappers
+            _associate_published_wrappers(scene, (*removed, *inserted, *changed_numbers),
+                                          operation="Code.splice_lines")
+        return removed, inserted
+
+    def _remove_row_wrapper(self, handle, context):
+        row = self.code_lines._semantic_member_wrappers.pop(_handle_key(handle), None)
+        if row is None:
+            return self._row_wrapper(handle, context)
+        row._source = str(engine_call(handle.textSource))
+        return row
+
+    def _row_wrapper(self, handle, context, *, default_size=None):
         row = object.__new__(Text)
-        self._initialize_row(row, handle, engine_call(handle.textSource), context)
+        self._initialize_row(row, handle, engine_call(handle.textSource), context, default_size)
         return row
 
     def _initialize_row(self, wrapper, handle, source, context, default_size=None):

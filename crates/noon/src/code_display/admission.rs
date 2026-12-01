@@ -1,10 +1,10 @@
 use super::*;
 use noon_core::{
-    SemanticCodeLayoutMetrics, SemanticCodeLayoutNodes, SemanticCodeSourceRecipe,
-    SemanticMutationTransaction, SemanticNodeCreation, SemanticObjectRole, SemanticObjectState,
-    SemanticPaint, SemanticStyle, SemanticTransactionCodeLayout, SemanticTransform2_5D,
-    StoredGeometry, StrokeCap, StrokeJoin, StrokeWidthMode, TextResource, TextSourceFill,
-    VectorPath,
+    SemanticCodeGutter, SemanticCodeLayoutMetrics, SemanticCodeLayoutNodes,
+    SemanticCodeSourceRecipe, SemanticMutationTransaction, SemanticNodeCreation,
+    SemanticObjectRole, SemanticObjectState, SemanticPaint, SemanticStyle,
+    SemanticTransactionCodeLayout, SemanticTransform2_5D, StoredGeometry, StrokeCap, StrokeJoin,
+    StrokeWidthMode, TextResource, TextSourceFill, VectorPath,
 };
 
 type TextDependency = (
@@ -78,7 +78,7 @@ pub(super) fn publish(
 pub(super) struct PreparedLine {
     pub(super) dependency: TextDependency,
     pub(super) transform: SemanticTransform2_5D,
-    style: SemanticStyle,
+    pub(super) style: SemanticStyle,
 }
 impl PreparedLine {
     pub(super) fn new(
@@ -115,7 +115,7 @@ impl PreparedLine {
         &self.dependency.1
     }
 
-    fn width(&self) -> f64 {
+    pub(super) fn width(&self) -> f64 {
         self.resource()
             .runs
             .iter()
@@ -206,21 +206,32 @@ impl PreparedCode {
             .into_iter()
             .map(|line| PreparedLine::new(line.source, line.fills, highlighted.foreground, config))
             .collect::<Result<Vec<_>, _>>()?;
+        let line_capacity = options.line_capacity.unwrap_or(lines.len());
+        if line_capacity < lines.len() || line_capacity - lines.len() > 1024 {
+            return Err(invalid(
+                "line_capacity",
+                "must cover the source and reserve at most 1024 extra rows",
+            ));
+        }
         let reserved = options
             .reserved_source
             .as_deref()
             .map(|variant| {
                 let variant = normalize_source(variant, options.tab_width)?;
-                if variant.split('\n').count() != lines.len() {
+                let count = variant.split('\n').count();
+                if options.line_capacity.is_none() && count != lines.len() {
                     return Err(invalid(
                         "reserved_source",
                         "must have the same row count as source",
                     ));
                 }
+                if count > line_capacity {
+                    return Err(invalid("reserved_source", "exceeds line_capacity"));
+                }
                 variant
                     .split('\n')
-                    .zip(source.split('\n'))
-                    .filter(|(candidate, original)| candidate != original)
+                    .zip(source.split('\n').map(Some).chain(std::iter::repeat(None)))
+                    .filter(|(candidate, original)| Some(*candidate) != *original)
                     .map(|(candidate, _)| {
                         PreparedLine::new(
                             candidate.to_owned(),
@@ -240,29 +251,24 @@ impl PreparedCode {
                 .unwrap_or(config.font_size),
             ..config.clone()
         };
+        let number_color = options
+            .line_number_config
+            .color
+            .unwrap_or(highlighted.line_number);
         let mut numbers = options
             .add_line_numbers
             .then(|| {
-                (0..lines.len())
+                (0..line_capacity)
                     .map(|index| {
-                        let number = i64::from(options.line_numbers_from)
-                            + i64::try_from(index)
-                                .map_err(|_| invalid("source", "too many lines"))?;
-                        PreparedLine::new(
-                            format!(
-                                "{number:0width$}",
-                                width =
-                                    options.line_number_config.min_digits + usize::from(number < 0),
-                            ),
-                            Vec::new(),
-                            options
-                                .line_number_config
-                                .color
-                                .unwrap_or(highlighted.line_number),
+                        prepare_number(
+                            index,
+                            options.line_numbers_from,
+                            options.line_number_config.min_digits,
+                            number_color,
                             &number_config,
                         )
                     })
-                    .collect::<Result<Vec<_>, CodeAuthoringError>>()
+                    .collect::<Result<Vec<_>, _>>()
             })
             .transpose()?;
 
@@ -328,12 +334,13 @@ impl PreparedCode {
             min_x = min_x.min(x + left);
             max_x = max_x.max(x + right);
         }
-        let min_y = row_bottom - (lines.len().saturating_sub(1) as f64) * step;
+        let min_y = row_bottom - (line_capacity.saturating_sub(1) as f64) * step;
         let max_y = row_top + if window { 0.3 } else { 0.0 };
         let center_x = (min_x + max_x) * 0.5;
         let center_y = (min_y + max_y) * 0.5;
         let layout_metrics = SemanticCodeLayoutMetrics {
             line_count: lines.len(),
+            line_capacity,
             first_baseline: -center_y,
             baseline_step: step,
             row_bottom,
@@ -358,11 +365,21 @@ impl PreparedCode {
             line_spacing: config.line_spacing,
             disable_ligatures: config.disable_ligatures,
             logical_source_x: gutter - center_x,
+            gutter: options.add_line_numbers.then_some(SemanticCodeGutter {
+                first_number: options.line_numbers_from,
+                min_digits: options.line_number_config.min_digits,
+                font_size: number_config.font_size,
+                color: number_color,
+                right_x: number_width - center_x,
+            }),
             syntax_colors: options.syntax_colors,
             token_colors: options.token_colors,
         });
         for (index, line) in lines.iter_mut().enumerate() {
             line.position(gutter - center_x, -(index as f64) * step - center_y);
+        }
+        if let Some(numbers) = numbers.as_mut() {
+            numbers.truncate(lines.len());
         }
         for (index, number) in numbers.iter_mut().flatten().enumerate() {
             number.position(
@@ -529,4 +546,26 @@ fn panel_dimension(name: &'static str, value: f64) -> Result<f32, CodeAuthoringE
     // Empty, unpadded listings still have a real background path and empty Text
     // line. Avoid injecting a visible placeholder character for this edge case.
     Ok((value as f32).max(f32::EPSILON))
+}
+
+pub(super) fn prepare_number(
+    index: usize,
+    first: i32,
+    min_digits: usize,
+    color: Color,
+    config: &CodeParagraphConfig,
+) -> Result<PreparedLine, CodeAuthoringError> {
+    let number = i64::try_from(index)
+        .ok()
+        .and_then(|index| i64::from(first).checked_add(index))
+        .ok_or_else(|| invalid("source", "too many lines"))?;
+    PreparedLine::new(
+        format!(
+            "{number:0width$}",
+            width = min_digits + usize::from(number < 0)
+        ),
+        Vec::new(),
+        color,
+        config,
+    )
 }

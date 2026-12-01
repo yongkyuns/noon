@@ -86,7 +86,7 @@ start_new_path add_line_to add_cubic_bezier_curve_to close_path set_points_as_co
 line_to quadratic_to cubic_to close
 set_points set_object_opacity family_members_with_points get_subpaths get_arc_length
 point_from_proportion from_string save_state set_color_by_tex tex_string c2p get_area
-highlight_lines get_highlighted_lines replace_line code_lines scale_to_fit_width
+highlight_lines get_highlighted_lines replace_line splice_lines code_lines scale_to_fit_width
 animate id width height radius red green blue append extend insert pop count index get keys values tracker value
 items update union intersection difference join split strip lstrip rstrip lower upper replace bit_length
 startswith endswith encode decode hex fromhex tobytes reverse sort small_discovery

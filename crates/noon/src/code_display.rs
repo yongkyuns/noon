@@ -110,8 +110,12 @@ pub struct CodeOptions {
     pub background: CodeBackground,
     pub background_config: CodeBackgroundConfig,
     pub paragraph_config: CodeParagraphConfig,
-    /// Measure this same-row-count variant to reserve space for later edits.
+    /// Measure a variant to reserve width for later edits. With no explicit
+    /// capacity, this variant must have the same row count as the source.
     pub reserved_source: Option<String>,
+    /// Total row slots to measure, with up to 1024 extra rows. Omit to
+    /// reserve only the initial row count.
+    pub line_capacity: Option<usize>,
     pub syntax_colors: CodeSyntaxColors,
     /// Exact whole identifiers or dotted paths outside comments and strings.
     pub token_colors: BTreeMap<String, Color>,
@@ -130,6 +134,7 @@ impl Default for CodeOptions {
             background_config: CodeBackgroundConfig::default(),
             paragraph_config: CodeParagraphConfig::default(),
             reserved_source: None,
+            line_capacity: None,
             syntax_colors: CodeSyntaxColors::default(),
             token_colors: BTreeMap::new(),
         }
@@ -177,6 +182,10 @@ pub enum CodeAuthoringError {
     },
     UnsupportedLineRegion(&'static str),
     UnsupportedSourceUpdate(&'static str),
+    LineCapacityExceeded {
+        count: usize,
+        capacity: usize,
+    },
     SourceDoesNotFit {
         index: usize,
     },
@@ -199,13 +208,19 @@ impl std::fmt::Display for CodeAuthoringError {
             }
             Self::InvalidLineRange { start, end, count } => write!(
                 f,
-                "Code line range {start}..{end} must be nonempty and within 0..{count}"
+                "Code line range {start}..{end} is invalid for {count} lines"
             ),
             Self::UnsupportedLineRegion(reason) => {
                 write!(f, "Code line region is unavailable: {reason}")
             }
             Self::UnsupportedSourceUpdate(reason) => {
                 write!(f, "Code source update is unavailable: {reason}")
+            }
+            Self::LineCapacityExceeded { count, capacity } => {
+                write!(
+                    f,
+                    "Code edit would need {count} rows; {capacity} are reserved"
+                )
             }
             Self::SourceDoesNotFit { index } => {
                 write!(f, "Code line {index} exceeds its reserved layout")
@@ -248,6 +263,13 @@ pub struct Code {
 pub struct CodeLineReplacement {
     pub previous: Mobject,
     pub current: Mobject,
+}
+
+/// Source rows displaced and added by one splice, in source order.
+#[derive(Clone, Debug)]
+pub struct CodeLineSplice {
+    pub removed: Vec<Mobject>,
+    pub inserted: Vec<Mobject>,
 }
 
 impl Code {
@@ -306,8 +328,7 @@ impl Code {
         };
         let semantic = store.borrow();
         let line_count = validate_text_family(&semantic, lines)?;
-        if line_count == 0
-            || line_count != layout.metrics().line_count
+        if line_count != layout.metrics().line_count
             || numbers
                 .map(|node| validate_text_family(&semantic, node))
                 .transpose()?

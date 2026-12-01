@@ -92,6 +92,16 @@ impl Code {
         {
             return Err(CodeAuthoringError::InvalidStructure);
         }
+        if let Some(numbers) = nodes.line_numbers {
+            if store
+                .semantic_family_checked(numbers)
+                .map_err(AuthoringError::from)?
+                .member_count()
+                != layout.metrics().line_count
+            {
+                return Err(CodeAuthoringError::InvalidStructure);
+            }
+        }
         Ok(layout)
     }
 

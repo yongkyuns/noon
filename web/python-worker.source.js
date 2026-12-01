@@ -484,6 +484,9 @@ async function initializePyodide() {
   self.noonReplaceCodeLine = (code, index, source, context) =>
     context == null ? code.replaceLine(index, source)
       : context.replaceCodeLine(code, index, source);
+  self.noonSpliceCodeLines = (code, start, stop, replacement, context) =>
+    context == null ? code.spliceLines(start, stop, replacement)
+      : context.spliceCodeLines(code, start, stop, replacement);
   self.noonCodeFromFamily = (family) => family.asCode();
   self.noonCodeStylesList = () => noonCodeStylesList();
   self.noonCodeLanguagesList = () => noonCodeLanguagesList();
