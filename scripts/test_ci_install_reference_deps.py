@@ -160,10 +160,9 @@ class PlaywrightDependencyInstallTests(unittest.TestCase):
                               "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n")
             for name in ["ci-install-reference-deps.sh", "ci_reference_apt_sources.py"]:
                 content = Path(__file__).with_name(name).read_text()
-                content = content.replace("/etc/apt/sources.list.d/ubuntu.sources", str(source))
-                # The production path has no spaces; quote the fixture path.
                 if name.endswith(".sh"):
-                    content = content.replace(str(source) + " >", shlex.quote(str(source)) + " >")
+                    content = content.replace("/etc/apt/sources.list.d/ubuntu.sources",
+                                              shlex.quote(str(source)) + " --architecture amd64")
                     if hang:
                         content = content.replace("--kill-after=15s 780s", "--kill-after=1s 0.5s")
                 (scripts / name).write_text(content)
@@ -249,7 +248,8 @@ class PlaywrightDependencyInstallTests(unittest.TestCase):
             self.assertEqual(settings[key], "preserved")
         self.assertFalse(settings.get("parts"))
         self.assertFalse(settings.get("main"))
-        self.assertIn("URIs: https://archive.ubuntu.com/ubuntu/\n", evidence["sources"])
+        archive = Path(evidence["source"]).with_name("archive.mirrors").resolve()
+        self.assertIn("URIs: mirror+" + archive.as_uri() + "\n", evidence["sources"])
         self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n", evidence["sources"])
         self.assertIn("Suites: noble noble-updates\n", evidence["sources"])
 
@@ -352,6 +352,20 @@ class OfficialUbuntuSourcesTests(unittest.TestCase):
         expected = expected.replace("mirror+file:/etc/apt/apt-security-mirrors.txt", "https://security.ubuntu.com/ubuntu/")
         self.assertEqual(result, expected)
         self.assertEqual(self.module.official_sources(result, "amd64"), result)
+
+    def test_x86_fallback_preserves_source_settings_and_prioritizes_the_official_endpoints(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary).resolve()
+            original = self.source()
+            result = self.module.official_sources(original, "amd64", directory)
+            fallback = "https://azure.archive.ubuntu.com/ubuntu/\tpriority:2\n"
+            for name, original_uri in [("archive", "mirror+file:/etc/apt/apt-mirrors.txt"),
+                                       ("security", "mirror+file:/etc/apt/apt-security-mirrors.txt")]:
+                mirror_list = directory / (name + ".mirrors")
+                primary = f"https://{name}.ubuntu.com/ubuntu/\tpriority:1\n"
+                self.assertEqual(mirror_list.read_text(), primary + fallback)
+                original = original.replace(original_uri, "mirror+" + mirror_list.as_uri())
+            self.assertEqual(result, original)
 
     def test_azure_and_duplicate_mirror_uris_use_one_official_endpoint(self):
         source = self.source("http://azure.archive.ubuntu.com/ubuntu/ https://archive.ubuntu.com/ubuntu/")

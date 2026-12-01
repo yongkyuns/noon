@@ -35,14 +35,13 @@ else
   done
 fi
 
-# The hosted image's mirror list may keep a responsive but extremely slow Azure
-# endpoint for the whole download. Use official HTTPS repositories for this
-# invocation, retaining the image's suites, components and signing-key settings.
+# Prefer the official HTTPS repositories and let APT fall back to the Azure
+# mirror if downloads fail. Keep the image's suites, components and signing keys.
 source_dir=$(mktemp -d)
 trap 'rm -rf "$source_dir"' EXIT
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 python3 -S "$script_dir/ci_reference_apt_sources.py" \
-  /etc/apt/sources.list.d/ubuntu.sources > "$source_dir/ubuntu.sources"
+  /etc/apt/sources.list.d/ubuntu.sources --mirror-directory "$source_dir" > "$source_dir/ubuntu.sources"
 chmod 755 "$source_dir"
 chmod 644 "$source_dir/ubuntu.sources"
 

@@ -7,10 +7,21 @@ import shlex
 import subprocess
 
 
-def official_sources(source, architecture):
+def mirror_with_azure_fallback(directory, name, primary):
+    mirror_list = directory / (name + ".mirrors")
+    mirror_list.write_text(primary + "\tpriority:1\n"
+                           "https://azure.archive.ubuntu.com/ubuntu/\tpriority:2\n")
+    mirror_list.chmod(0o644)
+    return "mirror+" + mirror_list.resolve().as_uri()
+
+
+def official_sources(source, architecture, mirror_directory=None):
     if architecture in {"amd64", "i386"}:
         archive = "https://archive.ubuntu.com/ubuntu/"
         security = "https://security.ubuntu.com/ubuntu/"
+        if mirror_directory is not None:
+            archive = mirror_with_azure_fallback(mirror_directory, "archive", archive)
+            security = mirror_with_azure_fallback(mirror_directory, "security", security)
     elif architecture in {"arm64", "armhf", "ppc64el", "riscv64", "s390x"}:
         archive = security = "https://ports.ubuntu.com/ubuntu-ports/"
     else:
@@ -103,6 +114,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--architecture")
+    parser.add_argument("--mirror-directory", type=Path,
+                        help="write local APT mirror lists with an HTTPS fallback")
     parser.add_argument("--playwright-config", action="store_true",
                         help="emit bounded Playwright APT configuration for this generated source")
     arguments = parser.parse_args()
@@ -111,7 +124,7 @@ def main():
         return
     architecture = arguments.architecture or subprocess.check_output(
         ["/usr/bin/dpkg", "--print-architecture"], text=True).strip()
-    print(official_sources(arguments.source.read_text(), architecture), end="")
+    print(official_sources(arguments.source.read_text(), architecture, arguments.mirror_directory), end="")
 
 
 if __name__ == "__main__":
