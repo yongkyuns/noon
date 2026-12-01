@@ -40,7 +40,9 @@ pub(crate) struct PresentationBridge {
     transfer: OutputTransfer,
     scene_format: wgpu::TextureFormat,
     surface_format: wgpu::TextureFormat,
-    motion_blur: Option<PlaybackMotionBlur>,
+    // Allocate the optional shutter separately to keep ordinary renderer
+    // construction within the browser's WASM stack budget.
+    motion_blur: Option<Box<PlaybackMotionBlur>>,
     viewport_size: [u32; 2],
     texture: Option<wgpu::Texture>,
     view: Option<wgpu::TextureView>,
@@ -153,13 +155,13 @@ impl PresentationBridge {
             .as_ref()
             .is_none_or(|blur| blur.size() != self.viewport_size)
         {
-            self.motion_blur = Some(PlaybackMotionBlur::new(
+            self.motion_blur = Some(Box::new(PlaybackMotionBlur::new(
                 device,
                 self.viewport_size,
                 self.scene_format,
                 self.surface_format,
                 self.transfer == OutputTransfer::SrgbStore,
-            ));
+            )));
         }
         if let Some(blur) = &mut self.motion_blur {
             blur.begin_frame(queue, now_ms, authored_time, camera, strength);
