@@ -1,7 +1,7 @@
 use super::wasm::CanonicalAuthoringSceneContext;
 use crate::{
     authoring_error::js_error, WasmAuthoringMobjectHandle, WasmCodeHandle,
-    WasmCodeHighlightOptions, WasmCodeOptions, WasmCodeRowEdit,
+    WasmCodeHighlightOptions, WasmCodeLineSplice, WasmCodeOptions, WasmCodeRowEdit,
 };
 use wasm_bindgen::prelude::*;
 
@@ -39,6 +39,24 @@ impl CanonicalAuthoringSceneContext {
             .map_err(js_error)?
             .replace_code_line(&code.code, index, source)
             .map(WasmCodeRowEdit)
+            .map_err(js_error)
+    }
+
+    #[wasm_bindgen(js_name = spliceCodeLines)]
+    pub fn splice_code_lines(
+        &mut self,
+        code: &WasmCodeHandle,
+        start: f64,
+        stop: f64,
+        replacement: Vec<String>,
+    ) -> Result<WasmCodeLineSplice, JsValue> {
+        let range = noon::integration::code_input::splice_range(start, stop).map_err(js_error)?;
+        let rows = replacement.iter().map(String::as_str).collect::<Vec<_>>();
+        self.inner
+            .local_authoring_scene()
+            .map_err(js_error)?
+            .splice_code_lines(&code.code, range, &rows)
+            .map(WasmCodeLineSplice)
             .map_err(js_error)
     }
 

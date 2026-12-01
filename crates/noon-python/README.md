@@ -104,11 +104,18 @@ Pass `include_line_numbers=True` to extend the rectangle over the gutter.
 See the [animated prefix-sum example](examples/code_line_highlight.py).
 
 Reserve room for a wider replacement with `Code(code_string=..., reserved_source=...)`.
-The variant must have the same number of lines. `previous, current = code.replace_line(index, source)`
+By default the variant must have the same number of lines. `previous, current = code.replace_line(index, source)`
 publishes the replacement in the same row and keeps the previous Text available.
 For a transition, add `previous` to the scene and play `FadeOut(previous)` with
 `Write(current)`. Source outside the reserved extent is rejected before publication.
 See the [running-total edit](examples/code_row_edit.py).
+
+Set `line_capacity` to reserve extra rows. With a capacity, the width sample
+in `reserved_source` can have any row count within that limit.
+`removed, inserted = code.splice_lines(start, stop, replacement)` returns tuples
+of Text objects. Use equal indices to insert or an empty replacement to delete.
+Surviving Text objects move to their new slots and the gutter numbers the active
+rows. The same panel stays in place. See the [animated line splice](examples/code_line_splices.py).
 
 `syntax_colors` overrides theme categories. `token_colors` selects whole identifiers
 or dotted paths outside comments and strings. Use `line_number_config` for gutter

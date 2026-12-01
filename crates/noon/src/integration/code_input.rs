@@ -103,6 +103,10 @@ pub fn line_range(
         ..line_index("highlight stop", stop.unwrap_or(start + 1.0))?)
 }
 
+pub fn splice_range(start: f64, stop: f64) -> Result<std::ops::Range<usize>, AuthoringFailure> {
+    Ok(line_index("splice start", start)?..line_index("splice stop", stop)?)
+}
+
 pub fn line_index(name: &'static str, value: f64) -> Result<usize, AuthoringFailure> {
     if value.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&value) {
         return Err(invalid_option(name, value));

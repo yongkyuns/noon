@@ -9,6 +9,16 @@ use crate::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
+/// Inputs needed to add gutter rows inside an allocated listing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SemanticCodeGutter {
+    pub first_number: i32,
+    pub min_digits: usize,
+    pub font_size: f32,
+    pub color: Color,
+    pub right_x: f64,
+}
+
 /// Immutable authoring inputs for editing an allocated listing. Font bytes are
 /// shared immutable inputs, not a resource handle or another text scene. Current
 /// source remains authoritative on the ordinary text members.
@@ -26,6 +36,7 @@ pub struct SemanticCodeSourceRecipe {
     pub disable_ligatures: bool,
     /// Logical column zero, before glyph ink centering, in the panel frame.
     pub logical_source_x: f64,
+    pub gutter: Option<SemanticCodeGutter>,
     pub syntax_colors: CodeSyntaxColors,
     pub token_colors: BTreeMap<String, Color>,
 }
@@ -40,6 +51,13 @@ impl SemanticCodeSourceRecipe {
             && self.line_spacing.is_finite()
             && self.line_spacing >= -1.0
             && self.logical_source_x.is_finite()
+            && self.gutter.is_none_or(|gutter| {
+                gutter.min_digits <= 32
+                    && gutter.font_size.is_finite()
+                    && gutter.font_size > 0.0
+                    && gutter.right_x.is_finite()
+                    && crate::is_valid_code_color(gutter.color)
+            })
             && self.syntax_colors.is_valid()
             && self.token_colors.iter().all(|(token, color)| {
                 crate::is_valid_code_token_selector(token) && crate::is_valid_code_color(*color)
@@ -82,7 +100,10 @@ impl<N: Copy> SemanticCodeLayoutNodes<N> {
 /// Allocated listing slots, independent of each line's current ink or content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SemanticCodeLayoutMetrics {
+    /// Current source row count, including blank source rows.
     pub line_count: usize,
+    /// Total measured slots available to this listing.
+    pub line_capacity: usize,
     pub first_baseline: f64,
     pub baseline_step: f64,
     pub row_bottom: f64,
@@ -94,7 +115,8 @@ pub struct SemanticCodeLayoutMetrics {
 
 impl SemanticCodeLayoutMetrics {
     pub fn is_valid(&self) -> bool {
-        self.line_count > 0
+        self.line_capacity > 0
+            && self.line_count <= self.line_capacity
             && [
                 self.first_baseline,
                 self.baseline_step,
@@ -108,14 +130,15 @@ impl SemanticCodeLayoutMetrics {
             .all(f64::is_finite)
             && self.baseline_step > 0.0
             && self.row_top > self.row_bottom
-            && (self.baseline_step * self.line_count.saturating_sub(1) as f64
+            && (self.baseline_step * self.line_capacity.saturating_sub(1) as f64
                 + (self.row_top - self.row_bottom))
                 .is_finite()
             && self.gutter_left <= self.body_left
             && self.body_left <= self.body_right
             && (self.body_right - self.gutter_left).is_finite()
             && (self.first_baseline + self.row_top).is_finite()
-            && (self.first_baseline - self.baseline_step * self.line_count.saturating_sub(1) as f64
+            && (self.first_baseline
+                - self.baseline_step * self.line_capacity.saturating_sub(1) as f64
                 + self.row_bottom)
                 .is_finite()
     }
@@ -158,6 +181,11 @@ impl SemanticCodeLayout {
 
     pub const fn metrics(&self) -> &SemanticCodeLayoutMetrics {
         &self.metrics
+    }
+
+    pub fn with_line_count(mut self, line_count: usize) -> Self {
+        self.metrics.line_count = line_count;
+        self
     }
 
     pub const fn panel_geometry(&self) -> GeometryResourceHandle {

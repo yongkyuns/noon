@@ -592,3 +592,110 @@ fn editing_a_multiline_comment_updates_paint_without_reshaping_the_next_row() {
     };
     assert_eq!(glyphs(&before), glyphs(&after));
 }
+
+#[test]
+fn splice_moves_the_suffix_and_keeps_the_panel_and_gutter_slots() {
+    let mut scene = Scene::new();
+    let code = Code::new(
+        &mut scene,
+        "one\nthree",
+        CodeOptions {
+            line_capacity: Some(4),
+            line_numbers_from: 8,
+            reserved_source: Some("one\nnew middle\n\nthree".into()),
+            ..plain()
+        },
+    )
+    .unwrap();
+    let panel = members(code.background())[0].state().unwrap();
+    let previous_numbers = members(code.line_numbers().unwrap());
+    let prefix = code.line(0).unwrap();
+    let prefix_state = prefix.state().unwrap();
+    let suffix = code.line(1).unwrap();
+    let suffix_state = suffix.state().unwrap();
+    let numbers = || {
+        code.line_number_sources()
+            .unwrap()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+
+    let edit = scene
+        .splice_code_lines(&code, 1..1, &["new middle", ""])
+        .unwrap();
+    assert!(edit.removed.is_empty());
+    assert_eq!(sources(&code), ["one", "new middle", "", "three"]);
+    assert_eq!(code.line(1).unwrap().node_id(), edit.inserted[0].node_id());
+    assert_eq!(code.line(2).unwrap().node_id(), edit.inserted[1].node_id());
+    assert_eq!(code.line(3).unwrap().node_id(), suffix.node_id());
+    assert_eq!(suffix.state().unwrap().content, suffix_state.content);
+    close(baseline(&prefix) - baseline(&suffix), 3.0 * 0.375);
+    assert_eq!(numbers(), ["8", "9", "10", "11"]);
+    let active_numbers = members(code.line_numbers().unwrap());
+    for (index, number) in active_numbers.iter().enumerate() {
+        close(baseline(number), baseline(&code.line(index).unwrap()));
+    }
+    for (before, after) in previous_numbers.iter().zip(&active_numbers) {
+        assert_eq!(before.node_id(), after.node_id());
+    }
+
+    let other_family = scene.family(&[(&edit.inserted[0]).into()]).unwrap();
+    let shortened = scene.splice_code_lines(&code, 1..3, &["two"]).unwrap();
+    assert_eq!(sources(&code), ["one", "two", "three"]);
+    assert_eq!(
+        shortened.removed[0].node_id(),
+        members(&other_family)[0].node_id()
+    );
+    assert_eq!(shortened.removed[1].node_id(), edit.inserted[1].node_id());
+    assert_eq!(
+        shortened.inserted[0].node_id(),
+        code.line(1).unwrap().node_id()
+    );
+    scene.splice_code_lines(&code, 1..2, &[]).unwrap();
+    assert_eq!(sources(&code), ["one", "three"]);
+    assert_eq!(numbers(), ["8", "9"]);
+    assert_eq!(prefix.state().unwrap(), prefix_state);
+    let mut restored_suffix = suffix.state().unwrap();
+    close(
+        restored_suffix.transform.translation.y,
+        suffix_state.transform.translation.y,
+    );
+    restored_suffix.transform.translation.y = suffix_state.transform.translation.y;
+    assert_eq!(restored_suffix, suffix_state);
+    assert_eq!(members(code.background())[0].state().unwrap(), panel);
+}
+
+#[test]
+fn splice_rejects_invalid_edits_atomically_and_can_restore_an_empty_listing() {
+    let mut scene = Scene::new();
+    let code = Code::new(&mut scene, "first", plain()).unwrap();
+    let before = (scene.revision(), counts(&scene));
+    assert!(matches!(
+        code.splice_lines(1..1, &["second"]),
+        Err(CodeAuthoringError::LineCapacityExceeded {
+            count: 2,
+            capacity: 1
+        })
+    ));
+    assert!(matches!(
+        code.splice_lines(0..2, &[]),
+        Err(CodeAuthoringError::InvalidLineRange { .. })
+    ));
+    assert!(code.splice_lines(0..1, &["two\nrows"]).is_err());
+    assert!(matches!(
+        code.splice_lines(0..1, &["far too wide"]),
+        Err(CodeAuthoringError::SourceDoesNotFit { .. })
+    ));
+    let noop = code.splice_lines(0..0, &[]).unwrap();
+    assert!(noop.removed.is_empty() && noop.inserted.is_empty());
+    assert_eq!((scene.revision(), counts(&scene)), before);
+
+    code.splice_lines(0..1, &[]).unwrap();
+    let code = Code::from_family(code.family().clone()).unwrap();
+    assert!(sources(&code).is_empty());
+    assert!(code.line_number_sources().unwrap().is_empty());
+    code.splice_lines(0..0, &["first"]).unwrap();
+    assert_eq!(sources(&code), ["first"]);
+    assert_eq!(&*code.line_number_sources().unwrap()[0], "1");
+}

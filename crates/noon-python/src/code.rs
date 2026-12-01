@@ -143,6 +143,13 @@ impl CodeOptions {
         self.0.reserved_source = Some(source);
     }
 
+    #[pyo3(name = "setLineCapacity")]
+    fn set_line_capacity(&mut self, capacity: f64) -> PyResult<()> {
+        self.0.line_capacity =
+            Some(code_input::line_index("line_capacity", capacity).map_err(engine_error)?);
+        Ok(())
+    }
+
     fn free(&self) {}
 }
 
@@ -186,6 +193,32 @@ impl CodeRowEdit {
 }
 
 #[pyclass(unsendable, skip_from_py_object, module = "_noon_native")]
+struct CodeLineSplice(noon::CodeLineSplice);
+
+#[pymethods]
+impl CodeLineSplice {
+    fn removed(&self) -> Vec<crate::mobject::MobjectHandle> {
+        self.0
+            .removed
+            .iter()
+            .cloned()
+            .map(crate::mobject::MobjectHandle::from_semantic_mobject)
+            .collect()
+    }
+
+    fn inserted(&self) -> Vec<crate::mobject::MobjectHandle> {
+        self.0
+            .inserted
+            .iter()
+            .cloned()
+            .map(crate::mobject::MobjectHandle::from_semantic_mobject)
+            .collect()
+    }
+
+    fn free(&self) {}
+}
+
+#[pyclass(unsendable, skip_from_py_object, module = "_noon_native")]
 struct CodeHandle(noon::Code);
 
 #[pymethods]
@@ -219,6 +252,26 @@ impl CodeHandle {
             None => self.0.replace_line(index, source),
         };
         edited.map(CodeRowEdit).map_err(engine_error)
+    }
+
+    #[pyo3(name = "spliceLines", signature = (start, stop, replacement, context))]
+    fn splice_lines(
+        &self,
+        start: f64,
+        stop: f64,
+        replacement: Vec<String>,
+        context: Option<&mut Context>,
+    ) -> PyResult<CodeLineSplice> {
+        let range = code_input::splice_range(start, stop).map_err(engine_error)?;
+        let rows = replacement.iter().map(String::as_str).collect::<Vec<_>>();
+        let edited = match context {
+            Some(context) => {
+                context.available()?;
+                context.scene.splice_code_lines(&self.0, range, &rows)
+            }
+            None => self.0.splice_lines(range, &rows),
+        };
+        edited.map(CodeLineSplice).map_err(engine_error)
     }
 
     fn highlights(&self) -> FamilyHandle {
@@ -316,6 +369,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<CodeOptions>()?;
     module.add_class::<CodeHighlightInput>()?;
     module.add_class::<CodeHandle>()?;
+    module.add_class::<CodeLineSplice>()?;
     module.add_class::<CodeRowEdit>()?;
     module.add_function(wrap_pyfunction!(create_code, module)?)?;
     module.add_function(wrap_pyfunction!(code_from_family, module)?)?;

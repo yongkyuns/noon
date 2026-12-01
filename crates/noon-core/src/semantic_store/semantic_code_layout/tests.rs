@@ -9,6 +9,7 @@ use crate::{
 fn metrics() -> SemanticCodeLayoutMetrics {
     SemanticCodeLayoutMetrics {
         line_count: 3,
+        line_capacity: 3,
         first_baseline: 0.5,
         baseline_step: 0.4,
         row_bottom: -0.1,

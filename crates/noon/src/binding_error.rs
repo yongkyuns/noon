@@ -117,6 +117,7 @@ impl From<crate::CodeAuthoringError> for AuthoringFailure {
             UnsupportedSourceUpdate(_) => {
                 Self::new("unsupported_operation", "code.source_update", error)
             }
+            LineCapacityExceeded { .. } => Self::new("invalid_input", "code.line_capacity", error),
             SourceDoesNotFit { .. } => {
                 Self::new("invalid_input", "code.source_does_not_fit", error)
             }
