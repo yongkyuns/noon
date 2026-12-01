@@ -7,7 +7,7 @@ import shlex
 import subprocess
 
 
-def official_sources(source, architecture):
+def official_sources(source, architecture, mirror_directory=None):
     if architecture in {"amd64", "i386"}:
         archive = "https://archive.ubuntu.com/ubuntu/"
         security = "https://security.ubuntu.com/ubuntu/"
@@ -15,6 +15,22 @@ def official_sources(source, architecture):
         archive = security = "https://ports.ubuntu.com/ubuntu-ports/"
     else:
         raise ValueError("unsupported Ubuntu architecture: " + architecture)
+    mirror_files = {}
+    if mirror_directory is not None:
+        # APT owns per-file failover. Keep the central archive preferred without
+        # making its availability a prerequisite for the existing Azure mirror.
+        for name, primary in dict(archive=archive, security=security).items():
+            if primary in mirror_files:
+                continue
+            path = mirror_directory.resolve() / (name + ".mirrors")
+            candidates = [primary]
+            if architecture in {"amd64", "i386"}:
+                candidates.append("https://azure.archive.ubuntu.com/ubuntu/")
+            mirror_files[primary] = (path, "".join(
+                uri + "\tpriority:" + str(index) + "\n"
+                for index, uri in enumerate(candidates, 1)))
+        archive, security = ("mirror+" + mirror_files[uri][0].as_uri()
+                             for uri in (archive, security))
     known = {
         "mirror+file:/etc/apt/apt-mirrors.txt": archive,
         "mirror+file:/etc/apt/apt-security-mirrors.txt": security,
@@ -54,6 +70,10 @@ def official_sources(source, architecture):
         result.append(line)
     if not replacements:
         raise ValueError("Ubuntu deb822 source has no URI field")
+    # Do not create any files until the complete source has passed validation.
+    for path, contents in mirror_files.values():
+        path.write_text(contents)
+        path.chmod(0o644)
     return "".join(result)
 
 
@@ -103,6 +123,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--architecture")
+    parser.add_argument("--mirror-dir", type=Path,
+                        help="write official HTTPS failover lists in this temporary directory")
     parser.add_argument("--playwright-config", action="store_true",
                         help="emit bounded Playwright APT configuration for this generated source")
     arguments = parser.parse_args()
@@ -111,7 +133,7 @@ def main():
         return
     architecture = arguments.architecture or subprocess.check_output(
         ["/usr/bin/dpkg", "--print-architecture"], text=True).strip()
-    print(official_sources(arguments.source.read_text(), architecture), end="")
+    print(official_sources(arguments.source.read_text(), architecture, arguments.mirror_dir), end="")
 
 
 if __name__ == "__main__":
