@@ -664,12 +664,7 @@ export async function attachSemanticEngine(
       timerAfterMilliseconds: timerAfterMilliseconds ?? null,
     });
   };
-  const observeExecutionWake = (wallTime, force = false) => {
-    if (receiverFailed) return;
-    if ((prepared !== null && !preparedClockAdmitted) || (hasVideo && lastPresentedPublication === null)) {
-      emitExecutionWake("idle", null, force);
-      return;
-    }
+  const readExecutionWake = (wallTime) => {
     const wake = player.executionWake(wallTime);
     const cadence = wake.cadence;
     const timerAfterMilliseconds = wake.timerAfterMilliseconds;
@@ -681,6 +676,15 @@ export async function attachSemanticEngine(
         (!Number.isFinite(timerAfterMilliseconds) || timerAfterMilliseconds < 0)) {
       throw new Error("semantic execution timer wake has an invalid delay");
     }
+    return { cadence, timerAfterMilliseconds };
+  };
+  const observeExecutionWake = (wallTime, force = false) => {
+    if (receiverFailed) return;
+    if ((prepared !== null && !preparedClockAdmitted) || (hasVideo && lastPresentedPublication === null)) {
+      emitExecutionWake("idle", null, force);
+      return;
+    }
+    const { cadence, timerAfterMilliseconds } = readExecutionWake(wallTime);
     emitExecutionWake(cadence, timerAfterMilliseconds, force);
   };
   const observeExternalInteractionWake = (force = false) => {
@@ -1663,8 +1667,14 @@ export async function attachSemanticEngine(
                 const delta = player.tickDeltaTransportJson(sampledAt);
                 observePreparedWaiting("tick", mutationStartedAtEpochMs);
                 sendVideoDemands();
-                const publication = send(delta, null, true);
-                if (wasVideoBuffering && !player.videoBuffering()) {
+                const videoReady = wasVideoBuffering && !player.videoBuffering();
+                const wake = videoReady ? null : readExecutionWake(performance.now());
+                // A held publication may remain visible until a timer or new
+                // input wakes the renderer. Publish that picture sharply.
+                const resetMotion = wake?.cadence !== "animation_frame" &&
+                  (delta != null || executionWakeCadence === "animation_frame");
+                const publication = send(delta, null, true, resetMotion);
+                if (videoReady) {
                   await awaitPresentation(publication);
                   const presentedAt = performance.now();
                   player.acknowledgeVideoPresentation(presentedAt);
@@ -1672,7 +1682,8 @@ export async function attachSemanticEngine(
                 } else if (hasAudio && wasBuffering !== player.preparedBuffering()) {
                   publishBoundedAudioState(sampledAt);
                 }
-                observeExecutionWake(performance.now());
+                if (wake === null) observeExecutionWake(performance.now());
+                else emitExecutionWake(wake.cadence, wake.timerAfterMilliseconds);
                 prepared.wakeSource();
                 requestSourceHandoff();
               }
