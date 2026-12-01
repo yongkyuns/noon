@@ -1622,6 +1622,26 @@ class Scene:
             gain=gain, fade_in=fade_in, fade_out=fade_out,
         )
 
+    def narrate(self, narration: object) -> Any:
+        """Place a prepared narration at the current authored time."""
+        from _noon_audio import narrate
+        return narrate(self, narration)
+
+    def wait_for_narration(self, narration: object) -> Scene:
+        """Advance the authored cursor to the end of the recording."""
+        from _noon_audio import _wait_for_cue
+        return _wait_for_cue(self, narration, "waitForNarration", "Scene.wait_for_narration")
+
+    def wait_for_narration_cue(self, narration: object, name: str) -> Scene:
+        """Advance the authored cursor to the start of a named phrase."""
+        from _noon_audio import _wait_for_cue
+        return _wait_for_cue(self, narration, "waitForNarrationCue", "Scene.wait_for_narration_cue", name)
+
+    def wait_for_narration_cue_end(self, narration: object, name: str) -> Scene:
+        """Advance the authored cursor to the end of a named phrase."""
+        from _noon_audio import _wait_for_cue
+        return _wait_for_cue(self, narration, "waitForNarrationCueEnd", "Scene.wait_for_narration_cue_end", name)
+
     def video(
         self, source: object, *, start_time: float = 0.0, source_start: float = 0.0,
         source_end: float | None = None, height: float = 6.0,
@@ -1887,6 +1907,8 @@ def always_redraw(producer: Callable[[], Mobject]) -> Mobject:
 
 _PUBLIC_EXPORTS = {
     "AudioSource": "_noon_audio",
+    "PreparedNarration": "_noon_audio",
+    "NarrationHandle": "_noon_audio",
     "VideoSource": "_noon_video",
     "AudioClip": "_noon_audio",
     "PlaybackControl": "_noon_audio",

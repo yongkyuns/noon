@@ -90,6 +90,82 @@ mod wasm {
         }
     }
 
+    #[wasm_bindgen]
+    pub struct WasmPreparedNarration(pub(crate) noon::PreparedNarration);
+
+    #[wasm_bindgen]
+    impl WasmPreparedNarration {
+        #[wasm_bindgen(js_name = fromWav)]
+        pub fn from_wav(
+            wav: &[u8],
+            spoken_text: &str,
+            caption_text: &str,
+        ) -> Result<Self, JsValue> {
+            noon::PreparedNarration::from_wav(wav, spoken_text, caption_text, vec![])
+                .map(Self)
+                .map_err(narration_error)
+        }
+
+        #[wasm_bindgen(js_name = fromAudio)]
+        pub fn from_audio(
+            source: &WasmAudioSource,
+            spoken_text: &str,
+            caption_text: &str,
+        ) -> Result<Self, JsValue> {
+            noon::PreparedNarration::new(source.resource.clone(), spoken_text, caption_text, vec![])
+                .map(Self)
+                .map_err(narration_error)
+        }
+
+        #[wasm_bindgen(js_name = withCues)]
+        pub fn with_cues(
+            &self,
+            names: Vec<String>,
+            starts: Vec<f64>,
+            ends: Vec<f64>,
+        ) -> Result<Self, JsValue> {
+            noon::integration::manual_narration_cues(names, starts, ends)
+                .and_then(|cues| self.0.with_cues(cues))
+                .map(Self)
+                .map_err(narration_error)
+        }
+    }
+
+    #[wasm_bindgen]
+    pub struct WasmNarrationHandle(pub(crate) noon::NarrationHandle);
+
+    #[wasm_bindgen]
+    impl WasmNarrationHandle {
+        #[wasm_bindgen(getter, js_name = startTime)]
+        pub fn start_time(&self) -> f64 {
+            self.0.start_time()
+        }
+
+        #[wasm_bindgen(getter, js_name = endTime)]
+        pub fn end_time(&self) -> f64 {
+            self.0.end_time()
+        }
+
+        #[wasm_bindgen(js_name = cueTime)]
+        pub fn cue_time(&self, name: &str) -> Result<f64, JsValue> {
+            self.0.cue_time(name).map_err(narration_error)
+        }
+
+        #[wasm_bindgen(js_name = cueEndTime)]
+        pub fn cue_end_time(&self, name: &str) -> Result<f64, JsValue> {
+            self.0.cue_end_time(name).map_err(narration_error)
+        }
+
+        #[wasm_bindgen(js_name = cueSpan)]
+        pub fn cue_span(&self, from: &str, to: &str) -> Result<f64, JsValue> {
+            self.0.cue_span(from, to).map_err(narration_error)
+        }
+    }
+
+    fn narration_error(error: noon::NarrationError) -> JsValue {
+        js_error(noon::AuthoringError::from(error))
+    }
+
     /// Inert call arguments. Scene::audio validates them against the PCM before
     /// its ordinary atomic semantic transaction admits a clip or resource.
     #[wasm_bindgen]

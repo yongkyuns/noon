@@ -287,6 +287,9 @@ impl From<AuthoringError> for AuthoringFailure {
             AuthoringError::AudioClip(_) => {
                 Self::new("invalid_input", "authoring.audio_clip", message)
             }
+            AuthoringError::Narration(_) => {
+                Self::new("invalid_input", "authoring.narration", message)
+            }
             AuthoringError::EffectParameter(_) => {
                 Self::new("invalid_input", "effect.invalid_parameter", message)
             }

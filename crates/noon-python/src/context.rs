@@ -601,6 +601,18 @@ impl Context {
         }
         target.family.validate().map_err(engine_error)
     }
+    fn require_pre_execution_media_authoring(&self) -> PyResult<()> {
+        self.available()?;
+        if self.has_execution() {
+            return Err(engine_error(AuthoringFailure::new(
+                "unsupported_operation",
+                "authoring.finite_media_after_execution",
+                "audio and playback-control declarations must precede execution",
+            )));
+        }
+        Ok(())
+    }
+
     pub(crate) fn available(&self) -> PyResult<()> {
         self.require_active()?;
         if self.segment.is_some() {
@@ -1379,14 +1391,7 @@ impl Context {
         source: &crate::audio::AudioSource,
         options: &crate::audio::ClipOptions,
     ) -> PyResult<crate::audio::AudioClip> {
-        self.available()?;
-        if self.has_execution() {
-            return Err(engine_error(AuthoringFailure::new(
-                "unsupported_operation",
-                "authoring.finite_media_after_execution",
-                "audio and playback-control declarations must precede execution",
-            )));
-        }
+        self.require_pre_execution_media_authoring()?;
         let node = self
             .scene
             .audio(source.0.clone(), options.0)
@@ -1395,6 +1400,52 @@ impl Context {
             store: Rc::clone(self.scene.integration_store()),
             node,
         })
+    }
+
+    fn narrate(
+        &mut self,
+        source: &crate::audio::NativePreparedNarration,
+    ) -> PyResult<crate::audio::NativeNarrationHandle> {
+        self.require_pre_execution_media_authoring()?;
+        self.scene
+            .narrate(&source.0)
+            .map(crate::audio::NativeNarrationHandle)
+            .map_err(engine_error)
+    }
+
+    #[pyo3(name = "waitForNarration")]
+    fn wait_for_narration(
+        &mut self,
+        narration: &crate::audio::NativeNarrationHandle,
+    ) -> PyResult<()> {
+        self.require_pre_execution_media_authoring()?;
+        self.scene
+            .wait_for_narration(&narration.0)
+            .map_err(engine_error)
+    }
+
+    #[pyo3(name = "waitForNarrationCue")]
+    fn wait_for_narration_cue(
+        &mut self,
+        narration: &crate::audio::NativeNarrationHandle,
+        name: &str,
+    ) -> PyResult<()> {
+        self.require_pre_execution_media_authoring()?;
+        self.scene
+            .wait_for_narration_cue(&narration.0, name)
+            .map_err(engine_error)
+    }
+
+    #[pyo3(name = "waitForNarrationCueEnd")]
+    fn wait_for_narration_cue_end(
+        &mut self,
+        narration: &crate::audio::NativeNarrationHandle,
+        name: &str,
+    ) -> PyResult<()> {
+        self.require_pre_execution_media_authoring()?;
+        self.scene
+            .wait_for_narration_cue_end(&narration.0, name)
+            .map_err(engine_error)
     }
 
     #[cfg(feature = "video-decode")]
