@@ -438,6 +438,7 @@ mod wasm {
                         "spatial": object.spatial,
                         "position": object.position,
                         "visible": object.visible,
+                        "smallTextPx": object.small_text_px,
                         "textCrossesFrame": object.text_crosses_frame,
                         "overlappingText": object.overlapping_text.map(|(id, site)| node(id, site)),
                         "opacity": object.opacity,

@@ -70,6 +70,9 @@ export function installSceneInspection({ button, panel, target, editor, getConte
       ["Position", tuple(data.position)],
       ["Bounds", data.bounds ? data.bounds.map(tuple).join(" to ") : "Unavailable"],
       ["Visibility", data.visible ? "Visible" : "Hidden"],
+      ...(Number.isFinite(data.smallTextPx)
+        ? [["Text size", `About ${data.smallTextPx.toFixed(1)} CSS px in this preview. May be hard to read.`]]
+        : []),
       ...(data.textCrossesFrame ? [["Frame edge", "Text bounds extend past the displayed frame."]] : []),
       ...(data.overlappingText
         ? [["Text overlap", "Bounds overlap another label.", data.overlappingText]]

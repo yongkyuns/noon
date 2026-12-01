@@ -32,6 +32,11 @@ For visible, fully revealed text in 2D, **Frame edge** flags text bounds
 that extend past the displayed frame. Check the paused picture to see which
 letters are cut off, then follow the source link to adjust the label.
 
+**Text size** flags visible plain or markup text whose estimated font height is
+below 12 CSS pixels in the current 2D preview. Select the label again after
+resizing or changing the view to check its new size. Readability also depends
+on the font and contrast.
+
 **Text overlap** shows one other visible label whose bounds intersect yours
 inside the frame and links to its source when available. The inspector searches
 a bounded set of nearby objects. Check the picture to see whether the overlap

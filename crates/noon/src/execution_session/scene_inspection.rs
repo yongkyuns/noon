@@ -1,8 +1,13 @@
 //! Read-only observation of one target in the currently presented execution frame.
 
-use noon_core::{GeometryRef, ObjectId, Rect, SemanticNodeId, SemanticStore, SourceSite, Vec2};
+use noon_core::{
+    GeometryRef, ObjectId, Rect, SemanticNodeId, SemanticStore, SourceSite, TextResourceLookup,
+    TextSourceKind, Vec2,
+};
 
 use super::{ExecutionSession, PlanarPickFrame, PointerFrameSnapshot};
+
+const SMALL_TEXT_PX: f64 = 12.0;
 
 #[derive(Debug)]
 pub struct SceneInspection {
@@ -15,6 +20,7 @@ pub struct SceneInspection {
     pub spatial: bool,
     pub position: [f64; 3],
     pub visible: bool,
+    pub small_text_px: Option<f64>,
     pub text_crosses_frame: bool,
     pub overlapping_text: Option<(SemanticNodeId, Option<SourceSite>)>,
     pub opacity: f32,
@@ -25,6 +31,22 @@ pub struct SceneInspection {
 }
 
 impl ExecutionSession {
+    fn small_text_px(&self, index: usize, world_per_px: f32) -> Option<f64> {
+        let frame = self.frame();
+        let text = self.text_resources().get(frame.text(index)?)?;
+        if !matches!(text.kind, TextSourceKind::Plain | TextSourceKind::Markup) {
+            return None;
+        }
+        // Native text runs share the authored font size. Project the local em
+        // height through the current object transform and the logical viewport.
+        let run = text.runs.first()?;
+        let scale = frame.render_transform(index).scale;
+        let height =
+            (run.transform.xy * f64::from(scale.x)).hypot(run.transform.yy * f64::from(scale.y));
+        let px = run.font_size * height / f64::from(world_per_px);
+        (px > 0.0 && px < SMALL_TEXT_PX).then_some(px)
+    }
+
     /// Observe a current selection. The optional planar pick root must be the
     /// one retained by the host for the same displayed picture.
     pub fn inspect_scene_object(
@@ -48,6 +70,7 @@ impl ExecutionSession {
         });
         let visible = frame.is_drawable(index) && row.style.opacity > 0.0 && row.appearance > 0.0;
         let reveal = frame.reveal(index);
+        let mut small_text_px = None;
         let mut text_crosses_frame = false;
         let mut overlapping_text = None;
         let (position, bounds) = if let Some(world) = world {
@@ -83,6 +106,9 @@ impl ExecutionSession {
                             bounds.max.y.min(viewport.max.y),
                         ),
                     };
+                    if visible_bounds.width() > 0.0 && visible_bounds.height() > 0.0 {
+                        small_text_px = self.small_text_px(index, pixel);
+                    }
                     overlapping_text = planar.and_then(|pick| {
                         pick.find_overlapping(visible_bounds, pixel, |other| {
                             let index = self.runtime.frame_index_for_object(other)?;
@@ -131,6 +157,7 @@ impl ExecutionSession {
             spatial: world.is_some(),
             position,
             visible,
+            small_text_px,
             text_crosses_frame,
             overlapping_text,
             opacity: row.style.opacity * row.appearance,
@@ -191,6 +218,7 @@ mod tests {
         assert_eq!(start.group, Some(group.node_id()));
         assert_eq!(start.source.unwrap().caller_line.unwrap().get(), 10);
         assert!(start.visible);
+        assert!(start.small_text_px.is_none());
         assert!(!start.text_crosses_frame);
         session.seek(1.0).unwrap();
         assert!(session
@@ -206,7 +234,9 @@ mod tests {
     #[test]
     fn text_diagnostics_follow_the_paused_frame_and_its_viewport() {
         let mut scene = Scene::new();
-        let text = scene.text("A label").unwrap();
+        let text = scene
+            .text(crate::Text::new("A label").with_font_size(48.0))
+            .unwrap();
         let other = scene.text("Other label").unwrap();
         scene.shift(&other, Vec2::new(5.5, 0.0)).unwrap();
         scene.add_many(&[(&text).into(), (&other).into()]).unwrap();
@@ -234,34 +264,37 @@ mod tests {
         let object = session
             .interaction_execution_object_id(text.node_id())
             .unwrap();
-        let inspect = |session: &ExecutionSession, width| {
+        let inspect = |session: &ExecutionSession, width, height| {
             let view = session
-                .inspection_pointer_view(1, Vec2::new(width, 450.0))
+                .inspection_pointer_view(1, Vec2::new(width, height))
                 .unwrap();
             let frame = session.capture_pointer_frame(view).unwrap();
             let planar = crate::PlanarPickCache::default().capture(
                 &session.resource_publication(),
                 true,
-                f64::from(view.camera().height) / 450.0,
+                f64::from(view.camera().height) / f64::from(height),
             );
             session
                 .inspect_scene_object(&frame, object, &source, Some(&planar))
                 .unwrap()
         };
-        let first = inspect(&session, 450.0);
+        let first = inspect(&session, 450.0, 450.0);
         assert!(!first.text_crosses_frame);
         assert!(first.overlapping_text.is_none());
+        assert!(first.small_text_px.is_none());
+        let compact = inspect(&session, 160.0, 90.0);
+        assert!((compact.small_text_px.unwrap() - 7.5).abs() < 0.01);
         session.seek(1.0).unwrap();
-        let narrow = inspect(&session, 200.0);
+        let narrow = inspect(&session, 200.0, 450.0);
         assert!(narrow.text_crosses_frame);
         assert!(narrow.overlapping_text.is_none());
-        let wide = inspect(&session, 1000.0);
+        let wide = inspect(&session, 1000.0, 450.0);
         assert!(!wide.text_crosses_frame);
         let (id, site) = wide.overlapping_text.unwrap();
         assert_eq!(id, other.node_id());
         assert_eq!(site.unwrap().line.get(), 12);
         session.seek(0.0).unwrap();
-        let back = inspect(&session, 450.0);
+        let back = inspect(&session, 450.0, 450.0);
         assert!(!back.text_crosses_frame);
         assert!(back.overlapping_text.is_none());
     }

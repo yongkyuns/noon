@@ -155,7 +155,7 @@ try {
       "class MovingLabel(Scene):",
       "    def construct(self):",
       '        label = Text("A moving label", font_size=54)',
-      '        anchor = Text("Anchor", font_size=34, color=YELLOW).move_to((5.7, 0, 0))',
+      '        anchor = Text("Anchor", font_size=26, color=YELLOW).move_to((5.7, 0, 0))',
       "        self.add(anchor)",
       "        self.add(label)",
       "        self.play(label.animate.shift(12 * RIGHT), run_time=2, rate_func=linear)",
@@ -191,8 +191,29 @@ try {
   await sourceLine.waitFor();
   assert.equal(await clipping.count(), 0);
   assert.equal(await overlap.count(), 0);
-  assert.deepEqual(errors, []);
   console.log("The inspector flagged clipping and linked the overlapping label, then cleared both after scrubbing back.");
+
+  const anchorLine = inspector.getByRole("button", { name: "Line 5", exact: true });
+  const smallText = inspector.getByText(/CSS px in this preview\. May be hard to read/);
+  async function selectAnchor() {
+    const current = await inspectTarget.boundingBox();
+    await inspectTarget.click({ position: { x: current.width * 0.9, y: current.height / 2 } });
+    await anchorLine.waitFor();
+  }
+  await selectAnchor();
+  await smallText.waitFor();
+  await page.screenshot({ path: path.join(output, "small-text.png") });
+  const viewRevision = await page.evaluate(async () =>
+    (await window.__noonExampleGallery.executionState()).presentationReceipt.viewRevision);
+  await page.locator("#preview-fullscreen").click();
+  await page.waitForFunction(async revision => document.fullscreenElement === document.querySelector(".preview-pane") &&
+    (await window.__noonExampleGallery.executionState()).presentationReceipt?.viewRevision > revision, viewRevision);
+  await smallText.waitFor({ state: "hidden" });
+  await selectAnchor();
+  assert.equal(await smallText.count(), 0);
+  await page.screenshot({ path: path.join(output, "small-text-fullscreen.png") });
+  assert.deepEqual(errors, []);
+  console.log("The same paused label was flagged in the smaller preview and passed in fullscreen.");
 } finally {
   await browser?.close();
   await server.close();
