@@ -1521,15 +1521,17 @@ class MaskedBands(Scene):
         self.assertTrue(source_is_scene_only('from noon import Code as Display\n'
             'display = Display(code_string="print(1)", language="python")\n'))
 
-    def test_code_focus_keeps_in_memory_scene_admitted(self):
+    def test_code_focus_and_replacement_keep_in_memory_scene_admitted(self):
         self.assertTrue(source_is_scene_only('''from noon import *
 class Example(Scene):
     def construct(self):
-        code = Code(code_string="x = 1")
+        code = Code(code_string="x = 1", reserved_source="x = 100")
         focus = code.highlight_lines(0)
         self.add(code)
         self.wait(0.1)
-        self.play(Transform(focus, code.get_highlighted_lines(0)))
+        previous, current = code.replace_line(0, "x = 100")
+        self.add(previous)
+        self.play(Transform(focus, code.get_highlighted_lines(0)), FadeOut(previous), Write(current))
 '''))
 
     def test_compound_suite_imports_keep_observed_execution(self):
