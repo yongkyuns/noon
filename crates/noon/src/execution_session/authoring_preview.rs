@@ -92,6 +92,33 @@ impl SceneExecution {
         })
     }
 
+    /// Preview the attached drawing's authored animation declarations and return its duration.
+    /// A static drawing returns `None`. Detached targets can remain in undo history.
+    pub fn begin_drawing_preview(&mut self) -> Result<Option<f64>, AuthoringPreviewError> {
+        if self.scene().time() != 0.0 {
+            return Err(AuthoringPreviewError::UnsupportedExecution);
+        }
+        self.with_store_and_session(|store, session| {
+            let animations = store
+                .animation_declarations()
+                .filter(|(_, state)| {
+                    state
+                        .intent()
+                        .target()
+                        .is_none_or(|target| session.reachability.is_reachable(target))
+                })
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>();
+            let has_tracks = !animations.is_empty();
+            session.begin_authoring_preview(store, animations)?;
+            Ok(has_tracks.then(|| {
+                session
+                    .finite_timeline_end_time()
+                    .expect("admitted drawing has a finite preview duration")
+            }))
+        })
+    }
+
     /// Sample a finite preview at the requested authored time, independent of
     /// the platform clock and sequential source completion.
     pub fn seek_authoring_preview(
@@ -259,6 +286,9 @@ impl ExecutionSession {
             || !self.runtime.can_sample_authoring_timeline()
         {
             return Err(AuthoringPreviewError::UnsupportedExecution);
+        }
+        if animations.is_empty() {
+            return Ok(());
         }
         let mut patches = Vec::with_capacity(animations.len());
         let mut tracks = BTreeMap::new();

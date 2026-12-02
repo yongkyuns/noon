@@ -14,11 +14,11 @@ pub fn preview() -> Result<SceneExecution, Box<dyn std::error::Error>> {
     let (mut scene, [input, output, label]) = diagram()?;
     let intro = TrackTiming::new(0.0, 0.75, RateFunction::Linear);
     let movement = TrackTiming::new(0.75, 1.25, RateFunction::Smooth);
-    let reveal = scene.declare_reveal(&input, intro)?;
-    let card_move = scene.declare_move(&output, (2.4, 0.0), (2.4, 1.5), movement)?;
-    let label_move = scene.declare_move(&label, (2.4, 0.0), (2.4, 1.5), movement)?;
+    scene.declare_reveal(&input, intro)?;
+    scene.declare_move(&output, (2.4, 0.0), (2.4, 1.5), movement)?;
+    scene.declare_move(&label, (2.4, 0.0), (2.4, 1.5), movement)?;
     let mut execution = scene.into_execution()?;
-    execution.begin_authoring_preview(&[&reveal, &card_move, &label_move])?;
+    execution.begin_drawing_preview()?;
     Ok(execution)
 }
 

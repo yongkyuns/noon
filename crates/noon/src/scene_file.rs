@@ -317,17 +317,15 @@ impl Scene {
         }
         let targets = roots.iter().map(RestoredMember::target).collect::<Vec<_>>();
         scene.add_many(&targets)?;
-        let tracks = file
-            .tracks
-            .into_iter()
-            .map(|track| track.declare(&mut scene, &objects))
-            .collect::<Result<Vec<_>, _>>()?;
+        for track in file.tracks {
+            track.declare(&mut scene, &objects)?;
+        }
         let mut execution = scene.into_execution().map_err(SceneFileError::Execution)?;
-        if !tracks.is_empty() {
-            let tracks = tracks.iter().collect::<Vec<_>>();
-            execution
-                .begin_authoring_preview(&tracks)
-                .map_err(SceneFileError::Preview)?;
+        if execution
+            .begin_drawing_preview()
+            .map_err(SceneFileError::Preview)?
+            .is_some()
+        {
             execution
                 .show_authoring_layout()
                 .map_err(SceneFileError::Preview)?;
@@ -1050,18 +1048,7 @@ mod tests {
         };
         let shaft = connection(reopened.scene());
         let before = reopened.scene().effective_line_endpoints(&shaft).unwrap();
-        let tracks: Vec<_> = reopened
-            .scene()
-            .integration_store()
-            .borrow()
-            .animation_declarations()
-            .map(|(node, _)| {
-                DeclaredAnimation::new(reopened.scene().integration_store().clone(), node)
-            })
-            .collect();
-        reopened
-            .begin_authoring_preview(&tracks.iter().collect::<Vec<_>>())
-            .unwrap();
+        assert_eq!(reopened.begin_drawing_preview().unwrap(), Some(2.0));
         reopened.seek_authoring_preview(1.5).unwrap();
         let after = reopened.scene().effective_line_endpoints(&shaft).unwrap();
         let expected = source
@@ -1244,8 +1231,11 @@ mod tests {
         let node = reopened.scene().root_member_ids().unwrap()[0];
         let circle =
             Mobject::from_node(reopened.scene().integration_store().clone(), node).unwrap();
-        let tracks = reopened.scene().planar_tracks(&circle).unwrap();
-        reopened.begin_authoring_preview(&[&tracks[0]]).unwrap();
+        reopened
+            .live()
+            .set_translation_drag_targets([&circle])
+            .unwrap();
+        assert_eq!(reopened.begin_drawing_preview().unwrap(), Some(2.0));
         let saved_sample = reopened.seek_authoring_preview(1.0).unwrap().objects[0].transform;
         let fraction = RateFunction::EaseInSine.evaluate(0.5);
         assert_eq!(saved_sample.translation, Vec2::new(6.0, 2.0) * fraction);
@@ -1261,11 +1251,13 @@ mod tests {
             .detach_root_member((&circle).into())
             .unwrap()
             .unwrap();
+        assert_eq!(reopened.begin_drawing_preview().unwrap(), None);
         let empty = reopened.scene().encode_authoring_file().unwrap();
         let empty = Scene::decode_authoring_file(&empty).unwrap();
         assert!(empty.scene().root_member_ids().unwrap().is_empty());
         removal.reverse(reopened.scene_mut()).unwrap();
         assert_eq!(reopened.scene().encode_authoring_file().unwrap(), bytes);
+        assert_eq!(reopened.begin_drawing_preview().unwrap(), Some(2.0));
     }
 
     #[cfg(all(feature = "native-text", feature = "bundled-fonts"))]
@@ -1295,6 +1287,13 @@ mod tests {
         let restored =
             Mobject::from_node(reopened.scene().integration_store().clone(), node).unwrap();
         assert_eq!(restored.text_source().unwrap().as_ref(), "Request \n日本");
+        let store = reopened.scene().integration_store().borrow();
+        let original = store.semantic_object_state_checked(node).unwrap();
+        let cloned = store.clone();
+        let cloned = cloned.semantic_object_state_checked(node).unwrap();
+        assert!(cloned.authored_text().is_some());
+        assert_eq!(cloned.authored_text(), original.authored_text());
+        assert_ne!(cloned.content.text(), original.content.text());
         assert_eq!(
             restored.layout_bounds().unwrap(),
             label.layout_bounds().unwrap()
@@ -1376,5 +1375,12 @@ mod tests {
             scene.to_authoring_python(),
             Err(SceneFileError::Unsupported(_))
         ));
+        let mut execution = scene.into_execution().unwrap();
+        let before = execution.session().publication_context();
+        assert!(matches!(
+            execution.begin_drawing_preview(),
+            Err(AuthoringPreviewError::UnsupportedTrack)
+        ));
+        assert_eq!(execution.session().publication_context(), before);
     }
 }

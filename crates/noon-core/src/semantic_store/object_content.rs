@@ -1119,6 +1119,20 @@ impl SemanticObjectState {
         self.authored_text = Some(Arc::new((resource, input)));
     }
 
+    pub(crate) fn remap_authored_text_resource(
+        &mut self,
+        previous: TextResourceHandle,
+        current: TextResourceHandle,
+    ) {
+        if let Some(authored) = self
+            .authored_text
+            .as_mut()
+            .filter(|entry| entry.0 == previous)
+        {
+            Arc::make_mut(authored).0 = current;
+        }
+    }
+
     pub fn authored_text(&self) -> Option<&SemanticAuthoredText> {
         let (handle, input) = self.authored_text.as_deref()?;
         (self.content.text() == Some(*handle)).then_some(input)

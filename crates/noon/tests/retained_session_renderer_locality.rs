@@ -126,7 +126,7 @@ fn one_typed_session_edit_stays_local_through_retained_upload() {
         .scene_mut()
         .declare_move(mover, (start.x, start.y), (3.0, 0.0), timing)
         .unwrap();
-    session.begin_authoring_preview(&[&movement]).unwrap();
+    assert_eq!(session.begin_drawing_preview().unwrap(), Some(1.0));
     session.seek_authoring_preview(0.75).unwrap();
     verify_local_upload(session.session_mut().take_renderer_publication());
 

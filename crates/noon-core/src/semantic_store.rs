@@ -887,6 +887,8 @@ pub struct SemanticStore {
     partial_opacity_families: usize,
     explicit_family_opacity_targets: usize,
     appearance_target_animations: usize,
+    // Derived membership for animation discovery without scanning static nodes.
+    animation_nodes: BTreeSet<SemanticNodeId>,
     audio_clip_nodes: usize,
     scene_head: Option<SemanticNodeId>,
     scene_tail: Option<SemanticNodeId>,
@@ -959,7 +961,10 @@ impl Clone for SemanticStore {
                         crate::SemanticObjectContent::Text(handle)
                             if self.text_resources.get(*handle).is_some() =>
                         {
+                            let previous = *handle;
                             handle.arena = text_namespace;
+                            let current = *handle;
+                            state.remap_authored_text_resource(previous, current);
                         }
                         crate::SemanticObjectContent::Image(content)
                             if self
@@ -1031,6 +1036,7 @@ impl Clone for SemanticStore {
             partial_opacity_families: self.partial_opacity_families,
             explicit_family_opacity_targets: self.explicit_family_opacity_targets,
             appearance_target_animations: self.appearance_target_animations,
+            animation_nodes: self.animation_nodes.clone(),
             audio_clip_nodes: self.audio_clip_nodes,
             scene_head: self.scene_head,
             scene_tail: self.scene_tail,
@@ -1094,16 +1100,15 @@ impl SemanticStore {
         self.next_insertion_order = next;
     }
 
-    /// Iterate the arena's live animation declarations at an explicit file boundary.
+    /// Iterate live authored animation declarations in semantic slot order.
     pub fn animation_declarations(
         &self,
     ) -> impl Iterator<Item = (SemanticNodeId, &SemanticAnimationState)> {
-        self.slots.iter().filter_map(|slot| {
-            let node = slot.node.as_ref()?;
-            match node.kind() {
-                SemanticNodeKind::Animation(state) => Some((node.id(), state)),
-                _ => None,
-            }
+        self.animation_nodes.iter().map(|&id| {
+            let state = self
+                .semantic_animation_state(id)
+                .expect("indexed animation is live");
+            (id, state)
         })
     }
 
@@ -1324,6 +1329,7 @@ impl SemanticStore {
             self.retain_semantic_image_resource(handle);
         }
         let id = self.insert_kind(SemanticNodeKind::Animation(state));
+        self.animation_nodes.insert(id);
         self.register_semantic_references_for_owner(id);
         id
     }
@@ -2083,6 +2089,7 @@ impl SemanticStore {
         self.table_layouts.remove(&id);
 
         if let SemanticNodeKind::Animation(state) = node.kind() {
+            self.animation_nodes.remove(&id);
             for handle in state.image_resources() {
                 self.release_semantic_image_resource(handle);
             }
