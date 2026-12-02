@@ -216,9 +216,10 @@ fn inactive_family_aliases_do_not_prevent_removed_leaf_create() {
     let semantics = std::rc::Rc::clone(scene.integration_store());
     let mut running = scene.into_execution().unwrap();
     let before = running.session().publication_context();
+    // A mounted reveal must preserve existing membership.
     assert!(running
         .live()
-        .declare_and_activate_create(&circle, AnimationOptions::new())
+        .declare_and_activate_create(&circle, AnimationOptions::new().remover(true))
         .is_err());
     assert_eq!(running.session().publication_context(), before);
     running.scene_mut().remove(&circle).unwrap();
