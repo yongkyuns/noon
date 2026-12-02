@@ -450,7 +450,7 @@ impl Editor {
 
     fn source(&mut self, ui: &mut egui::Ui) {
         if self.python.is_none() {
-            match self.document.python() {
+            match self.document.execution.scene().to_authoring_python() {
                 Ok(python) => self.python = Some(python),
                 Err(error) => {
                     ui.label(error.to_string());
@@ -789,7 +789,7 @@ impl Editor {
         self.properties_open = properties_open;
 
         let mut source_open = self.source_open;
-        egui::Window::new("Source")
+        egui::Window::new("Generated Python")
             .open(&mut source_open)
             .anchor(Align2::LEFT_BOTTOM, egui::vec2(14.0, -14.0))
             .collapsible(false)

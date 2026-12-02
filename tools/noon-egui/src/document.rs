@@ -1,9 +1,9 @@
-use std::{error::Error, fmt::Write as _};
+use std::error::Error;
 
 use noon::{
     ManimGeometryOptions, Mobject, Scene, SceneEditError, SceneEditReceipt, SceneExecution,
 };
-use noon_core::{Color, SemanticNodeId, SemanticPaint, StoredGeometry, Vec2};
+use noon_core::{Color, SemanticNodeId, Vec2};
 
 const STROKE: Color = Color::from_hex(0xA9BAFF);
 const FILL_OPACITY: f64 = 0.38;
@@ -182,82 +182,7 @@ impl Document {
         };
         Ok(Some(entry.kind))
     }
-
-    pub fn python(&self) -> Result<String, noon::AuthoringError> {
-        let mut source = String::from(
-            "from noon import Rectangle, Scene\nfrom noon import SketchStroke, color_from_hex\n\n\n\
-             class Diagram(Scene):\n    def construct(self):\n",
-        );
-        for (index, rectangle) in self.rectangles()?.into_iter().enumerate() {
-            let state = rectangle.state()?;
-            let Some(StoredGeometry::Rectangle { size }) = state.content.geometry() else {
-                unreachable!("the editor creates only rectangles");
-            };
-            let position = state.transform.translation;
-            let style = state.style;
-            let (Some(SemanticPaint::Solid(fill)), Some(SemanticPaint::Solid(stroke))) =
-                (style.fill, style.stroke)
-            else {
-                unreachable!("the editor uses only solid fill and stroke colors");
-            };
-            let name = format!("rectangle_{}", index + 1);
-            let stroke = if let Some(sketch) = style.sketch_stroke {
-                format!(
-                    "stroke=SketchStroke(\n                {},\n                roughness={}, seed={},\n            )",
-                    python_color(stroke),
-                    number(sketch.roughness().into()),
-                    sketch.seed(),
-                )
-            } else {
-                format!("stroke_color={}", python_color(stroke))
-            };
-            writeln!(
-                source,
-                concat!(
-                    "        {name} = Rectangle(\n",
-                    "            width={}, height={},\n",
-                    "            fill_color={},\n",
-                    "            fill_opacity={},\n",
-                    "            {stroke},\n",
-                    "            stroke_width={},\n",
-                    "        ).move_to(({}, {}, 0))\n",
-                    "        self.add({name})\n",
-                ),
-                number(size.x.into()),
-                number(size.y.into()),
-                python_color(fill),
-                number(style.fill_opacity),
-                number(style.stroke_width * 100.0),
-                number(position.x),
-                number(position.y),
-                name = name,
-                stroke = stroke,
-            )
-            .unwrap();
-        }
-        source.push_str("        self.wait(1)\n");
-        Ok(source)
-    }
 }
-
-fn python_color(color: Color) -> String {
-    let byte = |channel: f32| (channel * 255.0).round() as u8;
-    format!(
-        "color_from_hex(0x{:02X}{:02X}{:02X})",
-        byte(color.red),
-        byte(color.green),
-        byte(color.blue)
-    )
-}
-
-fn number(value: f64) -> String {
-    let rounded = format!("{value:.5}");
-    rounded
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,12 +209,13 @@ mod tests {
             .set_translation(&rectangle, 2.0, 1.0)
             .unwrap();
         document.set_fill(&rectangle, Color::TEAL).unwrap();
-        let source = document.python().unwrap();
-        assert!(source.contains("width=3, height=2"));
-        assert!(source.contains(".move_to((2, 1, 0))"));
-        assert!(source.contains("fill_color=color_from_hex(0x5CD0B3)"));
-        assert!(source.contains("stroke=SketchStroke(\n                color_from_hex(0xA9BAFF),"));
-        assert!(source.contains("roughness=1.2, seed=17,"));
+        let scene = document.execution.scene();
+        let source = scene.to_authoring_python().unwrap();
+        assert!(source.contains("Rectangle(width=3, height=2"));
+        assert!(source.contains("position=(2, 1)"));
+        assert!(source.contains("stroke=SketchStroke("));
+        assert!(source.contains("roughness=1.2, seed=17)"));
+        assert!(source.contains("self.add(object_1)"));
         assert_eq!(
             document
                 .execution
@@ -307,7 +233,12 @@ mod tests {
             1
         );
         document.remove(&rectangle).unwrap();
-        assert!(!document.python().unwrap().contains("self.add"));
+        assert!(!document
+            .execution
+            .scene()
+            .to_authoring_python()
+            .unwrap()
+            .contains("self.add"));
     }
 
     #[test]

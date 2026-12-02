@@ -268,8 +268,11 @@ async function accessibilitySmoke() {
     const file = await download;
     assert.equal(file.suggestedFilename(), "練習.py", "the accessible form did not reach the editor's real IME field");
     const python = await readFile(await file.path(), "utf8");
-    assert.match(python, /self\.add\(rectangle_1\)/);
-    assert.match(python, /color_from_hex\(0x58CCB5\)/, "the accessible fill action did not update the rectangle");
+    assert.match(python, /self\.add\(object_1\)/);
+    const fillColor = python.match(/fill=Color\(([^)]+)\)/)?.[1].split(", ").map(Number);
+    assert.equal(fillColor?.length, 3, "the shared exporter did not emit a solid fill");
+    assert.deepEqual(fillColor.map((channel) => Math.round(channel * 255)), [0x58, 0xCC, 0xB5],
+      "the accessible fill action did not update the rectangle");
   } finally {
     await page.close();
   }
