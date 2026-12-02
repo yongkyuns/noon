@@ -1,6 +1,7 @@
 use eframe::egui::{
     self, Align2, Button, Color32, Key, PointerButton, Pos2, Rect, Stroke, StrokeKind,
 };
+use eframe::emath::GuiRounding;
 use noon::{EffectiveMobjectLayout, Mobject};
 use noon_core::{
     Color, NativePointerCancellation, SemanticPaint, StoredGeometry, Vec2, DEFAULT_FRAME_HEIGHT,
@@ -133,6 +134,16 @@ pub(crate) struct Editor {
 }
 
 impl Editor {
+    fn canvas_id() -> egui::Id {
+        egui::Id::unique("Sketch canvas input")
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn canvas_has_pointer_capture(ctx: &egui::Context) -> bool {
+        ctx.read_response(Self::canvas_id())
+            .is_some_and(|response| response.is_pointer_button_down_on())
+    }
+
     pub(crate) fn new(
         cc: &eframe::CreationContext<'_>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
@@ -1257,8 +1268,13 @@ impl Editor {
         if rect.width().min(rect.height()) < 4.0 {
             return;
         }
+        ui.advance_cursor_after_rect(rect);
         let response = ui
-            .allocate_rect(rect, egui::Sense::click_and_drag())
+            .interact(
+                rect.round_ui(),
+                Self::canvas_id(),
+                egui::Sense::click_and_drag(),
+            )
             .on_hover_cursor(if matches!(self.gesture, Some(Gesture::Pan { .. })) {
                 egui::CursorIcon::Grabbing
             } else if self.motion.endpoint.is_some() {

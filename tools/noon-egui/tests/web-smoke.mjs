@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { PNG } from "pngjs";
 
 import { serveRepository } from "../../../scripts/browser-test-server.mjs";
@@ -12,6 +12,7 @@ const webRoot = resolve(process.env.NOON_SKETCH_WEB_ROOT ?? fileURLToPath(new UR
 const server = await serveRepository(webRoot, 0);
 let browser;
 const equations = process.env.NOON_SKETCH_EQUATIONS === "1";
+const useWebKit = process.env.NOON_SKETCH_BROWSER === "webkit";
 
 async function openSketch(viewport, { hasTouch = false, colorScheme = "light", acceptDownloads = true } = {}) {
   const page = await browser.newPage({
@@ -25,6 +26,11 @@ async function openSketch(viewport, { hasTouch = false, colorScheme = "light", a
   await page.goto(`${server.baseUrl}/index.html`);
   await page.locator("#startup[hidden]").waitFor({ state: "attached" });
   await expectViewport(page, viewport);
+  const center = Math.floor(viewport.height / 2);
+  await expectFrame(page, {
+    x: Math.floor(viewport.width / 2), y: center, width: 1, height: viewport.height - center - 6,
+  }, frame => pixel(frame, 0, 0) !== pixel(frame, 0, frame.height - 1),
+    "Noon Sketch initialized but did not paint its artboard");
   return page;
 }
 
@@ -41,6 +47,14 @@ async function expectViewport(page, { width, height }) {
 const browserErrors = [];
 
 async function capture(page, clip) {
+  if (useWebKit && clip) {
+    // Crop the presented frame locally so WebKit does not capture the
+    // WebGPU surface through a separate clipped screenshot path.
+    const full = PNG.sync.read(await page.screenshot({ scale: "css" }));
+    const region = new PNG({ width: clip.width, height: clip.height });
+    PNG.bitblt(full, region, clip.x, clip.y, clip.width, clip.height, 0, 0);
+    return region;
+  }
   return PNG.sync.read(await page.screenshot({ scale: "css", clip }));
 }
 
@@ -148,11 +162,13 @@ async function panelSmoke() {
   const view = { x: 656, y: 44 };
   const original = (image) => pixel(image, 118, 75);
   const destination = (image) => pixel(image, 292, 92);
-  const toggleView = async (y) => {
-    const closed = await capture(page, menu);
+  const toggleView = async (closed, label, y) => {
+    const item = page.locator("#sketch").getByText(label, { exact: true }).and(page.locator(":enabled"));
     await page.mouse.click(view.x, view.y);
+    await item.waitFor({ state: "attached" });
     await expectFrame(page, menu, (frame) => !frame.data.equals(closed.data), "View did not open");
     await page.mouse.click(view.x + 12, y);
+    await item.waitFor({ state: "detached" });
     await expectFrame(page, menu, (frame) => frame.data.equals(closed.data), "View did not close");
   };
 
@@ -170,19 +186,24 @@ async function panelSmoke() {
     await page.mouse.move(450, 325);
     await page.mouse.down();
     await page.mouse.move(572, 350, { steps: 4 });
-    const panned = await expectFrame(page, clip, (frame) => destination(frame) === fill && original(frame) === original(empty),
+    const atDestination = (frame) => destination(frame) === fill && original(frame) === original(empty);
+    await expectFrame(page, clip, atDestination,
       "Space-drag did not pan the selected object");
     await page.mouse.up();
     await page.keyboard.up("Space");
+    const panned = await expectFrame(page, clip, atDestination, "the final pan did not paint");
 
     const panelClosed = await capture(page, panel);
-    await toggleView(189); // Properties
-    const panelOpen = await expectFrame(page, panel, (frame) => !frame.data.equals(panelClosed.data), "Properties did not open");
-    assert.ok((await capture(page, clip)).data.equals(panned.data), "opening Properties changed the canvas");
-    await toggleView(90); // Focus canvas
+    const menuClosed = await capture(page, menu);
+    await toggleView(menuClosed, "Properties", 189);
+    // Sample the opaque Material surface before keeping a pixel-exact reference.
+    const panelOpen = await expectFrame(page, panel, (frame) => pixel(frame, 218, 102) === 0xf3edf7ff,
+      "Properties did not finish opening");
+    await expectFrame(page, clip, (frame) => frame.data.equals(panned.data), "opening Properties changed the canvas");
+    await toggleView(menuClosed, "Focus canvas", 90);
     await expectFrame(page, panel, (frame) => frame.data.equals(panelClosed.data), "Focus canvas did not hide Properties");
-    assert.ok((await capture(page, clip)).data.equals(panned.data), "Focus canvas changed the canvas");
-    await toggleView(90);
+    await expectFrame(page, clip, (frame) => frame.data.equals(panned.data), "Focus canvas changed the canvas");
+    await toggleView(menuClosed, "Focus canvas", 90);
     await expectFrame(page, panel, (frame) => frame.data.equals(panelOpen.data), "leaving Focus canvas did not restore Properties");
 
     await page.mouse.click(1055, 677); // Fit frame
@@ -367,8 +388,8 @@ async function accessibilitySmoke() {
   }
 }
 
-async function recoverySmoke() {
-  const page = await openSketch({ width: 1100, height: 720 }, { acceptDownloads: false });
+async function recoverySmoke({ hasTouch = false } = {}) {
+  const page = await openSketch({ width: 1100, height: 720 }, { hasTouch, acceptDownloads: false });
   const clip = { x: 300, y: 240, width: 360, height: 220 };
   const original = (frame) => pixel(frame, 118, 75);
   const destination = (frame) => pixel(frame, 292, 92);
@@ -383,12 +404,36 @@ async function recoverySmoke() {
     const empty = await capture(page, clip);
     const blank = original(empty);
     await page.mouse.move(360, 280);
-    await page.mouse.down();
-    await page.mouse.move(535, 388, { steps: 4 });
-    await expectFrame(page, clip, frame => !frame.data.equals(empty.data), "the drawing preview did not paint");
-    await page.mouse.up();
+    // Deliver travel and release before the browser can run an animation frame.
+    await page.locator("#sketch").evaluate((canvas, touch) => {
+      const start = { clientX: 360, clientY: 280 };
+      const end = { clientX: 535, clientY: 388 };
+      if (touch) {
+        const initial = new Touch({ ...start, identifier: 1, target: canvas });
+        const final = new Touch({ ...end, identifier: 1, target: canvas });
+        for (const [type, active, changed] of [
+          ["touchstart", [initial], [initial]],
+          ["touchmove", [final], [final]],
+          ["touchend", [], [final]],
+        ]) {
+          canvas.dispatchEvent(new TouchEvent(type, {
+            bubbles: true, cancelable: true, touches: active, targetTouches: active, changedTouches: changed,
+          }));
+        }
+      } else {
+        canvas.dispatchEvent(new PointerEvent("pointerdown", { ...start, bubbles: true, buttons: 1, pointerType: "mouse" }));
+        canvas.dispatchEvent(new MouseEvent("mousemove", { ...end, bubbles: true, buttons: 1 }));
+        canvas.dispatchEvent(new PointerEvent("pointerup", { ...end, bubbles: true, pointerType: "mouse" }));
+        canvas.dispatchEvent(new MouseEvent("mousemove", { clientX: 35, clientY: 175, bubbles: true }));
+      }
+    }, hasTouch);
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
     const drawing = await expectFrame(page, clip, frame => original(frame) !== blank, "the drawing was never committed");
     const fill = original(drawing);
+    await activate("Undo draw rectangle");
+    await expectFrame(page, clip, frame => original(frame) === blank, "one Undo did not remove the rectangle");
+    await activate("Redo draw rectangle");
+    await expectFrame(page, clip, frame => original(frame) === fill, "Redo did not restore the rectangle");
     await page.waitForFunction((key) => sessionStorage.getItem(key), recoveryKey);
     const committedBackup = await backup();
 
@@ -996,10 +1041,12 @@ async function freehandSmoke() {
     await activate("Edit path points");
     await control("Finish editing path").waitFor({ state: "attached" });
     const dragStart = async () => {
+      const target = { x: 394, y: 312, width: 6, height: 6 };
+      const before = await capture(page, target);
       await page.mouse.move(380, 340);
       await page.mouse.down();
       await page.mouse.move(397, 315, { steps: 5 });
-      await page.screenshot();
+      await expectFrame(page, target, (frame) => !frame.data.equals(before.data), "the path anchor did not preview at its destination");
     };
     await dragStart();
     await page.keyboard.press("Escape");
@@ -1124,10 +1171,12 @@ async function connectorSmoke() {
     offset => pixel(frame, 40, y - clip.y + offset) > 0xf0f0f0ff,
   );
   const dragAnchor = async () => {
+    const target = { x: 635, y: 323, width: 8, height: 8 };
+    const before = await capture(page, target);
     await page.mouse.move(639, 360);
     await page.mouse.down();
     await page.mouse.move(639, 327, { steps: 5 });
-    await page.screenshot();
+    await expectFrame(page, target, (frame) => !frame.data.equals(before.data), "the connector anchor did not preview at its destination");
   };
   try {
     // Generated with noon::example_scenes::visual_authoring::preview and the shared file codec.
@@ -1180,23 +1229,24 @@ async function connectorSmoke() {
 }
 
 try {
-  browser = await chromium.launch({
+  browser = useWebKit ? await webkit.launch() : await chromium.launch({
     args: [...browserArgs("webgpu"), "--force-device-scale-factor=2"],
   });
-  await touchSmoke();
+  if (!useWebKit) await touchSmoke();
   await panelSmoke();
-  await accessibilitySmoke();
+  if (!useWebKit) await accessibilitySmoke();
   await recoverySmoke();
+  if (!useWebKit) await recoverySmoke({ hasTouch: true });
   await motionSmoke();
   await circleSmoke();
   await duplicateSmoke();
   await groupingSmoke();
-  await labelsSmoke();
+  if (!useWebKit) await labelsSmoke();
   if (equations) await equationSmoke();
   await freehandSmoke();
   await connectorSmoke();
   assert.deepEqual(browserErrors, []);
-  console.log("Noon Sketch WebGPU navigation, accessibility, history, project recovery, and animation checks passed.");
+  console.log(`Noon Sketch WebGPU checks passed in ${useWebKit ? "WebKit" : "Chromium"}.`);
 } finally {
   await browser?.close();
   await server.close();

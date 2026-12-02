@@ -67,3 +67,5 @@ node tools/noon-egui/tests/web-smoke.mjs
 ```
 
 Set `NOON_SKETCH_WEB_ROOT` to test a staged web package. Set `NOON_SKETCH_EQUATIONS=1` when that package includes the equation compiler to exercise equation creation, editing, and export.
+
+Run `npx playwright install webkit` and set `NOON_SKETCH_BROWSER=webkit` for the portable smoke tests. Touch injection, accessibility-tree inspection, and IME composition use Chromium's DevTools protocol.
