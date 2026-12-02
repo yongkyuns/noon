@@ -269,12 +269,20 @@ impl Scene {
         Ok(())
     }
 
+    /// Return the identifier of the scene's root membership node.
     pub fn root(&self) -> SemanticNodeId {
         self.root
     }
+    /// Return the position of the authored timeline cursor in seconds.
     pub fn time(&self) -> f64 {
         self.cursor
     }
+    /// Advance the authored cursor by `duration` seconds.
+    ///
+    /// Returns an error if the duration is negative or non-finite, or if the
+    /// resulting cursor would be non-finite. The cursor stays at its previous
+    /// value on error. Use [`crate::BlockingScene::wait`] or
+    /// [`crate::ScriptScene::wait`] to wait during an executing program.
     pub fn wait(&mut self, duration: f64) -> Result<(), String> {
         if !duration.is_finite() || duration < 0.0 || !(self.cursor + duration).is_finite() {
             return Err("duration must be finite and non-negative".into());
@@ -354,6 +362,10 @@ impl Scene {
     ) -> Result<Mobject, crate::AuthoringError> {
         self.geometry(crate::ManimGeometryOptions::path_with_style(path, style))
     }
+    /// Add an object from this scene's store to its root membership.
+    ///
+    /// An executing scene publishes the edit through its current execution.
+    /// Use [`Scene::edit_membership`] for a family or a batch of objects.
     pub fn add(&mut self, object: &Mobject) -> Result<(), AuthoringError> {
         self.edit_membership(SceneMembershipRequest::Add(&[MobjectTarget::Object(
             object,
@@ -499,10 +511,12 @@ impl Scene {
         self.edit_membership(SceneMembershipRequest::Remove(members))
     }
 
+    /// Remove all scene membership in one transaction and return its commit result.
     pub fn clear(&mut self) -> Result<SemanticMutationTransactionResult, AuthoringError> {
         self.edit_membership(SceneMembershipRequest::Clear)
     }
 
+    /// Replace an object or family in scene membership in one transaction.
     pub fn replace(
         &mut self,
         old: MobjectTarget<'_>,

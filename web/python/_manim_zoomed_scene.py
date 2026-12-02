@@ -58,6 +58,9 @@ class ZoomedScene(_camera.MovingCameraScene):
         zoom_activated: bool = False,
         **kwargs: Any,
     ) -> None:
+        """Configure an inset display and its zoomed camera frame with optional size and
+        placement.
+        """
         if camera_class is not None:
             raise NotImplementedError("ZoomedScene camera_class overrides are not supported")
         camera_options = dict(zoomed_camera_config or {})
@@ -108,6 +111,7 @@ class ZoomedScene(_camera.MovingCameraScene):
         super().__init__(**kwargs)
 
     def setup(self) -> None:
+        """Prepare the secondary camera and the inset display for later activation."""
         import _manim_scene as _scene
         super().setup()
         frame = _ZoomedCameraFrame(
@@ -141,6 +145,7 @@ class ZoomedScene(_camera.MovingCameraScene):
         self.zoomed_display = display
 
     def activate_zooming(self, animate: bool = False) -> None:
+        """Enable the prepared inset view. Pass animate=False, the supported activation mode."""
         import _manim_scene as _scene
         if animate:
             raise NotImplementedError("animated ZoomedScene activation is not supported")
@@ -155,6 +160,7 @@ class ZoomedScene(_camera.MovingCameraScene):
         self.zoom_activated = True
 
     def get_zoom_factor(self) -> float:
+        """Return the current zoom factor after setup has initialized the inset view."""
         if self._zoomed_view_handle is None:
             raise RuntimeError("ZoomedScene.setup() must run before querying zoom")
         import _manim_scene as _scene

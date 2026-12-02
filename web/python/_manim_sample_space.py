@@ -93,6 +93,7 @@ class SampleSpace(_compat.Group):
         stroke_color: object = _DEFAULT_STROKE,
         default_label_scale_val: float = 1.0,
     ) -> None:
+        """Create the rectangular base for a probability-area diagram, with size in scene units."""
         context = _constructor_context()
         fill = _compat._as_color("fill_color", fill_color)
         stroke = _compat._as_color("stroke_color", stroke_color)
@@ -128,6 +129,7 @@ class SampleSpace(_compat.Group):
         self.default_label_scale_val = float(default_label_scale_val)
 
     def complete_p_list(self, p_list: float | Iterable[float]) -> list[float]:
+        """Complete the probability list with the remainder needed to reach one."""
         values = _probabilities(p_list)
         return [float(value) for value in engine_call(
             self._sample_space_handle.completePList,
@@ -161,6 +163,9 @@ class SampleSpace(_compat.Group):
         colors: Sequence[object] = _DEFAULT_HORIZONTAL_COLORS,
         vect: object = _base.DOWN,
     ) -> _compat.Group:
+        """Create horizontal strips whose heights represent probabilities, proceeding
+        downward by default.
+        """
         _validate_direction(vect, vertical=False)
         return self._parts("getHorizontalDivision", p_list, colors)
 
@@ -170,6 +175,9 @@ class SampleSpace(_compat.Group):
         colors: Sequence[object] = _DEFAULT_VERTICAL_COLORS,
         vect: object = _base.RIGHT,
     ) -> _compat.Group:
+        """Create vertical strips whose widths represent probabilities, proceeding rightward
+        by default.
+        """
         _validate_direction(vect, vertical=True)
         return self._parts("getVerticalDivision", p_list, colors)
 
@@ -179,6 +187,7 @@ class SampleSpace(_compat.Group):
         colors: Sequence[object] = _DEFAULT_HORIZONTAL_COLORS,
         vect: object = _base.DOWN,
     ) -> SampleSpace:
+        """Install a horizontal strip partition on this sample space."""
         _validate_direction(vect, vertical=False)
         return self._divide("divideHorizontally", p_list, colors)
 
@@ -188,11 +197,13 @@ class SampleSpace(_compat.Group):
         colors: Sequence[object] = _DEFAULT_VERTICAL_COLORS,
         vect: object = _base.RIGHT,
     ) -> SampleSpace:
+        """Install a vertical strip partition on this sample space."""
         _validate_direction(vect, vertical=True)
         return self._divide("divideVertically", p_list, colors)
 
     @property
     def horizontal_parts(self):
+        """The current horizontal partition group, or None before division."""
         family = engine_call(
             self._sample_space_handle.horizontalParts,
             operation="SampleSpace.horizontal_parts",
@@ -201,6 +212,7 @@ class SampleSpace(_compat.Group):
 
     @property
     def vertical_parts(self):
+        """The current vertical partition group, or None before division."""
         family = engine_call(
             self._sample_space_handle.verticalParts,
             operation="SampleSpace.vertical_parts",
@@ -284,6 +296,7 @@ class SampleSpace(_compat.Group):
         direction: object = _base.LEFT,
         **kwargs,
     ) -> _compat.Group:
+        """Create braces and labels for the horizontal strips. Divide horizontally first."""
         parts = self.horizontal_parts
         if parts is None:
             raise AssertionError("divide_horizontally must be called first")
@@ -292,6 +305,7 @@ class SampleSpace(_compat.Group):
     def get_top_braces_and_labels(
         self, labels: list[str | _base.Mobject], **kwargs
     ) -> _compat.Group:
+        """Create top braces and labels for the vertical strips. Divide vertically first."""
         parts = self.vertical_parts
         if parts is None:
             raise AssertionError("divide_vertically must be called first")
@@ -300,12 +314,14 @@ class SampleSpace(_compat.Group):
     def get_bottom_braces_and_labels(
         self, labels: list[str | _base.Mobject], **kwargs
     ) -> _compat.Group:
+        """Create bottom braces and labels for the vertical strips. Divide vertically first."""
         parts = self.vertical_parts
         if parts is None:
             raise AssertionError("divide_vertically must be called first")
         return self.get_subdivision_braces_and_labels(parts, labels, _base.DOWN, **kwargs)
 
     def add_braces_and_labels(self) -> SampleSpace:
+        """Attach the prepared braces and labels of the current partitions to the sample space."""
         _partition_context(self)
         for parts in (self.horizontal_parts, self.vertical_parts):
             if parts is None:

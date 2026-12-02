@@ -98,6 +98,9 @@ class ValueTracker:
     """Declarative scalar input compatible with Manim's common tracker vocabulary."""
 
     def __init__(self, value: float = 0.0) -> None:
+        """Create a scalar tracker from a finite starting value. During scene authoring it
+        uses the current scene.
+        """
         value = _finite_scalar("value", value)
         scene = _current_authoring_scene()
         if scene is not None:
@@ -165,6 +168,7 @@ class ValueTracker:
         self._canonical_context = context
 
     def get_value(self) -> float:
+        """Read the scalar value, including the effective value during a supported callback."""
         import _manim_updaters
 
         canonical = self._canonical_context_handle()
@@ -185,6 +189,9 @@ class ValueTracker:
         raise RuntimeError("ValueTracker has no shared semantic handle")
 
     def set_value(self, value: float) -> ValueTracker:
+        """Set a finite scalar value. A scene-owned tracker's direct setter is unavailable
+        during staged callbacks.
+        """
         import _manim_updaters
 
         value = _finite_scalar("value", value)
@@ -210,15 +217,18 @@ class ValueTracker:
         raise RuntimeError("ValueTracker has no shared semantic handle")
 
     def increment_value(self, delta: float) -> ValueTracker:
+        """Add a finite delta to the current scalar value."""
         return self.set_value(self.get_value() + _finite_scalar("delta", delta))
 
     @property
     def animate(self) -> _ValueAnimationBuilder:
+        """Build a scalar change to pass to Scene.play."""
         return _ValueAnimationBuilder(self)
 
 
 class _NativeSignal:
     def __init__(self) -> None:
+        """Obtain a signal from a scene factory. Direct construction raises TypeError."""
         raise TypeError("native signals must be created by the shared Scene API")
 
     @classmethod

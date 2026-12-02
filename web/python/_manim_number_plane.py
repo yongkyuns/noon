@@ -137,6 +137,9 @@ class NumberPlane(_plot.Axes):
                  background_line_style=None, faded_line_style=None,
                  faded_line_ratio=1, *, axis_config=None, x_axis_config=None,
                  y_axis_config=None, **kwargs):
+        """Create a Cartesian plane with independent axis ranges, scene lengths, and primary
+        and secondary grid styles.
+        """
         stroke = _plot._shared._as_sketch_stroke(kwargs.pop("stroke", None))
         stroke_width = None if stroke is None else kwargs.pop("stroke_width", None)
         if kwargs:
@@ -239,18 +242,22 @@ class NumberPlane(_plot.Axes):
 
     @property
     def faded_lines(self):
+        """The group of secondary grid lines."""
         return self.submobjects[0]
 
     @property
     def background_lines(self):
+        """The group of primary grid lines."""
         return self.submobjects[1]
 
     @property
     def x_axis(self):
+        """The plane's x-axis number line."""
         return self.submobjects[2]
 
     @property
     def y_axis(self):
+        """The plane's y-axis number line."""
         return self.submobjects[3]
 
     def _coordinate_frame(self):

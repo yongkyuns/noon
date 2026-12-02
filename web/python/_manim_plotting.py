@@ -193,15 +193,18 @@ class LinearBase:
     custom_labels = False
 
     def __init__(self, scale_factor=1.0):
+        """Create a linear scale with a finite, nonzero scale factor."""
         scale_factor = _finite_axis_option(scale_factor, "scale_factor")
         if scale_factor == 0:
             raise ValueError("LinearBase scale_factor must be non-zero")
         self.scale_factor = scale_factor
 
     def function(self, value):
+        """Multiply scalar or array values by the configured scale factor."""
         return _map_scale_values(value, lambda item: self.scale_factor * item)
 
     def inverse_function(self, value):
+        """Divide scalar or array values by the configured scale factor."""
         return _map_scale_values(value, lambda item: item / self.scale_factor)
 
 
@@ -209,6 +212,9 @@ class LogBase:
     """Logarithmic NumberLine scale description; mapping is evaluated in Rust."""
 
     def __init__(self, base=10, custom_labels=True):
+        """Choose the exponential base used by the scale. It must be positive and different
+        from one.
+        """
         base = _finite_axis_option(base, "base")
         if base <= 0 or base == 1:
             raise ValueError("LogBase base must be positive and not equal to one")
@@ -218,9 +224,11 @@ class LogBase:
         self.custom_labels = custom_labels
 
     def function(self, value):
+        """Raise the configured base to each input exponent."""
         return _map_scale_values(value, lambda item: self.base ** item)
 
     def inverse_function(self, value):
+        """Take logarithms in the configured base. Inputs must be positive."""
         def inverse(item):
             if item <= 0:
                 raise ValueError("logarithmic scale values must be positive")
@@ -519,6 +527,9 @@ class NumberLine(_compat.Group):
                  tip_shape=None, label_constructor=None,
                  decimal_number_config=None,
                  color=None, **kwargs):
+        """Create a number line from a range and optional ticks, tip, and scale. Use length
+        or unit_size to size it in scene units.
+        """
         stroke = _shared._as_sketch_stroke(kwargs.pop("stroke", None))
         values = () if x_range is None else tuple(x_range)
         if x_range is not None and len(values) not in (2, 3):
@@ -606,18 +617,22 @@ class NumberLine(_compat.Group):
 
     @property
     def shaft(self):
+        """The drawable line that carries the axis."""
         return self.submobjects[0]
 
     @property
     def ticks(self):
+        """The group containing the tick marks."""
         return self.submobjects[1]
 
     @property
     def tip(self):
+        """The stored arrow tip, or None when no tip is present."""
         return self._tip
 
     @tip.setter
     def tip(self, value):
+        """Set the stored reference to the number line's arrow tip."""
         self._tip = value
 
     def _coordinate_frame(self):
@@ -628,10 +643,12 @@ class NumberLine(_compat.Group):
 
     @property
     def x_range(self):
+        """The current coordinate range as a start, end, and step tuple."""
         with _owned(self._coordinate_frame()) as frame:
             return tuple(float(value) for value in engine_call(frame.range))
 
     def number_to_point(self, number):
+        """Map a number through the scale to a point on the transformed axis."""
         with _owned(self._coordinate_frame()) as frame:
             return _base.Vec2(*engine_call(frame.numberToPoint, float(number)))
 
@@ -639,6 +656,7 @@ class NumberLine(_compat.Group):
     __matmul__ = number_to_point
 
     def point_to_number(self, point):
+        """Project a scene point onto the axis and convert it to an axis number."""
         point = _base._as_vec2(point)
         with _owned(self._coordinate_frame()) as frame:
             return float(engine_call(frame.pointToNumber, point.x, point.y))
@@ -651,54 +669,66 @@ class NumberLine(_compat.Group):
         return self.point_to_number(point)
 
     def get_unit_size(self):
+        """Return the current rendered length of one axis unit in scene coordinates."""
         with _owned(self._coordinate_frame()) as frame:
             return float(engine_call(frame.unitSize))
 
     def get_start(self):
+        """Return the scene position of the axis start."""
         return self.get_start_and_end()[0]
 
     def get_end(self):
+        """Return the scene position of the axis end."""
         return self.get_start_and_end()[1]
 
     def get_start_and_end(self):
+        """Return the transformed start and end positions as a pair."""
         with _owned(self._coordinate_frame()) as frame:
             start = engine_call(frame.start)
             end = engine_call(frame.end)
         return _base.Vec2(*start), _base.Vec2(*end)
 
     def get_vector(self):
+        """Return the displacement from the axis start to its end."""
         with _owned(self._coordinate_frame()) as frame:
             return _base.Vec2(*engine_call(frame.vector))
 
     def get_length(self):
+        """Return the current scene-space distance between the axis endpoints."""
         with _owned(self._coordinate_frame()) as frame:
             return float(engine_call(frame.length))
 
     def get_angle(self):
+        """Return the current planar axis orientation in radians."""
         with _owned(self._coordinate_frame()) as frame:
             return float(engine_call(frame.angle))
 
     def get_slope(self):
+        """Return the slope of the transformed axis."""
         with _owned(self._coordinate_frame()) as frame:
             return float(engine_call(frame.slope))
 
     def get_projection(self, point):
+        """Return the scene point obtained by orthogonally projecting point onto the axis."""
         point = _base._as_vec2(point)
         with _owned(self._coordinate_frame()) as frame:
             projected = engine_call(frame.projectPoint, point.x, point.y)
         return _base.Vec2(*projected)
 
     def set_angle(self, angle, about_point=None):
+        """Rotate the line to angle in radians, pivoting around its start by default."""
         angle = _base._ir._finite_number("angle", angle)
         if about_point is None:
             about_point = self.get_start()
         return self.rotate(angle - self.get_angle(), about_point=about_point)
 
     def set_length(self, length):
+        """Scale the line to the given length in scene units."""
         length = _base._ir._finite_number("length", length)
         return self.scale(length / self.get_length())
 
     def rotate_about_zero(self, angle, axis=_base.OUT, **kwargs):
+        """Rotate by angle in radians with coordinate zero as the pivot."""
         return self.rotate(
             angle,
             axis=axis,
@@ -707,6 +737,7 @@ class NumberLine(_compat.Group):
         )
 
     def rotate_about_number(self, number, angle, axis=_base.OUT, **kwargs):
+        """Rotate by angle in radians about a specified axis value."""
         return self.rotate(
             angle,
             axis=axis,
@@ -737,6 +768,7 @@ class NumberLine(_compat.Group):
         return tick
 
     def get_tick_marks(self):
+        """Return the existing tick-mark group on this number line."""
         return self.ticks
 
     def get_number_mobject(self, number, **kwargs):
@@ -839,6 +871,9 @@ class UnitInterval(NumberLine):
     """
 
     def __init__(self, unit_size=10, numbers_with_elongated_ticks=None, **kwargs):
+        """Create a number line from 0 to 1 with steps of 0.1 and elongated endpoint ticks by
+        default.
+        """
         super().__init__((0, 1, 0.1), unit_size=unit_size,
                          numbers_with_elongated_ticks=(0, 1) if numbers_with_elongated_ticks is None
                          else numbers_with_elongated_ticks, **kwargs)
@@ -854,6 +889,9 @@ class Axes(_compat.Group):
     def __init__(self, x_range=None, y_range=None, *, x_length=None, y_length=None, tips=True,
                  include_ticks=True, tick_size=0.1, axis_config=None,
                  x_axis_config=None, y_axis_config=None, color=None, **kwargs):
+        """Create paired planar axes. Specify ranges in data coordinates and lengths in scene
+        units.
+        """
         stroke = _shared._as_sketch_stroke(kwargs.pop("stroke", None))
         x_options, x_scale, y_options, y_scale = _axes_scalings(
             axis_config, x_axis_config, y_axis_config
@@ -912,15 +950,19 @@ class Axes(_compat.Group):
         return self.get_axes()[index]
 
     def get_x_axis(self):
+        """Return the number line for x."""
         return self.get_axis(0)
 
     def get_y_axis(self):
+        """Return the number line for y."""
         return self.get_axis(1)
 
     def get_x_unit_size(self):
+        """Return the x scale's unit size in scene coordinates."""
         return self.get_x_axis().get_unit_size()
 
     def get_y_unit_size(self):
+        """Return the y scale's unit size in scene coordinates."""
         return self.get_y_axis().get_unit_size()
 
     def _get_axis_label(self, label, axis, edge, direction, buff=_base.SMALL_BUFF):
@@ -1010,10 +1052,12 @@ class Axes(_compat.Group):
 
     @property
     def x_axis(self):
+        """The drawable horizontal-axis child."""
         return self.submobjects[0]
 
     @property
     def y_axis(self):
+        """The drawable vertical-axis child."""
         return self.submobjects[1]
 
     def _coordinate_frame(self):
@@ -1024,12 +1068,14 @@ class Axes(_compat.Group):
         return engine_call(self._semantic_family_handle.axesFrame)
 
     def coords_to_point(self, x, y=0.0):
+        """Convert data coordinates to a planar scene point using the current axes transform."""
         with _owned(self._coordinate_frame()) as frame:
             return _base.Vec2(*engine_call(frame.coordsToPoint, float(x), float(y)))
 
     c2p = coords_to_point
 
     def point_to_coords(self, point):
+        """Invert the current axes transform to recover data coordinates from a scene point."""
         point = _base._as_vec2(point)
         with _owned(self._coordinate_frame()) as frame:
             return _base.Vec2(*engine_call(frame.pointToCoords, point.x, point.y))
@@ -1037,10 +1083,14 @@ class Axes(_compat.Group):
     p2c = point_to_coords
 
     def get_origin(self):
+        """Return the scene point corresponding to data coordinates (0, 0)."""
         return self.c2p(0.0, 0.0)
 
     def plot(self, function, x_range=None, *, use_smoothing=True,
              discontinuities=(), dt=None, color=None, **kwargs):
+        """Sample y = function(x) on these axes. Set discontinuities to split the path and
+        use_smoothing to control the curve between samples.
+        """
         _callable(function)
         with _owned(self._coordinate_frame()) as frame:
             plan = engine_call(frame.plotPlan, _array(() if x_range is None else x_range),
@@ -1238,6 +1288,9 @@ class Axes(_compat.Group):
 
 
     def plot_implicit_curve(self, func, min_depth=5, max_quads=1500, **kwargs):
+        """Build a contour for func(x, y) = 0 over the axes. min_depth and max_quads control
+        subdivision.
+        """
         from _manim_implicit import plot_implicit_curve
         return plot_implicit_curve(self, func, min_depth, max_quads, **kwargs)
 
@@ -1280,6 +1333,9 @@ class ThreeDAxes(_compat.Group):
                  axis_config=None, x_axis_config=None, y_axis_config=None, z_axis_config=None,
                  labels=None, color=None, num_axis_pieces=20,
                  light_source=(-7, -9, 10), shade_in_3d=True, **kwargs):
+        """Build a three-axis frame with independent data ranges and world lengths. Axis
+        styles can be shared or overridden per axis.
+        """
         context = _coordinate_constructor_context()
         if labels is not None:
             raise NotImplementedError("ThreeDAxes axis labels are not yet supported")
@@ -1429,14 +1485,17 @@ class ThreeDAxes(_compat.Group):
 
     @property
     def x_axis(self):
+        """The x-axis drawable in the world frame."""
         return self.submobjects[0]
 
     @property
     def y_axis(self):
+        """The y-axis drawable in the world frame."""
         return self.submobjects[1]
 
     @property
     def z_axis(self):
+        """The z-axis drawable in the world frame."""
         return self.submobjects[2]
 
     def _coordinate_frame(self):
@@ -1447,6 +1506,7 @@ class ThreeDAxes(_compat.Group):
         return engine_call(self._semantic_family_handle.threeDAxesFrame)
 
     def coords_to_point(self, x, y, z):
+        """Map three data coordinates to an xyz point in the transformed world frame."""
         with _owned(self._coordinate_frame()) as frame:
             return tuple(float(value) for value in engine_call(
                 frame.coordsToPoint, float(x), float(y), float(z)))
@@ -1454,6 +1514,7 @@ class ThreeDAxes(_compat.Group):
     c2p = coords_to_point
 
     def point_to_coords(self, point):
+        """Convert a three-component world point back into the axes' data coordinates."""
         try:
             values = tuple(float(component) for component in point)
         except TypeError as error:
@@ -1476,6 +1537,7 @@ class BarChart(Axes):
     def __init__(self, values, bar_names=None, y_range=None, x_length=None,
                  y_length=None, bar_colors=None, bar_width=0.6,
                  bar_fill_opacity=0.7, bar_stroke_width=3, **kwargs):
+        """Create bars for the given values with optional category names and explicit y range."""
         x_config = dict(kwargs.pop("x_axis_config", {}))
         name_size = float(x_config.pop("font_size", 24))
         y_config = dict(kwargs.pop("y_axis_config", {}))
@@ -1543,14 +1605,17 @@ class BarChart(Axes):
 
     @property
     def x_axis(self):
+        """The chart's category axis."""
         return self.axes.x_axis
 
     @property
     def y_axis(self):
+        """The chart's value axis."""
         return self.axes.y_axis
 
     @property
     def values(self):
+        """A list of the current signed bar values."""
         return list(engine_call(self._bar_chart_handle.values))
 
     @property
@@ -1558,6 +1623,7 @@ class BarChart(Axes):
         return self.axes._coordinate_handle
 
     def get_bar_labels(self, color=None, font_size=24, buff=0.25, label_constructor=None):
+        """Create value labels using Tex by default or MathTex when requested."""
         from _manim_latex import Tex, MathTex
         constructor = Tex if label_constructor is None else label_constructor
         if constructor not in (Tex, MathTex):
@@ -1574,6 +1640,9 @@ class BarChart(Axes):
         return _chart_text_family(handle, float(font_size), context)
 
     def change_bar_values(self, values, update_colors=True):
+        """Update the existing bars from the supplied values. Set update_colors=False to keep
+        their colors.
+        """
         values = tuple(float(value) for value in values)
         context = _shared._path_authoring_context(self)
         old = engine_call(self._bar_chart_handle.barPrefix, len(values))
@@ -1651,6 +1720,9 @@ class ParametricFunction(_compat.VMobject):
 
     def __init__(self, function, t_range, *, use_smoothing=True,
                  discontinuities=(), dt=None, color=None, **kwargs):
+        """Sample a callable returning scene coordinates over t_range. Use discontinuities to
+        break the path into separate parts.
+        """
         _callable(function)
         plan = engine_call(_sampling_plan.parametric, _array(t_range), _array(discontinuities),
                            None if dt is None else float(dt), None)
@@ -1663,6 +1735,7 @@ class FunctionGraph(_compat.VMobject):
 
     def __init__(self, function, x_range, *, use_smoothing=True,
                  discontinuities=(), dt=None, color=None, **kwargs):
+        """Sample y = function(x) in scene coordinates over x_range without an Axes object."""
         _callable(function)
         plan = engine_call(_sampling_plan.parametric, _array(x_range), _array(discontinuities),
                            None if dt is None else float(dt), None)
@@ -1677,10 +1750,12 @@ class FunctionGraph(_compat.VMobject):
 
     @property
     def t_min(self):
+        """The lower bound of the sampled x range."""
         return self._function_plot_range()[0]
 
     @property
     def t_max(self):
+        """The upper bound of the sampled x range."""
         return self._function_plot_range()[1]
 
 

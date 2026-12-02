@@ -45,16 +45,21 @@ def linear(t: float) -> float:
 
 @_unit_interval
 def smoothstep(t: float) -> float:
+    """Ease normalized progress with a cubic that has zero slope at both endpoints."""
     return 3 * t**2 - 2 * t**3
 
 
 @_unit_interval
 def smootherstep(t: float) -> float:
+    """Ease normalized progress with a quintic whose first two derivatives vanish at both ends."""
     return 6 * t**5 - 15 * t**4 + 10 * t**3
 
 
 @_unit_interval
 def smoothererstep(t: float) -> float:
+    """Ease normalized progress with a seventh-degree polynomial with three vanishing
+    derivatives at each end.
+    """
     return 35 * t**4 - 84 * t**5 + 70 * t**6 - 20 * t**7
 
 
@@ -73,12 +78,14 @@ def _smooth_value(t, inflection, sigmoid):
 
 @_unit_interval
 def slow_into(t: float) -> float:
+    """Advance quickly at first and slow to zero speed at the end using a circular ease."""
     import numpy as np
     return np.sqrt(1 - (1 - t) * (1 - t))
 
 
 @_unit_interval
 def double_smooth(t: float) -> float:
+    """Apply a separate smooth ease to each half of the normalized interval."""
     from _manim_simple_functions import sigmoid
     if t < 0.5:
         return 0.5 * min(max(_smooth_value(2 * t, INFLECTION, sigmoid), 0), 1)
@@ -87,22 +94,26 @@ def double_smooth(t: float) -> float:
 
 @_unit_interval
 def rush_into(t: float, inflection: float = INFLECTION) -> float:
+    """Ease from rest into a faster finish using the first half of smooth."""
     return 2 * smooth(t / 2.0, inflection)
 
 
 @_unit_interval
 def rush_from(t: float, inflection: float = INFLECTION) -> float:
+    """Start moving quickly and ease to rest using the second half of smooth."""
     return 2 * smooth(t / 2.0 + 0.5, inflection) - 1
 
 
 @_zero_outside_interval
 def there_and_back(t: float, inflection: float = INFLECTION) -> float:
+    """Advance to full progress at the midpoint and ease back to zero by the end."""
     mirrored = 2 * t if t < 0.5 else 2 * (1 - t)
     return smooth(mirrored, inflection)
 
 
 @_zero_outside_interval
 def there_and_back_with_pause(t: float, pause_ratio: float = 1.0 / 3) -> float:
+    """Advance to full progress, hold for pause_ratio of the interval, then return."""
     a = 2.0 / (1.0 - pause_ratio)
     if t < 0.5 - pause_ratio / 2:
         return smooth(a * t)
@@ -113,6 +124,7 @@ def there_and_back_with_pause(t: float, pause_ratio: float = 1.0 / 3) -> float:
 
 @_unit_interval
 def running_start(t: float, pull_factor: float = -0.5) -> float:
+    """Pull back by a configurable amount before advancing to the endpoint."""
     t2 = t * t
     t3 = t2 * t
     t4 = t3 * t
@@ -128,6 +140,7 @@ def running_start(t: float, pull_factor: float = -0.5) -> float:
 
 @_zero_outside_interval
 def wiggle(t: float, wiggles: float = 2) -> float:
+    """Oscillate through the interval with a smooth envelope that vanishes at both ends."""
     import numpy as np
     new_t = 2 * t if t < 0.5 else 2 * (1 - t)
     return smooth(new_t) * np.sin(wiggles * np.pi * t)
@@ -135,6 +148,7 @@ def wiggle(t: float, wiggles: float = 2) -> float:
 
 @_unit_interval
 def exponential_decay(t: float, half_life: float = 0.1) -> float:
+    """Approach one exponentially, with half_life used as the exponential time constant."""
     import numpy as np
     return 1 - np.exp(-t / half_life)
 
@@ -163,6 +177,7 @@ def squish_rate_func(func: Callable[..., float], a: float = 0.4, b: float = 0.6)
 
 @_unit_interval
 def lingering(t: float) -> float:
+    """Advance linearly over the first 80 percent of normalized time, then hold the endpoint."""
     def identity(t: float) -> float:
         return t
     return squish_rate_func(identity, 0, 0.8)(t)

@@ -82,6 +82,9 @@ class Glow:
     __slots__ = ("_definition",)
 
     def __init__(self, *, color=None, radius=None, intensity=None, source=None):
+        """Define a glow with optional color, radius, intensity, and source. Wrap radius in
+        Pixels to keep it screen-sized.
+        """
         with _update(color=color, radius=radius, intensity=intensity, source=source) as update:
             from _noon_host import noonGlow
             self._definition = engine_call(noonGlow, update)
@@ -101,20 +104,24 @@ class Glow:
 
     @property
     def color(self):
+        """The glow color, including its alpha component."""
         value = self._definition
         return _base.Color(float(value.red), float(value.green), float(value.blue), float(value.alpha))
 
     @property
     def radius(self):
+        """The glow radius in scene units or as a Pixels value."""
         value = float(self._definition.radius)
         return Pixels(value) if bool(self._definition.pixels) else value
 
     @property
     def intensity(self):
+        """The configured glow strength."""
         return float(self._definition.intensity)
 
     @property
     def source(self):
+        """The paint source selected for this glow."""
         return str(self._definition.source)
 
 
@@ -127,6 +134,7 @@ class Blur:
     __slots__ = ("_definition",)
 
     def __init__(self, *, radius=None):
+        """Define a blur radius in scene units or wrap it in Pixels."""
         with _update(radius=radius) as update:
             from _noon_host import noonBlur
             self._definition = engine_call(noonBlur, update)
@@ -146,6 +154,7 @@ class Blur:
 
     @property
     def radius(self):
+        """The current blur radius with its original unit choice."""
         value = float(self._definition.radius)
         return Pixels(value) if bool(self._definition.pixels) else value
 
@@ -159,16 +168,21 @@ class Bloom(Blur):
     __slots__ = ()
 
     def __init__(self, *, radius=None, threshold=None, intensity=None):
+        """Define a bloom from bright content, with configurable radius, brightness
+        threshold, and strength.
+        """
         with _update(radius=radius, threshold=threshold, intensity=intensity) as update:
             from _noon_host import noonBloom
             self._definition = engine_call(noonBloom, update)
 
     @property
     def threshold(self):
+        """The brightness threshold for contributing pixels."""
         return float(self._definition.threshold)
 
     @property
     def intensity(self):
+        """The configured bloom strength."""
         return float(self._definition.intensity)
 
 
@@ -183,6 +197,7 @@ class BackdropBlur:
     __slots__ = ("_definition",)
 
     def __init__(self, *, radius=None):
+        """Define a blur of content behind the target, with a scene-unit or Pixels radius."""
         with _update(radius=radius) as update:
             from _noon_host import noonBackdropBlur
             self._definition = engine_call(noonBackdropBlur, update)
@@ -202,6 +217,7 @@ class BackdropBlur:
 
     @property
     def radius(self):
+        """The backdrop blur radius with its original unit choice."""
         value = float(self._definition.radius)
         return Pixels(value) if bool(self._definition.pixels) else value
 
@@ -216,6 +232,7 @@ class Shadow:
     __slots__ = ("_definition",)
 
     def __init__(self, *, color=None, radius=None, offset=None):
+        """Define a shadow with optional color, blur radius, and displacement."""
         with _update(color=color, radius=radius, offset=offset) as update:
             from _noon_host import noonShadow
             self._definition = engine_call(noonShadow, update)
@@ -235,16 +252,19 @@ class Shadow:
 
     @property
     def color(self):
+        """The configured shadow color, including alpha."""
         value = self._definition
         return _base.Color(float(value.red), float(value.green), float(value.blue), float(value.alpha))
 
     @property
     def radius(self):
+        """The shadow blur radius in scene units or as a Pixels value."""
         value = float(self._definition.radius)
         return Pixels(value) if bool(self._definition.pixels) else value
 
     @property
     def offset(self):
+        """The shadow displacement in scene units or wrapped in Pixels."""
         value = (float(self._definition.offsetX), float(self._definition.offsetY))
         return Pixels(value) if bool(self._definition.offsetPixels) else value
 
@@ -272,12 +292,14 @@ class Pixelate:
         return self
 
     def __init__(self, *, size=None):
+        """Define pixelation with a block size in scene units or Pixels."""
         with _update(size=size) as update:
             from _noon_host import noonPixelate
             self._definition = engine_call(noonPixelate, update)
 
     @property
     def size(self):
+        """The size of a pixelation block, with its configured units."""
         value = float(self._definition.size)
         return Pixels(value) if bool(self._definition.sizePixels) else value
 
@@ -291,6 +313,9 @@ class NoiseDissolve:
     __slots__ = ("_definition",)
 
     def __init__(self, *, seed=None, softness=None, progress=None):
+        """Define a seeded noise mask. Progress controls the cutoff and softness controls its
+        transition width.
+        """
         with _update(seed=seed, softness=softness, progress=progress) as update:
             from _noon_host import noonNoiseDissolve
             self._definition = engine_call(noonNoiseDissolve, update)
@@ -310,14 +335,17 @@ class NoiseDissolve:
 
     @property
     def progress(self):
+        """The configured progress through the dissolve."""
         return float(self._definition.progress)
 
     @property
     def softness(self):
+        """The configured width of the transition at the noise cutoff."""
         return float(self._definition.softness)
 
     @property
     def seed(self):
+        """The integer seed that determines the noise pattern."""
         return int(self._definition.seed)
 
 
@@ -332,6 +360,9 @@ class Dissolve:
 
     def __init__(self, mobject, *, direction="out", seed=None, softness=None,
                  introducer=None, remover=None, **kwargs):
+        """Create a seeded dissolve animation. Choose the in or out direction and optional
+        lifecycle overrides.
+        """
         from _manim_semantic_handles import _is_shared_family
         if not isinstance(mobject, _base.Mobject) and not _is_shared_family(mobject):
             raise TypeError("Dissolve target must be a Mobject or Group")
@@ -366,6 +397,9 @@ class GlowPulse:
         self, mobject, *, intensity, run_time=1.0,
         rate_func=_there_and_back, **kwargs,
     ):
+        """Pulse the glow intensity on a leaf mobject. The default one-second easing returns
+        to the original strength.
+        """
         if not isinstance(mobject, _base.Mobject):
             raise TypeError("GlowPulse target must be a leaf Mobject")
         self.mobject = mobject
@@ -379,6 +413,9 @@ class EffectHandle:
     __slots__ = ("_handle",)
 
     def __init__(self):
+        """Use a mobject's get_effect(name) to obtain a handle. Direct construction raises
+        TypeError.
+        """
         raise TypeError("obtain an effect handle with object.get_effect(name)")
 
     @classmethod

@@ -76,6 +76,18 @@
     "description": "Search source-derived Python symbols and compiler-generated Rust APIs."
   },
   {
+    "slug": "python-api",
+    "title": "Python API guide",
+    "group": "API & reference",
+    "source": "docs/site/python-api.md"
+  },
+  {
+    "slug": "rust-api",
+    "title": "Rust API guide",
+    "group": "API & reference",
+    "source": "docs/site/rust-api.md"
+  },
+  {
     "slug": "reference",
     "title": "Implementation reference",
     "group": "API & reference",

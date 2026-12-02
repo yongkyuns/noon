@@ -49,18 +49,24 @@ use noon::integration::{ExportEndReason, ExportFrameOptions, ExportFrames, Frame
 use noon::{LiveContinuation, LiveProgram, RustHostCallbackTable};
 use process::Encoder;
 
+/// File or bundle created by the native FFmpeg output adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputFormat {
+    /// One MP4 file encoded with FFmpeg and libx264.
     Mp4,
     /// A newly reserved bundle with committed frames/ and frames/timing.tsv.
     /// Uses FFmpeg's PNG encoder; no video codec or chroma subsampling is involved.
     PngSequence,
 }
 
+/// Output destination and encoder settings for a native file export.
 #[derive(Clone, Debug)]
 pub struct OutputOptions {
+    /// Destination file for MP4 or new bundle directory for PNG frames.
     pub path: PathBuf,
+    /// Output encoder and publication format.
     pub format: OutputFormat,
+    /// FFmpeg executable. The default resolves `ffmpeg` on the process path.
     pub ffmpeg: PathBuf,
     /// Explicit atomic file replacement. PNG bundles never replace directories.
     pub overwrite: bool,
@@ -73,6 +79,7 @@ pub struct OutputOptions {
 }
 
 impl OutputOptions {
+    /// Configure MP4 export with CRF 18, a 30-second I/O timeout, and no overwrite.
     pub fn mp4(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
@@ -85,6 +92,7 @@ impl OutputOptions {
         }
     }
 
+    /// Configure lossless PNG export to a new bundle directory.
     pub fn png_sequence(path: impl Into<PathBuf>) -> Self {
         Self {
             format: OutputFormat::PngSequence,

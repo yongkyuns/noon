@@ -69,6 +69,9 @@ class NativeFontFace:
     __slots__ = ("_family", "_face_index", "_handle", "_metrics_profile")
 
     def __init__(self, family: str, data: bytes | bytearray | memoryview, face_index: int = 0):
+        """Prepare font bytes under a nonempty family name. Set face_index to select a face
+        from a font collection.
+        """
         if not isinstance(family, str) or family.strip() == "":
             raise ValueError("font family must be a non-empty string")
         if isinstance(face_index, bool) or not isinstance(face_index, Integral):
@@ -121,14 +124,17 @@ class NativeFontFace:
 
     @property
     def family(self) -> str:
+        """The registered family name for the prepared font."""
         return self._family
 
     @property
     def face_index(self) -> int:
+        """The zero-based face index within the supplied font data."""
         return self._face_index
 
     @property
     def metrics_profile(self) -> str:
+        """The metrics profile discovered for this font face."""
         return self._metrics_profile
 
     def with_metrics_profile(self, profile: str) -> NativeFontFace:
@@ -402,10 +408,12 @@ class _RetainedTextMobject(_base.Mobject):
 
     @property
     def font_size(self) -> float:
+        """The configured font size for the retained Typst text."""
         return self._font_size
 
     @property
     def source(self) -> str:
+        """The Typst markup or math string used to create the mobject."""
         return self._source
 
     def source_parts_for(self, needle: str) -> tuple[TextSourcePart, ...]:
@@ -432,6 +440,7 @@ class _RetainedTextMobject(_base.Mobject):
 
     @property
     def id(self) -> int:
+        """The mounted text object's identity. Detached text raises AttributeError."""
         if self._object is None:
             raise AttributeError("detached text Mobject has no scene object id")
         return int(self._object.id)
@@ -444,30 +453,41 @@ class _RetainedTextMobject(_base.Mobject):
         raise TypeError("semantic text objects cannot be lowered through legacy geometry")
 
     def get_center(self) -> Any:
+        """Return the center of the current text bounds."""
         return _base.Mobject.get_center(self)
 
     def shift(self, direction: object) -> _RetainedTextMobject:
+        """Translate the text by a scene-space displacement."""
         _base.Mobject.shift(self, direction)
         return self
 
     def move_to(self, point: object, *args: Any, **kwargs: Any) -> _RetainedTextMobject:
+        """Move the text to the given point. Edge alignment and other placement options are
+        unsupported here.
+        """
         if args or kwargs:
             raise NotImplementedError("text move_to currently supports point targets only")
         _base.Mobject.move_to(self, point)
         return self
 
     def center(self) -> _RetainedTextMobject:
+        """Place the text bounds center at the scene origin."""
         return self.move_to(_base.ORIGIN)
 
     def set_x(self, x: float) -> _RetainedTextMobject:
+        """Translate the text so its center has the given x coordinate."""
         _base.Mobject.set_x(self, x)
         return self
 
     def set_y(self, y: float) -> _RetainedTextMobject:
+        """Translate the text so its center has the given y coordinate."""
         _base.Mobject.set_y(self, y)
         return self
 
     def scale(self, factor: float, **kwargs: Any) -> _RetainedTextMobject:
+        """Resize the text proportionally with a finite, positive factor. Additional scale
+        options are unsupported.
+        """
         if kwargs:
             unsupported = ", ".join(sorted(kwargs))
             raise NotImplementedError(f"unsupported text scale option(s): {unsupported}")
@@ -478,6 +498,9 @@ class _RetainedTextMobject(_base.Mobject):
         return self
 
     def rotate(self, angle: float, *args: Any, **kwargs: Any) -> _RetainedTextMobject:
+        """Rotate text by a finite angle in radians. Additional axis or pivot options are
+        unsupported.
+        """
         if args or kwargs:
             raise NotImplementedError("text rotate currently supports angle only")
         value = float(angle)
@@ -487,12 +510,14 @@ class _RetainedTextMobject(_base.Mobject):
         return self
 
     def set_color(self, color: _base.Color, family: bool = True) -> _RetainedTextMobject:
+        """Set the text's color. The compatibility family option is ignored."""
         del family
         value = _as_color(color)
         _base.Mobject.set_color(self, value)
         return self
 
     def set_opacity(self, opacity: float, family: bool = True) -> _RetainedTextMobject:
+        """Set text opacity to a finite value from zero to one."""
         del family
         value = float(opacity)
         if not math.isfinite(value) or not 0.0 <= value <= 1.0:
@@ -517,6 +542,7 @@ class _RetainedTypstMobject(_RetainedTextMobject):
         color: _base.Color = _base.WHITE,
         **kwargs: Any,
     ) -> None:
+        """Prepare retained text from Typst source with a font size, color, and optional opacity."""
         opacity = _validated_opacity(kwargs.pop("opacity", 1.0))
         sketch = _text_sketch_arguments(kwargs)
         if kwargs:
@@ -556,10 +582,12 @@ class _RetainedTypstMobject(_RetainedTextMobject):
 
 
 class Typst(_RetainedTypstMobject):
+    """Retained text typeset from Typst markup. The host needs the Typst text provider."""
     _math_mode = False
 
 
 class MathTypst(_RetainedTypstMobject):
+    """Retained math typeset from Typst math source. The host needs the Typst text provider."""
     _math_mode = True
 
 
@@ -579,6 +607,9 @@ class Text(_RetainedTextMobject):
         t2c=None,
         **kwargs: Any,
     ) -> None:
+        """Create a shaped text mobject with a font family or prepared font face. Use t2c to
+        color selected substrings.
+        """
         colors = _text_colors(kwargs.pop("text2color", t2c))
         if self._markup and colors:
             raise NotImplementedError("MarkupText range colors must use foreground markup")
@@ -648,21 +679,26 @@ class Text(_RetainedTextMobject):
 
     @property
     def text(self) -> str:
+        """The source string used for text shaping."""
         return self._source
 
     @property
     def font(self) -> str:
+        """The configured font family or prepared font face."""
         return self._font
 
     @property
     def line_spacing(self) -> float:
+        """The requested line spacing option. The default negative value uses normal spacing."""
         return self._line_spacing
 
     def get_center(self) -> Any:
+        """Return the center of the rendered text bounds."""
         return _base.Mobject.get_center(self)
 
     @property
     def width(self) -> float:
+        """The text bounds width in scene units. Unavailable during staged callbacks."""
         if _in_canonical_callback_phase(self):
             raise NotImplementedError(
                 "canonical callback Text width requires a shared effective layout query"
@@ -671,6 +707,9 @@ class Text(_RetainedTextMobject):
 
     @width.setter
     def width(self, value: float) -> None:
+        """Scale text proportionally to a finite, positive width. Empty-width text cannot be
+        resized this way.
+        """
         target = float(value)
         current = self.width
         if not math.isfinite(target) or target <= 0.0:
@@ -681,6 +720,7 @@ class Text(_RetainedTextMobject):
 
     @property
     def height(self) -> float:
+        """The text bounds height in scene units. Unavailable during staged callbacks."""
         if _in_canonical_callback_phase(self):
             raise NotImplementedError(
                 "canonical callback Text height requires a shared effective layout query"
@@ -689,6 +729,9 @@ class Text(_RetainedTextMobject):
 
     @height.setter
     def height(self, value: float) -> None:
+        """Scale text proportionally to a finite, positive height. Empty-height text cannot
+        be resized this way.
+        """
         target = float(value)
         current = self.height
         if not math.isfinite(target) or target <= 0.0:
@@ -698,6 +741,7 @@ class Text(_RetainedTextMobject):
         self.scale(target / current)
 
     def get_critical_point(self, direction: object) -> Any:
+        """Return the text bounds point on the side selected by direction."""
         return _base.Mobject.get_critical_point(self, direction)
 
 

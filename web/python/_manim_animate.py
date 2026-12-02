@@ -81,6 +81,7 @@ def _store_fade_options(
 
 
 class Transform:
+    """Animate a source mobject toward another mobject's state while keeping the source identity."""
     def __init__(
         self,
         source: object,
@@ -88,6 +89,7 @@ class Transform:
         key: str | None = None,
         **kwargs: Any,
     ) -> None:
+        """Choose the source and target states and optional timing for Scene.play."""
         self.source = source
         self.target = target
         self.key = key
@@ -98,6 +100,7 @@ class MoveAlongPath:
     """Inert ManimCE path-motion request for the shared Rust timeline."""
 
     def __init__(self, mobject: object, path: object, **kwargs: Any) -> None:
+        """Move a mobject or group along a vector path. The path is a mobject."""
         if not isinstance(mobject, (_base.Mobject, _compat.Group)):
             raise TypeError("MoveAlongPath target must be a Mobject or Group")
         if not isinstance(path, _base.Mobject):
@@ -138,6 +141,9 @@ class ApplyMatrix:
         run_time: float = 3.0,
         **kwargs: Any,
     ) -> None:
+        """Animate a matrix transform about the given scene point. The default duration is
+        three seconds.
+        """
         if not isinstance(mobject, (_base.Mobject, _compat.Group)):
             raise TypeError("ApplyMatrix target must be a Mobject or Group")
         self.matrix = matrix
@@ -158,6 +164,9 @@ class CyclicReplace(Transform):
         path_arc: float = math.pi / 2.0,
         **kwargs: Any,
     ) -> None:
+        """Cycle objects through one another's positions along arcs. Pass an existing group
+        or individual objects in order.
+        """
         if len(mobjects) == 1 and isinstance(mobjects[0], (_compat.Group, _compat.VGroup)):
             group = mobjects[0]
         else:
@@ -185,6 +194,9 @@ class Indicate:
         rate_func: object = _rate_functions.there_and_back,
         **kwargs: Any,
     ) -> None:
+        """Pulse scale and color on the target. The default easing restores its original
+        state at the end.
+        """
         if not isinstance(mobject, (_base.Mobject, _compat.Group)):
             raise TypeError("Indicate target must be a Mobject or Group")
         factor = float(scale_factor)
@@ -200,6 +212,7 @@ class Indicate:
 
 
 class ReplacementTransform:
+    """Transform a source into a target and replace the source with that target in the scene."""
     def __init__(
         self,
         source: object,
@@ -207,6 +220,9 @@ class ReplacementTransform:
         key: str | None = None,
         **kwargs: Any,
     ) -> None:
+        """Record the source and target of a scene-membership replacement and its animation
+        options.
+        """
         self.source = source
         self.target = target
         self.key = key
@@ -214,6 +230,7 @@ class ReplacementTransform:
 
 
 class TransformFromCopy:
+    """Animate from a copy while leaving the original source in place."""
     def __init__(
         self,
         source: object,
@@ -221,6 +238,7 @@ class TransformFromCopy:
         key: str | None = None,
         **kwargs: Any,
     ) -> None:
+        """Record the source to copy, the target state, and optional timing."""
         self.source = source
         self.target = target
         self.key = key
@@ -239,6 +257,9 @@ class TransformMatchingShapes:
         key_map: dict[object, object] | None = None,
         **kwargs: Any,
     ) -> None:
+        """Pair matching shapes in the source and target families. Explicit mismatch
+        transforms and custom key mappings are unsupported.
+        """
         if transform_mismatches:
             raise NotImplementedError(
                 "TransformMatchingShapes transform_mismatches is not yet supported"
@@ -271,13 +292,16 @@ class TransformMatchingTex(TransformMatchingShapes):
 
 
 class Create:
+    """Reveal a supported drawable, introducing it to the scene when needed."""
     def __init__(self, target: object, key: str | None = None, **kwargs: Any) -> None:
+        """Choose the drawable to reveal and the optional scene key and timing."""
         self.target = target
         self.key = key
         _store_animation_args(self, kwargs)
 
 
 class Uncreate(Create):
+    """Hide a supported drawable by reversing its reveal."""
     def __init__(
         self,
         target: object,
@@ -286,13 +310,20 @@ class Uncreate(Create):
         remover: bool = True,
         **kwargs: Any,
     ) -> None:
+        """Configure the reverse reveal. The default removes the target when the animation
+        finishes.
+        """
         super().__init__(target, key, **kwargs)
         self.reverse_rate_function = bool(reverse_rate_function)
         self.remover = bool(remover)
 
 
 class FadeIn:
+    """Transition to a drawable's intended opacity, optionally moving or scaling it as it
+    appears.
+    """
     def __init__(self, target: object, key: str | None = None, **kwargs: Any) -> None:
+        """Choose a target and optional starting shift, scale, or target position for the fade."""
         animation_kwargs, shift_vector, scale_factor, point_target, point = (
             _fade_authoring_options(target, kwargs)
         )
@@ -309,7 +340,9 @@ class FadeIn:
 
 
 class FadeOut:
+    """Fade a drawable away and remove it when the animation completes by default."""
     def __init__(self, target: object, key: str | None = None, **kwargs: Any) -> None:
+        """Choose a target and optional ending shift, scale, or target position for the fade."""
         animation_kwargs, shift_vector, scale_factor, point_target, point = (
             _fade_authoring_options(target, kwargs)
         )
@@ -329,6 +362,7 @@ class ScaleInPlace:
     """Defer shared target construction until play begins, like Manim ApplyMethod."""
 
     def __init__(self, mobject: object, scale_factor: float, **kwargs: Any) -> None:
+        """Animate positive scaling on a mobject or group around its center."""
         if not isinstance(mobject, (_base.Mobject, _compat.Group)):
             raise TypeError("ScaleInPlace target must be a Mobject or Group")
         factor = float(scale_factor)
@@ -346,6 +380,7 @@ class ShrinkToCenter:
     _canonical_affine_lifecycle = "shrink"
 
     def __init__(self, mobject: object, **kwargs: Any) -> None:
+        """Animate a single mobject shrinking into its own center. Groups are unsupported."""
         if isinstance(mobject, (_compat.Group, _compat.VGroup)):
             raise NotImplementedError("ShrinkToCenter currently supports one leaf Mobject")
         if not isinstance(mobject, _base.Mobject):

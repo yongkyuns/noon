@@ -112,6 +112,7 @@ impl Scene {
         Ok(ValueTracker::from_semantic_node(store, node))
     }
 
+    /// Create a counter, initially zero, for presses of the given pointer button.
     pub fn pointer_down_events(&mut self, button: u8) -> Result<ValueTracker, AuthoringError> {
         let (store, node) = self.native_signal(
             SemanticSignalValue::Scalar(0.0),
@@ -120,6 +121,7 @@ impl Scene {
         Ok(ValueTracker::from_semantic_node(store, node))
     }
 
+    /// Create a counter, initially zero, for the wheel events delivered by the host.
     pub fn wheel_events(&mut self) -> Result<ValueTracker, AuthoringError> {
         let (store, node) = self.native_signal(
             SemanticSignalValue::Scalar(0.0),
@@ -128,6 +130,7 @@ impl Scene {
         Ok(ValueTracker::from_semantic_node(store, node))
     }
 
+    /// Create a counter, initially zero, for commits from the named host control.
     pub fn control_commit_events(
         &mut self,
         name: impl Into<String>,

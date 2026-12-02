@@ -48,6 +48,9 @@ class ShaderParameter(_Immutable):
     __slots__ = ("_parameter",)
 
     def __init__(self):
+        """Create parameter definitions through scalar, vector2, color, boolean, or unsigned.
+        Direct construction raises TypeError.
+        """
         raise TypeError("use a typed ShaderParameter factory")
 
     @classmethod
@@ -61,28 +64,33 @@ class ShaderParameter(_Immutable):
 
     @classmethod
     def scalar(cls, name, *, default, minimum, maximum, unit="unitless"):
+        """Declare a bounded scalar with a default value and an optional unit."""
         return cls._make("scalar", name, _number(default, "default"),
                          _number(minimum, "minimum"), _number(maximum, "maximum"), unit)
 
     @classmethod
     def vector2(cls, name, *, default, minimum, maximum, unit="unitless"):
+        """Declare a two-component value with per-component default and bounds."""
         from _noon_host import array_value as to_js
         return cls._make("vector2", name, to_js(_vector(default)),
                          to_js(_vector(minimum)), to_js(_vector(maximum)), unit)
 
     @classmethod
     def color(cls, name, *, default):
+        """Declare a color parameter with a default color."""
         from _noon_host import array_value as to_js
         return cls._make("color", name, to_js(_color(default)))
 
     @classmethod
     def boolean(cls, name, *, default):
+        """Declare a boolean parameter. The default must be True or False."""
         if not isinstance(default, bool):
             raise TypeError("boolean shader defaults require a boolean")
         return cls._make("boolean", name, default)
 
     @classmethod
     def unsigned(cls, name, *, default, minimum=0, maximum=4294967295):
+        """Declare an unsigned integer parameter with inclusive bounds."""
         return cls._make("unsigned", name, _integer(default), _integer(minimum), _integer(maximum))
 
 
@@ -102,6 +110,9 @@ class WgslEffectProgram(_Immutable):
     __slots__ = ("_program",)
 
     def __init__(self, source, *, parameters=(), coordinates="local", authored_time=False, seed=False):
+        """Prepare WGSL source with typed parameters and a coordinate space. Declare
+        authored_time or seed when the program needs those inputs.
+        """
         if not isinstance(source, str) or not isinstance(coordinates, str):
             raise TypeError("WGSL source and coordinates must be strings")
         if not isinstance(authored_time, bool) or not isinstance(seed, bool):
@@ -118,6 +129,7 @@ class WgslEffectProgram(_Immutable):
             schema.free()
 
     def parameter(self, name):
+        """Resolve a named parameter into a typed key belonging to this program."""
         if not isinstance(name, str):
             raise TypeError("shader parameter name must be a string")
         result = object.__new__(_ShaderParameterKey)
@@ -161,6 +173,7 @@ class ShaderEffect(_Immutable):
     __slots__ = ("_definition",)
 
     def __init__(self, program, *, parameters=None, seed=None):
+        """Bind a prepared WGSL program with optional parameter overrides and a seed."""
         if not isinstance(program, WgslEffectProgram):
             raise TypeError("ShaderEffect requires a prepared WgslEffectProgram")
         from _noon_host import noonShaderEffect
@@ -175,15 +188,18 @@ class ShaderEffect(_Immutable):
 
     @property
     def program(self):
+        """The prepared WGSL program associated with this effect."""
         result = object.__new__(WgslEffectProgram)
         result._program = engine_call(self._definition.shaderProgram)
         return result
 
     @property
     def seed(self):
+        """The integer seed used by this effect."""
         return int(self._definition.seed)
 
     def value(self, key):
+        """Read the current value of a parameter using a key from the effect's program."""
         if not isinstance(key, _ShaderParameterKey):
             raise TypeError("shader parameter keys come from program.parameter(name)")
         value = engine_call(self._definition.shaderValue, key._key)
@@ -211,6 +227,9 @@ class Clip:
     __slots__ = ("_source", "_inverted")
 
     def __init__(self, source, *, inverted=False):
+        """Create a clip definition from a mobject's geometry. Set inverted to keep the
+        outside region.
+        """
         from noon import Mobject
         if not isinstance(source, Mobject):
             raise TypeError("clip source must be a mobject")

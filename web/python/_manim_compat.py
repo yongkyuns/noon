@@ -122,11 +122,13 @@ class VMobject(Mobject):
 
     @property
     def cap_style(self):
+        """The shared stroke end-cap style."""
         from _manim_semantic_handles import _get_cap_style
         return _get_cap_style(self)
 
     @cap_style.setter
     def cap_style(self, value):
+        """Set the stroke end-cap style through the shared paint API."""
         from _manim_semantic_handles import _set_cap_style
         _set_cap_style(self, value)
 
@@ -137,6 +139,9 @@ class VMobject(Mobject):
 
     @shade_in_3d.setter
     def shade_in_3d(self, value):
+        """Accept False for compatibility. Enabling 3D shading on this planar vector raises
+        NotImplementedError.
+        """
         if value is not False:
             raise NotImplementedError("3D-shaded vector rendering is not supported")
 
@@ -146,22 +151,31 @@ class VMobject(Mobject):
         return self.n_points_per_cubic_curve
 
     def get_group_class(self):
+        """Return VGroup as the container for vector mobjects."""
         return VGroup
 
     @staticmethod
     def get_mobject_type_class():
+        """Return VMobject as the base type for vector mobjects."""
         return VMobject
 
     def get_points_defining_boundary(self):
+        """Return the points used for vector bounds queries."""
         from _manim_path_queries import boundary_points
         return boundary_points(self)
 
     def get_point_mobject(self, center=None):
+        """Create a VectorizedPoint matching this object's style, at its bounds center by
+        default.
+        """
         point = VectorizedPoint(self.get_center() if center is None else center)
         point.match_style(self)
         return point
 
     def __init__(self, *, color=_base.WHITE, shade_in_3d=False, **kwargs):
+        """Initialize editable vector geometry and its paint options. Enabling shade_in_3d is
+        unsupported.
+        """
         if shade_in_3d is not False:
             raise NotImplementedError("3D-shaded vector rendering is not supported")
         # These Python-facing VMobject query settings are part of Manim's
@@ -273,72 +287,90 @@ class VMobject(Mobject):
         return self
 
     def consider_points_equals(self, p0, p1):
+        """Compare point coordinates against this object's equality tolerance."""
         from _manim_path_queries import consider_points_equals
         return consider_points_equals(self, p0, p1)
 
     def consider_points_equals_2d(self, p0, p1):
+        """Compare point positions in the xy plane using this object's tolerance."""
         from _manim_path_queries import consider_points_equals_2d
         return consider_points_equals_2d(self, p0, p1)
 
     def set_points_as_corners(self, points):
+        """Replace the path with straight segments through the supplied coordinates."""
         from _manim_path_editing import set_points_as_corners
         return set_points_as_corners(self, points)
 
     def set_points(self, points):
+        """Replace the packed vector path point data and return self."""
         from _manim_path_editing import set_points
         return set_points(self, points)
 
     def append_points(self, new_points):
+        """Append packed path points, converted to the object's configured dimension."""
         from _manim_path_editing import append_points
         return append_points(self, new_points)
 
     def resize_points(self, new_length, resize_func=_resize_array):
+        """Change the length of the path point array, using resize_func to prepare the result."""
         from _manim_path_editing import resize_points
         return resize_points(self, new_length, resize_func=resize_func)
 
     def clear_points(self):
+        """Remove this object's own path points."""
         from _manim_path_editing import clear_points
         return clear_points(self)
 
     def set_points_smoothly(self, points):
+        """Replace the path with smooth curves through the supplied anchors."""
         from _manim_path_editing import set_points_smoothly
         return set_points_smoothly(self, points)
 
     def make_smooth(self):
+        """Adjust the path handles to smooth the joins at the anchors."""
         return self.change_anchor_mode("smooth")
 
     def make_jagged(self):
+        """Adjust the path handles to form straight segments between the anchors."""
         return self.change_anchor_mode("jagged")
 
     def change_anchor_mode(self, mode):
+        """Rebuild the path handles in smooth or jagged mode."""
         from _manim_path_editing import change_anchor_mode
         return change_anchor_mode(self, mode)
 
     def start_new_path(self, point):
+        """Begin a new subpath at point without joining it to the previous subpath."""
         from _manim_path_editing import start_new_path
         return start_new_path(self, point)
 
     def add_line_to(self, point):
+        """Append a straight segment from the current path end to point."""
         from _manim_path_editing import add_line_to
         return add_line_to(self, point)
 
     def add_quadratic_bezier_curve_to(self, handle, anchor):
+        """Append a quadratic segment using one control point and the ending anchor."""
         from _manim_path_editing import add_quadratic_bezier_curve_to
         return add_quadratic_bezier_curve_to(self, handle, anchor)
 
     def add_cubic_bezier_curve_to(self, handle1, handle2, anchor):
+        """Append a cubic segment using two control points and the ending anchor."""
         from _manim_path_editing import add_cubic_bezier_curve_to
         return add_cubic_bezier_curve_to(self, handle1, handle2, anchor)
 
     def add_smooth_curve_to(self, *points):
+        """Append a smooth continuation using an endpoint and optionally a second control point."""
         from _manim_path_editing import add_smooth_curve_to
         return add_smooth_curve_to(self, *points)
 
     def scale_handle_to_anchor_distances(self, factor):
+        """Scale the displacement of each control handle from its anchor."""
         from _manim_path_editing import scale_handle_to_anchor_distances
         return scale_handle_to_anchor_distances(self, factor)
 
     def add_cubic_bezier_curve(self, anchor1, handle1, handle2, anchor2):
+        """Append an explicit cubic with two anchors and two control points."""
         from _manim_path_editing import edit_points
         return edit_points(
             self,
@@ -347,26 +379,34 @@ class VMobject(Mobject):
         )
 
     def add_cubic_bezier_curves(self, curves):
+        """Append a sequence of cubic Bézier control-point groups."""
         from _manim_path_editing import add_cubic_bezier_curves
         return add_cubic_bezier_curves(self, curves)
 
     def add_subpath(self, points):
+        """Append a separate subpath from packed vector points."""
         from _manim_path_editing import add_subpath
         return add_subpath(self, points)
 
     def set_anchors_and_handles(self, anchors1, handles1, handles2, anchors2):
+        """Replace the path by pairing the starting anchors, controls, and ending anchors by
+        index.
+        """
         from _manim_path_editing import set_anchors_and_handles
         return set_anchors_and_handles(self, anchors1, handles1, handles2, anchors2)
 
     def append_vectorized_mobject(self, vectorized_mobject):
+        """Append another vector mobject's path data to this object."""
         from _manim_path_editing import append_vectorized_mobject
         return append_vectorized_mobject(self, vectorized_mobject)
 
     def add_points_as_corners(self, points):
+        """Extend the current path with straight segments through the supplied points."""
         from _manim_path_editing import add_points_as_corners
         return add_points_as_corners(self, points)
 
     def insert_n_curves(self, n):
+        """Subdivide the path to add n cubic segments while preserving its shape."""
         from _manim_path_editing import insert_n_curves
         return insert_n_curves(self, n)
 
@@ -380,6 +420,7 @@ class VMobject(Mobject):
         return bezier_remap(curves, len(curves) + n).reshape(-1, 3)
 
     def get_subcurve(self, a, b):
+        """Return a detached copy restricted to the normalized path interval from a to b."""
         from _manim_semantic_handles import _clone_mobject
         from _noon_errors import engine_call
 
@@ -392,74 +433,96 @@ class VMobject(Mobject):
         return _clone_mobject(self, prepare_copy=prepare_copy)
 
     def get_subpaths(self):
+        """Return the point arrays for the separate subpaths in this vector object."""
         from _manim_path_queries import subpaths
         return subpaths(self)
 
     def get_subpath_split_indices_from_points(self, points, n_dims=3):
+        """Find subpath boundaries in packed points by comparing adjacent segment endpoints."""
         from _manim_path_queries import subpath_split_indices
         return subpath_split_indices(self, points, n_dims)
 
     def get_subpaths_from_points(self, points):
+        """Split a packed point array into separate disconnected subpath arrays."""
         from _manim_path_queries import subpaths_from_points
         return subpaths_from_points(self, points)
 
     def gen_subpaths_from_points_2d(self, points):
+        """Yield subpaths split using continuity in the xy plane."""
         from _manim_path_queries import gen_subpaths_from_points_2d
         return gen_subpaths_from_points_2d(self, points)
 
     def gen_cubic_bezier_tuples_from_points(self, points):
+        """Yield successive cubic Bézier point groups from the packed array."""
         from _manim_path_queries import gen_cubic_bezier_tuples_from_points
         return gen_cubic_bezier_tuples_from_points(self, points)
 
     def get_cubic_bezier_tuples_from_points(self, points):
+        """Collect cubic Bézier point groups from the packed array."""
         from _manim_path_queries import cubic_bezier_tuples_from_points
         return cubic_bezier_tuples_from_points(self, points)
 
     def get_cubic_bezier_tuples(self):
+        """Return the cubic Bézier point groups in this object's path."""
         from _manim_path_queries import cubic_bezier_tuples
         return cubic_bezier_tuples(self)
 
     def is_closed(self):
+        """Test whether the first and last points meet within tolerance. An empty path raises
+        IndexError.
+        """
         from _manim_path_queries import is_closed
         return is_closed(self)
 
     def get_num_curves(self):
+        """Return the number of complete curve segments in this path."""
         from _manim_path_queries import curve_count
         return curve_count(self)
 
     def get_nth_curve_points(self, n):
+        """Return the packed control points of curve n, indexed from zero."""
         from _manim_path_queries import curve_points
         return curve_points(self, n)
 
     def get_nth_curve_length_pieces(self, n, sample_points=None):
+        """Return sampled distances between successive points along curve n."""
         from _manim_path_queries import curve_length_pieces
         return curve_length_pieces(self, n, sample_points)
 
     def get_nth_curve_length(self, n, sample_points=None):
+        """Estimate curve n's length by summing sampled segment distances."""
         from _manim_path_queries import curve_length
         return curve_length(self, n, sample_points)
 
     def get_nth_curve_function(self, n):
+        """Return a callable that evaluates curve n at a Bézier parameter."""
         from _manim_path_queries import curve_function
         return curve_function(self, n)
 
     def get_nth_curve_function_with_length(self, n, sample_points=None):
+        """Return the evaluator for curve n and its sampled length."""
         from _manim_path_queries import curve_function_with_length
         return curve_function_with_length(self, n, sample_points)
 
     def get_curve_functions(self):
+        """Yield curve evaluators in path order."""
         from _manim_path_queries import curve_functions
         yield from curve_functions(self)
 
     def get_curve_functions_with_lengths(self, **kwargs):
+        """Yield each curve evaluator together with its sampled length."""
         from _manim_path_queries import curve_functions_with_lengths
         yield from curve_functions_with_lengths(self, **kwargs)
 
     def get_direction(self):
+        """Return the planar winding direction as CW or CCW."""
         from _manim_path_queries import path_direction
         return path_direction(self)
 
     def force_direction(self, target_direction):
+        """Reverse the path if needed to match CW or CCW. Other direction values raise
+        ValueError.
+        """
         if target_direction not in ("CW", "CCW"):
             raise ValueError('Invalid input for force_direction. Use "CW" or "CCW"')
         if self.get_direction() != target_direction:
@@ -467,64 +530,82 @@ class VMobject(Mobject):
         return self
 
     def get_start_anchors(self):
+        """Return the starting anchors of all full curve segments."""
         from _manim_path_queries import path_points
         return path_points(self, "startAnchors")
 
     def get_end_anchors(self):
+        """Return the ending anchors of all full curve segments."""
         from _manim_path_queries import path_points
         return path_points(self, "endAnchors")
 
     def get_anchors(self):
+        """Return the path anchors used by the vector compatibility API."""
         from _manim_path_queries import path_points
         return path_points(self, "anchors")
 
     def get_anchors_and_handles(self):
+        """Return the starting anchors, first controls, second controls, and ending anchors
+        separately.
+        """
         from _manim_path_queries import anchors_and_handles
         return anchors_and_handles(self)
 
     def reverse_direction(self):
+        """Reverse the order and orientation of the path points."""
         from _manim_path_editing import edit_points
         return edit_points(self, "reverseDirection", ())
 
     def align_points(self, vmobject):
+        """Align this vector path's point structure with another vector object for interpolation."""
         from _manim_path_editing import align_points
         return align_points(self, vmobject)
 
     def align_rgbas(self, vmobject):
+        """Validate that both objects use compatible single-row paint layers for interpolation."""
         from _manim_path_editing import align_rgbas
         return align_rgbas(self, vmobject)
 
     def pointwise_become_partial(self, vmobject, a, b):
+        """Replace this object's points with the interval from a to b along vmobject's path."""
         from _manim_path_editing import pointwise_become_partial
         return pointwise_become_partial(self, vmobject, a, b)
 
     def close_path(self):
+        """Connect the open subpath back to its starting point."""
         from _manim_path_editing import close_path
         return close_path(self)
 
     def set_color_by_gradient(self, *colors):
+        """Apply a color ramp across this vector mobject's point-bearing family members."""
         from _manim_semantic_handles import _set_color_by_gradient
         return _set_color_by_gradient(self, *colors)
 
     set_submobject_colors_by_gradient = set_color_by_gradient
 
     def get_fill_color(self):
+        """Return the first color in the current fill."""
         return self.get_fill_colors()[0]
 
     def get_fill_rgbas(self):
+        """Return fill color and opacity as RGBA rows."""
         from _manim_semantic_handles import _paint_color
         return _manim_rgba_rows(_paint_color(self, "fill"), self.get_fill_opacity())
 
     def get_fill_colors(self):
+        """Return a color object for each fill row."""
         return _manim_colors_from_rgbas(self.get_fill_rgbas())
 
     def get_fill_opacities(self):
+        """Return the alpha components of the current fill rows."""
         return _manim_opacities_from_rgbas(self.get_fill_rgbas())
 
     def get_stroke_color(self, background=False):
+        """Return the first stroke color. Pass background=True for the background stroke."""
         return self.get_stroke_colors(background)[0]
 
     def get_stroke_rgbas(self, background=False):
+        """Return RGBA rows for the primary or background stroke."""
         if background:
             from _manim_semantic_handles import (
                 _get_background_stroke_color,
@@ -538,12 +619,15 @@ class VMobject(Mobject):
         return _manim_rgba_rows(_paint_color(self, "stroke"), self.get_stroke_opacity())
 
     def get_stroke_colors(self, background=False):
+        """Return colors from the primary or background stroke rows."""
         return _manim_colors_from_rgbas(self.get_stroke_rgbas(background))
 
     def get_stroke_opacities(self, background=False):
+        """Return the alpha components of the primary or background stroke rows."""
         return _manim_opacities_from_rgbas(self.get_stroke_rgbas(background))
 
     def get_stroke_width(self, background=False):
+        """Return the primary stroke width, or the background width when requested."""
         if background:
             from _manim_semantic_handles import _get_background_stroke_width
             return _get_background_stroke_width(self)
@@ -551,9 +635,13 @@ class VMobject(Mobject):
         return _get_stroke_width(self)
 
     def get_sheen_factor(self):
+        """Return zero. The vector compatibility layer has no sheen factor."""
         return 0.0
 
     def generate_rgbas_array(self, color, opacity):
+        """Pair colors and opacities as numeric RGBA rows, cycling shorter inputs to equalize
+        their lengths.
+        """
         from _manim_iterables import make_even, tuplify
 
         def parse_color(value):
@@ -688,25 +776,39 @@ class VMobject(Mobject):
         )
 
     def get_sheen_direction(self):
+        """Return the stored sheen direction vector used by the compatibility API."""
         from _manim_semantic_handles import _get_sheen_direction
         return _get_sheen_direction(self)
 
     def get_gradient_start_and_end_points(self):
+        """Return planar gradient endpoints derived from bounds and sheen direction. A
+        nonzero z direction is unsupported.
+        """
         from _manim_semantic_handles import _get_gradient_start_and_end_points
         return _get_gradient_start_and_end_points(self)
 
     def get_background_image(self):
+        """Return None. For supported textures use shared image paint."""
         return None
 
     def color_using_background_image(self, background_image):
+        """Pass None to reset the color to white. Image-based coloring through this method is
+        unsupported.
+        """
         from _manim_semantic_handles import _color_using_background_image
         return _color_using_background_image(self, background_image)
 
     def match_background_image(self, vmobject):
+        """Apply the compatibility background reset from vmobject. An actual background image
+        is unsupported.
+        """
         from _manim_semantic_handles import _match_background_image
         return _match_background_image(self, vmobject)
 
     def get_style(self, simple=False):
+        """Return fill and stroke options. Pass simple=True for representative colors and
+        opacities.
+        """
         style = {
             "stroke_opacity": self.get_stroke_opacity(),
             "stroke_width": self.get_stroke_width(),
@@ -744,6 +846,9 @@ class VMobject(Mobject):
         background_image=None,
         family=True,
     ):
+        """Update fill, primary stroke, and background stroke through one style call. Omitted
+        options preserve existing values.
+        """
         from _manim_semantic_handles import _set_style
         return _set_style(self, fill_color, fill_opacity, stroke_color,
                           stroke_width, stroke_opacity, background_stroke_color,
@@ -751,18 +856,26 @@ class VMobject(Mobject):
                           sheen_factor, sheen_direction, background_image, family)
 
     def interpolate_color(self, mobject1, mobject2, alpha):
+        """Set the supported paint properties by interpolating between two mobject styles at
+        alpha.
+        """
         from _manim_semantic_handles import _interpolate_manim_style
         return _interpolate_manim_style(self, mobject1, mobject2, alpha)
 
     def set_background_stroke(self, **kwargs):
+        """Set the separate background stroke using the options accepted by set_stroke."""
         kwargs["background"] = True
         return self.set_stroke(**kwargs)
 
     def set_cap_style(self, cap_style):
+        """Set the shape of the ends of open stroke segments."""
         from _manim_semantic_handles import _set_cap_style
         return _set_cap_style(self, cap_style)
 
     def set_shade_in_3d(self, value=True, z_index_as_group=False):
+        """Accept False for the planar vector profile. Enabling shading or grouped z-index
+        raises NotImplementedError.
+        """
         if value is not False or z_index_as_group:
             raise NotImplementedError(
                 "3D shading and z-index grouping require spatial renderer support"
@@ -770,30 +883,39 @@ class VMobject(Mobject):
         return self
 
     def set_sheen_direction(self, direction, family=True):
+        """Set the stored sheen direction, including on family members by default."""
         from _manim_semantic_handles import _set_sheen_direction
         return _set_sheen_direction(self, direction, family)
 
     def rotate_sheen_direction(self, angle, axis=_base.OUT, family=True):
+        """Rotate the stored direction by angle in radians around axis."""
         from _manim_semantic_handles import _rotate_sheen_direction
         return _rotate_sheen_direction(self, angle, axis, family)
 
     def set_sheen(self, factor, direction=None, family=True):
+        """Set the optional sheen direction. Only a factor of zero is supported."""
         from _manim_semantic_handles import _set_sheen
         return _set_sheen(self, factor, direction, family)
 
     def match_style(self, vmobject, family=True):
+        """Copy supported paint properties from vmobject, including corresponding family
+        styles by default.
+        """
         from _manim_semantic_handles import _match_style
         return _match_style(self, vmobject, family)
 
     def copy(self) -> VMobject:
+        """Return an independently editable copy of this vector mobject."""
         from _manim_semantic_handles import _copy_mobject
         return _copy_mobject(self)
 
     def set_color(self, color: object, family: bool = True) -> VMobject:
+        """Update vector fill and stroke color. By default apply the change to the family."""
         from _manim_updaters import _canonical_vmobject_set_color
         return _canonical_vmobject_set_color(self, color, family=family)
 
     def set_fill(self, color: object = None, opacity: float | None = None, family: bool = True) -> VMobject:
+        """Update vector fill color or opacity. With family=True, include supported descendants."""
         from _manim_updaters import _canonical_vmobject_set_fill
         return _canonical_vmobject_set_fill(self, color=color, opacity=opacity, family=family)
 
@@ -805,6 +927,9 @@ class VMobject(Mobject):
         background: bool = False,
         family: bool = True,
     ) -> VMobject:
+        """Update stroke color, width, or opacity. Set background=True to edit the background
+        stroke.
+        """
         if background:
             from _manim_semantic_handles import _set_background_stroke
             return _set_background_stroke(self, color, width, opacity, family)
@@ -812,14 +937,17 @@ class VMobject(Mobject):
         return _canonical_vmobject_set_stroke(self, color=color, width=width, opacity=opacity, family=family)
 
     def set_opacity(self, opacity: float, family: bool = True) -> VMobject:
+        """Set fill and stroke opacity together. By default include family members."""
         from _manim_updaters import _canonical_vmobject_set_opacity
         return _canonical_vmobject_set_opacity(self, opacity, family=family)
 
     def get_fill_opacity(self) -> float:
+        """Return the fill opacity, with 0 transparent and 1 opaque."""
         from _manim_semantic_handles import _get_fill_opacity
         return _get_fill_opacity(self)
 
     def get_stroke_opacity(self, background=False) -> float:
+        """Return the primary or background stroke opacity."""
         if background:
             return float(self.get_stroke_opacities(background=True)[0])
         from _manim_semantic_handles import _get_stroke_opacity
@@ -827,10 +955,12 @@ class VMobject(Mobject):
 
 
     def point_from_proportion(self, alpha: float) -> _base.Vec2:
+        """Evaluate the vector path at a normalized distance along it."""
         from _manim_path_queries import point_from_proportion
         return point_from_proportion(self, alpha)
 
     def proportion_from_point(self, point: object) -> float:
+        """Query the normalized path position of a point on this vector's geometry."""
         from _manim_path_queries import _reject_staged_custom_stride_query
         _reject_staged_custom_stride_query(self)
         self.throw_error_if_no_points()
@@ -838,14 +968,19 @@ class VMobject(Mobject):
         return proportion_from_point(self, point)
 
     def get_last_point(self) -> _base.Vec2:
+        """Return the last point in the path data."""
         from _manim_path_queries import last_point
         return last_point(self)
 
     def has_new_path_started(self) -> bool:
+        """Return whether the stored points end with a new subpath anchor."""
         from _manim_path_queries import has_new_path_started
         return has_new_path_started(self)
 
     def get_arc_length(self, sample_points_per_curve: int | None = None) -> float:
+        """Estimate total path length. Supply sample_points_per_curve to change the sampling
+        density.
+        """
         from _manim_path_queries import arc_length
         return arc_length(self, sample_points_per_curve)
 
@@ -863,6 +998,9 @@ class VectorizedPoint(VMobject):
         artificial_height=0.01,
         **kwargs,
     ) -> None:
+        """Create a point placeholder at location, with transparent fill and separate layout
+        width and height by default.
+        """
         self.artificial_width = artificial_width
         self.artificial_height = artificial_height
         super().__init__(
@@ -875,21 +1013,26 @@ class VectorizedPoint(VMobject):
 
     @VMobject.width.getter
     def width(self) -> float:
+        """The artificial width used for layout."""
         return self.artificial_width
 
     @VMobject.height.getter
     def height(self) -> float:
+        """The artificial height used for layout."""
         return self.artificial_height
 
     def get_location(self):
+        """Return the stored point's location."""
         return self.get_start()
 
     def set_location(self, new_loc):
+        """Move the single stored point to new_loc."""
         self.set_points([new_loc])
         return self
 
 
 class Circle(VMobject):
+    """A planar circle with a radius in scene units."""
     def __init__(
         self,
         radius: float = 1.0,
@@ -897,6 +1040,7 @@ class Circle(VMobject):
         color: _base.Color | None = None,
         **kwargs: Any,
     ) -> None:
+        """Create a circle centered at the origin with the requested radius and optional color."""
         from _manim_semantic_handles import _circle_init
         _circle_init(self, radius, color=color, **kwargs)
 
@@ -907,11 +1051,15 @@ class Circle(VMobject):
         stretch: bool = False,
         buffer_factor: float = 1.2,
     ) -> Circle:
+        """Center the circle on a target, then size it to surround the target with a
+        multiplicative buffer.
+        """
         from _manim_semantic_handles import _circle_surround
         return _circle_surround(self, mobject, dim_to_match, stretch, buffer_factor)
 
 
 class Rectangle(VMobject):
+    """A planar, axis-aligned rectangle defined by width and height."""
     def __init__(
         self,
         width: float = 4.0,
@@ -920,6 +1068,7 @@ class Rectangle(VMobject):
         color: _base.Color | None = None,
         **kwargs: Any,
     ) -> None:
+        """Create a rectangle centered at the origin, sized in scene units."""
         from _manim_semantic_handles import _rectangle_init
         _rectangle_init(self, width, height, color=color, **kwargs)
 
@@ -930,18 +1079,22 @@ class ScreenRectangle(Rectangle):
     def __init__(
         self, aspect_ratio: float = 16.0 / 9.0, height: float = 4, **kwargs: Any
     ) -> None:
+        """Create a rectangle with the given height and width-to-height ratio."""
         super().__init__(width=aspect_ratio * height, height=height, **kwargs)
 
     @property
     def aspect_ratio(self) -> float:
+        """The current bounding width divided by height."""
         return self.width / self.height
 
     @aspect_ratio.setter
     def aspect_ratio(self, value: float) -> None:
+        """Stretch the width to set the ratio at the current height."""
         self.stretch_to_fit_width(value * self.height)
 
 
 class Square(Rectangle):
+    """A rectangle with equal initial width and height."""
     def __init__(
         self,
         side_length: float = 2.0,
@@ -949,11 +1102,13 @@ class Square(Rectangle):
         color: _base.Color | None = None,
         **kwargs: Any,
     ) -> None:
+        """Create a square with side_length in scene units."""
         from _manim_semantic_handles import _square_init
         _square_init(self, side_length, color=color, **kwargs)
 
 
 class Line(VMobject):
+    """A straight vector segment between two scene points."""
     def __init__(
         self,
         start: object = None,
@@ -962,19 +1117,23 @@ class Line(VMobject):
         color: _base.Color | None = None,
         **kwargs: Any,
     ) -> None:
+        """Create a line between the supplied endpoints with optional color and path options."""
         from _manim_semantic_handles import _line_init
         _line_init(self, start, end, color=color, **kwargs)
 
     def get_start(self) -> _base.Vec2:
+        """Return the line's current start point in scene coordinates."""
         from _manim_geometry import _line_get_start
         return _line_get_start(self)
 
     def get_end(self) -> _base.Vec2:
+        """Return the line's current endpoint in scene coordinates."""
         from _manim_geometry import _line_get_end
         return _line_get_end(self)
 
 
 class Path(VMobject):
+    """A vector mobject built from a VectorPath command sequence."""
     def __init__(
         self,
         path: _base.VectorPath,
@@ -982,6 +1141,7 @@ class Path(VMobject):
         color: _base.Color | None = None,
         **kwargs: Any,
     ) -> None:
+        """Construct a styled mobject from the supplied path commands."""
         from _manim_semantic_handles import _path_init
         _path_init(self, path, color=color, **kwargs)
 
@@ -1332,6 +1492,7 @@ class Group(Mobject):
     """Manim base-Mobject family with shared Rust membership."""
 
     def set_points(self, value):
+        """Replace the group's own points through a deprecated compatibility method."""
         import warnings
         warnings.warn(
             "This method is not guaranteed to stay around. Please prefer "
@@ -1346,11 +1507,13 @@ class Group(Mobject):
 @_with_family_methods
 class VGroup(VMobject):
     # Vector paint overrides the generic family wrapper methods installed below.
+    """An ordered family of vector mobjects that can be arranged, styled, or animated together."""
     match_style = VMobject.match_style
     set_style = VMobject.set_style
 
     def __init__(self, *mobjects, z_index=0, color=_base.WHITE, shade_in_3d=False,
                  stroke=None, stroke_width=None):
+        """Create an ordered vector family from its initial members and optional group style."""
         from _manim_semantic_handles import _as_sketch_stroke
 
         stroke = _as_sketch_stroke(stroke)
@@ -1363,6 +1526,7 @@ class VGroup(VMobject):
             self.set_stroke(stroke, stroke_width)
 
     def get_point_mobject(self, center=None):
+        """Return a point placeholder with the group's style, centered on its bounds by default."""
         if center is None:
             center = self.get_center()
         point = VectorizedPoint(center)
@@ -1370,6 +1534,7 @@ class VGroup(VMobject):
         return point
 
     def get_fill_opacity(self):
+        """Return the group's current fill opacity."""
         from _manim_semantic_handles import _get_fill_opacity
         return _get_fill_opacity(self)
 
@@ -1379,6 +1544,7 @@ class VGroup(VMobject):
         opacity: float | None = None,
         family: bool = True,
     ) -> VGroup:
+        """Update vector fill, including supported family members by default."""
         if not _is_shared_family(self) and getattr(self, "_semantic_handle", None) is not None:
             return _base.Mobject.set_fill(self, color, opacity)
         from _manim_semantic_handles import _group_set_fill
@@ -1387,6 +1553,7 @@ class VGroup(VMobject):
     def set_stroke(self, color: object = None, width: float | None = None,
                    opacity: float | None = None, background: bool = False,
                    family: bool = True) -> VGroup:
+        """Update the group's primary or background stroke, with optional family propagation."""
         if background:
             from _manim_semantic_handles import _set_background_stroke
             return _set_background_stroke(self, color, width, opacity, family)
@@ -1396,18 +1563,22 @@ class VGroup(VMobject):
         return _group_set_stroke(self, color, width, opacity, family)
 
     def set_opacity(self, opacity: float, family: bool = True) -> VGroup:
+        """Set group opacity and, by default, propagate it through the supported family."""
         if not _is_shared_family(self) and getattr(self, "_semantic_handle", None) is not None:
             return _base.Mobject.set_opacity(self, opacity)
         from _manim_semantic_handles import _group_set_opacity
         return _group_set_opacity(self, opacity, family)
 
     def make_smooth(self):
+        """Switch the group's vector paths to smooth anchor mode."""
         return self.change_anchor_mode("smooth")
 
     def make_jagged(self):
+        """Switch the group's vector paths to jagged anchor mode."""
         return self.change_anchor_mode("jagged")
 
     def change_anchor_mode(self, mode):
+        """Rebuild handles for the group's vector paths in the selected anchor mode."""
         from _manim_path_editing import change_anchor_mode
         return change_anchor_mode(self, mode)
 
@@ -1416,6 +1587,9 @@ class CurvesAsSubmobjects(VGroup):
     """Expose each shared-Rust cubic path segment as a styled VMobject child."""
 
     def __init__(self, vmobject: VMobject, **kwargs: Any) -> None:
+        """Make a group with one independently editable, style-matched vector mobject per
+        source curve.
+        """
         super().__init__(**kwargs)
         for curve in vmobject.get_cubic_bezier_tuples():
             part = VMobject()
@@ -1462,6 +1636,9 @@ class VDict(VGroup, VMobject):
         show_keys: bool = False,
         **kwargs: Any,
     ) -> None:
+        """Build a vector family keyed by a mapping or iterable of pairs. Rendering keys with
+        show_keys is unsupported.
+        """
         if show_keys:
             raise NotImplementedError(
                 "VDict show_keys requires adding text submobjects to geometry objects"
@@ -1479,11 +1656,13 @@ class VDict(VGroup, VMobject):
         mapping_or_iterable: Mapping[Hashable, VMobject]
         | Iterable[tuple[Hashable, VMobject]],
     ) -> Self:
+        """Add or replace entries from a mapping or sequence of key-value pairs."""
         for key, value in dict(mapping_or_iterable).items():
             self.add_key_value_pair(key, value)
         return self
 
     def remove(self, key: Hashable) -> Self:
+        """Remove the keyed vector member. An absent key raises KeyError."""
         if key not in self.submob_dict:
             raise KeyError(f"The given key '{key!s}' is not present in the VDict")
         super().remove(self.submob_dict[key])
@@ -1506,9 +1685,11 @@ class VDict(VGroup, VMobject):
         return key in self.submob_dict
 
     def get_all_submobjects(self):
+        """Return a live view of the dictionary's vector values."""
         return self.submob_dict.values()
 
     def add_key_value_pair(self, key: Hashable, value: VMobject) -> Self:
+        """Add or replace one vector member under key."""
         if not isinstance(value, (VMobject, VGroup)):
             raise TypeError(
                 f"VDict values must be VMobjects, got {type(value).__name__}"
@@ -1555,6 +1736,9 @@ class MoveToTarget:
     """Manim target-editor request over the ordinary shared Transform path."""
 
     def __new__(cls, mobject: object, **kwargs: Any):
+        """Create a transform to the editable target from generate_target. A mobject without
+        a target raises ValueError.
+        """
         if not isinstance(mobject, Mobject):
             raise TypeError("MoveToTarget target must be a Mobject")
         if not hasattr(mobject, "target"):
@@ -1569,6 +1753,9 @@ class Restore:
     """Animate to the saved shared-semantic snapshot with ordinary Transform."""
 
     def __new__(cls, mobject: object, **kwargs: Any):
+        """Create a transform to a previously saved mobject state. Call save_state before
+        constructing it.
+        """
         if not isinstance(mobject, Mobject):
             raise TypeError("Restore target must be a Mobject")
         target = getattr(mobject, "saved_state", None)

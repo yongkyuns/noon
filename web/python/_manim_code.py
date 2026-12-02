@@ -67,6 +67,9 @@ class Code(_compat.VGroup):
         line_numbers_from=1, background="rectangle", background_config=None,
         paragraph_config=None,
     ):
+        """Create a syntax-highlighted code block from source text or a file, with options
+        for theme, line numbers, and backdrop.
+        """
         if _create_code is None or _new_code_options is None:
             raise RuntimeError("Code requires Noon’s shared Rust authoring runtime")
         if code_file is not None:
@@ -179,16 +182,19 @@ class Code(_compat.VGroup):
 
     @staticmethod
     def get_styles_list():
+        """Return the names of the syntax themes available from the active text provider."""
         if _code_styles_list is None:
             raise RuntimeError("Code requires Noon’s shared Rust authoring runtime")
         return [str(name) for name in engine_call(_code_styles_list)]
 
     @staticmethod
     def get_languages_list():
+        """Return the names of the languages available from the active syntax provider."""
         if _code_languages_list is None:
             raise RuntimeError("Code requires Noon’s shared Rust authoring runtime")
         return [str(name) for name in engine_call(_code_languages_list)]
 
     @staticmethod
     def get_pygments_style(style):
+        """Noon uses native named themes. This compatibility method raises NotImplementedError."""
         raise NotImplementedError("Code uses native named themes and does not construct Python Pygments Style classes")

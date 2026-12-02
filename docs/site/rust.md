@@ -51,6 +51,7 @@ Source changes require a rebuild rather than entering Rust into the Python edito
 
 ## API and asynchronous authoring
 
+The [Rust API guide](rust-api.html) links tasks to the relevant types and methods.
 The generated [Rust API](rust/noon/index.html) contains compiler-produced
 signatures and trait relationships. The [implementation reference](reference.html#authoring)
 also explains `Scene::script`, async completion boundaries, ordinary callbacks,

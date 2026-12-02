@@ -221,6 +221,9 @@ def _cell_position(handle, pos):
 class Table(_compat.VGroup):
     """A normal retained family: entries, lines and highlights remain Rust handles."""
     def __init__(self, table, **kwargs):
+        """Lay out a rectangular grid of entries. Use row_labels and col_labels to label the
+        axes of the table.
+        """
         if _use_custom_element_converter(self, table, kwargs, require_converter=True):
             return
         row_label_mobjects = kwargs.pop("row_labels", None)
@@ -363,11 +366,13 @@ class Table(_compat.VGroup):
         return self._query_entry_wrapper(handle, getattr(parent, "_semantic_member_wrappers", None))
 
     def get_entries_without_labels(self, pos=None):
+        """Return all body entries, or the body entry at the one-based position pos."""
         if pos is None:
             return self._canonical_entry_group("bodyEntriesFamily")
         return self._positioned_entry(pos, True)
 
     def get_entries(self, pos=None):
+        """Return the entry group with labels, or the entry at the supplied one-based position."""
         if pos is None:
             return self._canonical_entry_group("entriesFamily")
         return self._positioned_entry(pos, False)
@@ -400,9 +405,11 @@ class Table(_compat.VGroup):
         return group
 
     def get_horizontal_lines(self):
+        """Return the table's horizontal divider objects."""
         return self._line_group("getHorizontalLines", "_horizontal_lines_cache")
 
     def get_vertical_lines(self):
+        """Return the table's vertical divider objects."""
         return self._line_group("getVerticalLines", "_vertical_lines_cache")
 
     def _query_grid(self, method):
@@ -412,18 +419,23 @@ class Table(_compat.VGroup):
         ])
 
     def get_rows(self):
+        """Return the table entries grouped in row order."""
         return self._query_grid("rows")
 
     def get_columns(self):
+        """Return the table entries grouped in column order."""
         return self._query_grid("columns")
 
     def get_row_labels(self):
+        """Return the row label objects in display order."""
         return self._query_entries("rowLabels")
 
     def get_col_labels(self):
+        """Return the column label objects in display order."""
         return self._query_entries("columnLabels")
 
     def get_labels(self):
+        """Return all table label objects."""
         return self._query_entries("labels")
 
     def _rectangle_wrapper(self, handle):
@@ -435,6 +447,9 @@ class Table(_compat.VGroup):
         return wrapper
 
     def get_cell(self, pos=(1, 1), **kwargs):
+        """Return a mobject representing the bounds of the specified one-based cell. Custom
+        styling options are unsupported.
+        """
         if kwargs:
             raise NotImplementedError("cell styling is owned by the Rust table API")
         if _table_cell is None:
@@ -444,6 +459,9 @@ class Table(_compat.VGroup):
         return self._rectangle_wrapper(engine_call(_table_cell, context, selection, column))
 
     def get_highlighted_cell(self, pos=(1, 1), color=_base.PURE_YELLOW, **kwargs):
+        """Create a separate highlight for a one-based cell with a fill opacity of 0.75 by
+        default.
+        """
         opacity = float(kwargs.pop("fill_opacity", 0.75))
         if kwargs:
             raise NotImplementedError("unsupported highlighted-cell option(s): " + ", ".join(sorted(kwargs)))
@@ -460,6 +478,7 @@ class Table(_compat.VGroup):
         ))
 
     def add_highlighted_cell(self, pos=(1, 1), color=_base.PURE_YELLOW, **kwargs):
+        """Add a highlight to the table at a one-based cell position."""
         opacity = float(kwargs.pop("fill_opacity", 0.75))
         if kwargs:
             raise NotImplementedError("unsupported highlighted-cell option(s): " + ", ".join(sorted(kwargs)))
@@ -480,7 +499,11 @@ class Table(_compat.VGroup):
 
 
 class MathTable(Table):
+    """A table with entries rendered as math."""
     def __init__(self, table, **kwargs):
+        """Build a table of math entries from the supplied rows. The default converter uses
+        math typesetting.
+        """
         if _use_custom_element_converter(self, table, kwargs, require_converter=True):
             return
         if _create_math_table is None:
@@ -490,7 +513,9 @@ class MathTable(Table):
 
 
 class IntegerTable(Table):
+    """A table with integer-valued entries."""
     def __init__(self, table, **kwargs):
+        """Build a table from rows of integers using the integer display converter by default."""
         if _use_custom_element_converter(self, table, kwargs, require_converter=True):
             return
         if _create_integer_table is None:
@@ -500,8 +525,12 @@ class IntegerTable(Table):
 
 
 class DecimalTable(Table):
+    """A table with formatted decimal entries."""
     def __init__(self, table, element_to_mobject=_UNSET,
                  element_to_mobject_config=_UNSET, **kwargs):
+        """Build a table using decimal formatting by default. Supply element_to_mobject to
+        use a custom converter.
+        """
         if _use_custom_element_converter(
             self,
             table,
@@ -523,7 +552,11 @@ class DecimalTable(Table):
 
 
 class MobjectTable(Table):
+    """A table whose cells hold mobjects supplied by the caller."""
     def __init__(self, table, **kwargs):
+        """Lay out the given rows of mobjects. The default converter uses each object as
+        supplied.
+        """
         element_to_mobject = kwargs.pop("element_to_mobject", lambda value: value)
         element_to_mobject_config = kwargs.pop("element_to_mobject_config", {})
         if not callable(element_to_mobject):

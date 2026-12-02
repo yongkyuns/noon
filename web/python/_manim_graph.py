@@ -99,6 +99,7 @@ class _GraphBase(_compat.Group):
 
     def __init__(self, vertices, edges, layout="circular", *, layout_scale=2.0,
                  layout_center=(0.0, 0.0), **kwargs):
+        """Build a graph from vertex keys and edge pairs with circular or explicit placement."""
         vertex_config = kwargs.pop("vertex_config", None)
         edge_config = kwargs.pop("edge_config", None)
         if kwargs:
@@ -182,9 +183,11 @@ class _GraphBase(_compat.Group):
 
     @property
     def vertices(self):
+        """Map each vertex key to its drawable handle."""
         return {key: self[key] for key in self._graph_key_ids}
 
     def add_vertices(self, vertices):
+        """Add vertices from a mapping of hashable keys to positions."""
         if not isinstance(vertices, Mapping):
             raise TypeError("Graph vertices must be a mapping of hashable keys to positions")
         pending, ids, positions = [], [], []
@@ -217,6 +220,7 @@ class _GraphBase(_compat.Group):
         return self
 
     def remove_vertices(self, vertices):
+        """Remove the vertices identified by the supplied keys. Unknown keys raise ValueError."""
         keys = list(vertices)
         try:
             ids = [self._graph_key_ids[key] for key in keys]
@@ -229,6 +233,7 @@ class _GraphBase(_compat.Group):
         return self
 
     def remove_edges(self, edges):
+        """Remove the supplied edge pairs from the graph."""
         engine_call(self._context().graphRemoveEdges, self._graph_handle,
                     _array(self._edge_ids(edges)), operation="Graph.remove_edges")
         return self
@@ -249,6 +254,7 @@ class _GraphBase(_compat.Group):
         return clone
 
     def change_layout(self, layout="circular", *, scale=2.0, center=(0.0, 0.0), positions=None):
+        """Reposition vertices with a circular layout or a mapping of explicit positions."""
         if isinstance(layout, Mapping):
             positions, layout = layout, "explicit"
         if layout == "circular":

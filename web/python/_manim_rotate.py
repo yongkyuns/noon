@@ -43,6 +43,9 @@ class Rotate:
         about_edge: object | None = None,
         **kwargs: Any,
     ) -> None:
+        """Animate a drawable through angle radians around axis and an optional pivot. Group
+        targets are unsupported.
+        """
         if isinstance(mobject, (_compat.Group, _compat.VGroup)):
             raise NotImplementedError(
                 "Rotate(Group/VGroup) requires retained family pivot motion and is not yet supported"
@@ -90,6 +93,7 @@ class Rotating(Rotate):
         rate_func: object = _rate_functions.linear,
         **kwargs: Any,
     ) -> None:
+        """Animate rotation at a constant rate by default, making a full turn in five seconds."""
         if isinstance(mobject, (_compat.Group, _compat.VGroup)):
             raise NotImplementedError(
                 "Rotating(Group/VGroup) requires retained family pivot motion and is not yet supported"
@@ -136,6 +140,9 @@ class FocusOn:
         run_time: float = 2.0,
         **kwargs: Any,
     ) -> None:
+        """Animate a focus pulse around a point or supported mobject, with the given color
+        and opacity.
+        """
         if isinstance(focus_point, (_compat.Group, _compat.VGroup)):
             raise NotImplementedError(
                 "FocusOn(Group/VGroup) requires retained family center semantics and is not yet supported"

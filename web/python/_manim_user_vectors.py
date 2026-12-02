@@ -6,30 +6,44 @@ import math
 
 
 def complex_to_R3(complex_num: complex) -> np.ndarray:
+    """Return a NumPy point (real, imaginary, 0) for a complex number."""
     import numpy as np
     return np.array((complex_num.real, complex_num.imag, 0))
 
 
 def R3_to_complex(point: Sequence[float]) -> np.ndarray:
+    """Turn the first two coordinates of a point into the real and imaginary parts of a
+    complex number.
+    """
     return complex(*point[:2])
 
 
 def complex_func_to_R3_func(
     complex_func: Callable[[complex], complex],
 ) -> Callable[[Point3DLike], Point3D]:
+    """Adapt a complex function to accept a scene point and return a planar three-component
+    NumPy point.
+    """
     return lambda p: complex_to_R3(complex_func(R3_to_complex(p)))
 
 
 def center_of_mass(points: PointNDLike_Array) -> PointND:
+    """Return the equally weighted arithmetic mean of the input points along axis zero."""
     import numpy as np
     return np.average(points, 0, np.ones(len(points)))
 
 
 def midpoint(point1: Sequence[float], point2: Sequence[float]) -> float | np.ndarray:
+    """Return the arithmetic mean position of two points."""
     return center_of_mass([point1, point2])
 
 
 def normalize(vect: np.ndarray | tuple[float], fall_back: np.ndarray | None = None) -> np.ndarray:
+    """Return a unit vector or handle a zero vector with a fallback.
+
+    With no fallback, return zeros. On the zero-length path the fallback must
+    support truth-value testing. A multi-element NumPy array raises ValueError.
+    """
     import numpy as np
     norm = np.linalg.norm(vect)
     if norm > 0:
@@ -38,6 +52,7 @@ def normalize(vect: np.ndarray | tuple[float], fall_back: np.ndarray | None = No
 
 
 def angle_of_vector(vector: Sequence[float] | np.ndarray) -> float:
+    """Return the angle from the positive x axis in radians, using the xy components."""
     import numpy as np
     if isinstance(vector, np.ndarray) and len(vector.shape) > 1:
         if vector.shape[0] < 2:
@@ -50,6 +65,7 @@ def angle_of_vector(vector: Sequence[float] | np.ndarray) -> float:
 
 
 def angle_between_vectors(v1: np.ndarray, v2: np.ndarray) -> float:
+    """Return the unsigned angle between two directions in radians."""
     import numpy as np
     return 2 * np.arctan2(
         np.linalg.norm(normalize(v1) - normalize(v2)),
@@ -58,6 +74,9 @@ def angle_between_vectors(v1: np.ndarray, v2: np.ndarray) -> float:
 
 
 def shoelace(x_y: Point2D_Array) -> float:
+    """Integrate y against x along the supplied planar point sequence. Repeat the first point
+    to include a polygon's closing edge.
+    """
     import numpy as np
     x = x_y[:, 0]
     y = x_y[:, 1]
@@ -65,16 +84,21 @@ def shoelace(x_y: Point2D_Array) -> float:
 
 
 def shoelace_direction(x_y: Point2D_Array) -> str:
+    """Return CW for a positive shoelace value and CCW otherwise."""
     return "CW" if shoelace(x_y) > 0 else "CCW"
 
 
 def cross2d(a: Vector2D | Vector2D_Array, b: Vector2D | Vector2D_Array) -> ManimFloat | npt.NDArray[ManimFloat]:
+    """Return the signed planar cross product, elementwise for an array of vector pairs."""
     if len(a.shape) == 2:
         return a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
     return a[0] * b[1] - b[0] * a[1]
 
 
 def quaternion_mult(*quats: Sequence[float]) -> np.ndarray | list[float | np.ndarray]:
+    """Multiply quaternions in argument order using scalar-first components. An empty product
+    returns the identity.
+    """
     if len(quats) == 0:
         return [1, 0, 0, 0]
     result = quats[0]
@@ -91,6 +115,7 @@ def quaternion_mult(*quats: Sequence[float]) -> np.ndarray | list[float | np.nda
 
 
 def quaternion_from_angle_axis(angle: float, axis: np.ndarray, axis_normalized: bool = False) -> list[float]:
+    """Construct a scalar-first rotation quaternion from an angle in radians and an axis."""
     import numpy as np
     if not axis_normalized:
         axis = normalize(axis)
@@ -98,6 +123,7 @@ def quaternion_from_angle_axis(angle: float, axis: np.ndarray, axis_normalized: 
 
 
 def angle_axis_from_quaternion(quaternion: Sequence[float]) -> Sequence[float]:
+    """Return an angle in radians and an axis from a scalar-first rotation quaternion."""
     import numpy as np
     axis = normalize(quaternion[1:], fall_back=np.array([1, 0, 0]))
     angle = 2 * np.arccos(quaternion[0])
@@ -107,6 +133,7 @@ def angle_axis_from_quaternion(quaternion: Sequence[float]) -> Sequence[float]:
 
 
 def quaternion_conjugate(quaternion: Sequence[float]) -> np.ndarray:
+    """Copy a scalar-first quaternion and negate its vector components."""
     import numpy as np
     result = np.array(quaternion)
     result[1:] *= -1
@@ -137,6 +164,7 @@ def normalize_along_axis(array: np.ndarray, axis: np.ndarray) -> np.ndarray:
 
 
 def thick_diagonal(dim: int, thickness: int = 2) -> MatrixMN:
+    """Return a dim by dim byte mask where row and column differ by less than thickness."""
     import numpy as np
     rows = np.arange(dim).repeat(dim).reshape((dim, dim))
     columns = np.transpose(rows)
@@ -144,6 +172,7 @@ def thick_diagonal(dim: int, thickness: int = 2) -> MatrixMN:
 
 
 def rotation_about_z(angle: float) -> np.ndarray:
+    """Return the 3 by 3 rotation matrix about positive z for the angle in radians."""
     import numpy as np
     c, s = np.cos(angle), np.sin(angle)
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
@@ -189,6 +218,7 @@ def compass_directions(n: int = 4, start_vect: np.ndarray = (1.0, 0.0, 0.0)) -> 
 
 
 def cartesian_to_spherical(vec: Vector3DLike) -> np.ndarray:
+    """Return (radius, azimuth, polar angle) for a Cartesian vector, with both angles in radians."""
     import numpy as np
     norm = np.linalg.norm(vec)
     if norm == 0:
@@ -200,6 +230,7 @@ def cartesian_to_spherical(vec: Vector3DLike) -> np.ndarray:
 
 
 def spherical_to_cartesian(spherical: Sequence[float]) -> np.ndarray:
+    """Convert (radius, azimuth, polar angle) in radians to an xyz NumPy vector."""
     import numpy as np
     r, theta, phi = spherical
     return np.array([r*np.cos(theta)*np.sin(phi), r*np.sin(theta)*np.sin(phi), r*np.cos(phi)])
@@ -211,6 +242,9 @@ def cross(v1: Vector3DLike, v2: Vector3DLike) -> Vector3D:
 
 
 def line_intersection(line1: Sequence[np.ndarray], line2: Sequence[np.ndarray]) -> np.ndarray:
+    """Intersect two lines given by endpoint pairs in the xy plane. Nonplanar endpoints raise
+    ValueError.
+    """
     import numpy as np
     if any(np.array([line1, line2])[:, :, 2].reshape(-1)):
         raise ValueError('Coords must be in the xy-plane.')
@@ -223,6 +257,9 @@ def line_intersection(line1: Sequence[np.ndarray], line2: Sequence[np.ndarray]) 
 
 
 def find_intersection(p0s: Point3DLike_Array, v0s: Vector3DLike_Array, p1s: Point3DLike_Array, v1s: Vector3DLike_Array, threshold: float=1e-05) -> list[Point3D]:
+    """Find intersections for corresponding point and direction pairs, using threshold to
+    detect nearly parallel directions.
+    """
     import numpy as np
     result = []
     for p0, v0, p1, v1 in zip(p0s, v0s, p1s, v1s, strict=True):
@@ -233,6 +270,7 @@ def find_intersection(p0s: Point3DLike_Array, v0s: Vector3DLike_Array, p1s: Poin
 
 
 def get_winding_number(points: Sequence[np.ndarray]) -> float:
+    """Accumulate the winding of the planar points around the origin."""
     from _manim_iterables import adjacent_pairs
     total_angle: float = 0
     for p1, p2 in adjacent_pairs(points):
@@ -244,6 +282,7 @@ def get_winding_number(points: Sequence[np.ndarray]) -> float:
 
 
 def bezier(points: Point3D_Array | Sequence[Point3D_Array]) -> Callable[[float | ColVector], Point3D_Array]:
+    """Return an evaluator for the Bézier curve defined by its control points."""
     import numpy as np
     P = np.asarray(points)
     degree = P.shape[0] - 1
@@ -295,6 +334,9 @@ def bezier(points: Point3D_Array | Sequence[Point3D_Array]) -> Callable[[float |
 
 
 def partial_bezier_points(points: BezierPointsLike, a: float, b: float) -> BezierPoints:
+    """Return the control points for the original curve restricted to the parameter interval
+    [a, b].
+    """
     import numpy as np
     if a == 1:
         arr = np.array(points)
@@ -334,6 +376,7 @@ def partial_bezier_points(points: BezierPointsLike, a: float, b: float) -> Bezie
 
 
 def split_bezier(points: BezierPointsLike, t: float) -> Spline:
+    """Return the control points of the two Bézier segments obtained by splitting at t."""
     import numpy as np
     points = np.asarray(points)
     N, dim = points.shape
@@ -371,6 +414,7 @@ def split_bezier(points: BezierPointsLike, t: float) -> Spline:
 
 
 def is_closed(points: Point3D_Array) -> bool:
+    """Test whether the first and last points match within coordinate tolerances."""
     start, end = (points[0], points[-1])
     rtol = 1e-05
     atol = 1e-08
@@ -383,6 +427,7 @@ def is_closed(points: Point3D_Array) -> bool:
 
 
 def straight_path() -> PathFuncType:
+    """Return the linear interpolation function for straight animation paths."""
     from _manim_interpolation import interpolate
     return interpolate
 
@@ -434,6 +479,9 @@ def _get_subdivision_matrix(n_points: int, n_divisions: int) -> MatrixMN:
 
 
 def subdivide_bezier(points: BezierPointsLike, n_divisions: int) -> Spline:
+    """Return the control points for n_divisions consecutive equal-parameter pieces of a
+    Bézier curve.
+    """
     import numpy as np
     points = np.asarray(points)
     if n_divisions == 1:
@@ -456,6 +504,7 @@ def subdivide_bezier(points: BezierPointsLike, n_divisions: int) -> Spline:
 
 
 def bezier_remap(bezier_tuples: BezierPointsLike_Array, new_number_of_curves: int) -> BezierPoints_Array:
+    """Remap the curve array to a larger number of curves by subdividing individual segments."""
     import numpy as np
     bezier_tuples = np.asarray(bezier_tuples)
     current_number_of_curves, nppc, dim = bezier_tuples.shape
@@ -471,6 +520,9 @@ def bezier_remap(bezier_tuples: BezierPointsLike_Array, new_number_of_curves: in
 
 
 def proportions_along_bezier_curve_for_point(point: Point3DLike, control_points: BezierPointsLike, round_to: float=1e-06) -> MatrixMN:
+    """Find the normalized curve parameters that yield point, comparing roots at the supplied
+    rounding tolerance.
+    """
     import numpy as np
     from functools import reduce
     from _manim_simple_functions import choose
@@ -508,5 +560,8 @@ def proportions_along_bezier_curve_for_point(point: Point3DLike, control_points:
 
 
 def point_lies_on_bezier(point: Point3DLike, control_points: BezierPointsLike, round_to: float=1e-06) -> bool:
+    """Return whether the point has at least one matching curve parameter at the supplied
+    tolerance.
+    """
     roots = proportions_along_bezier_curve_for_point(point, control_points, round_to)
     return len(roots) > 0

@@ -180,6 +180,7 @@ class Elbow(_compat.VMobject):
     """Manim-compatible Elbow backed by shared Rust geometry."""
 
     def __init__(self, width: float = 0.2, angle: float = 0.0, **kwargs: Any) -> None:
+        """Create a right-angle mark with the given arm width and orientation in radians."""
         if _shared._create_geometry_handle is None:
             raise RuntimeError("Elbow requires the shared browser geometry bridge")
 
@@ -196,6 +197,7 @@ class RoundedRectangle(_compat.Rectangle):
     """Scalar-radius Manim RoundedRectangle backed by shared Rust geometry."""
 
     def __init__(self, corner_radius: float = 0.5, **kwargs: Any) -> None:
+        """Create a rectangle whose corners use a radius or per-corner radii."""
         if _shared._create_geometry_handle is None:
             raise RuntimeError("RoundedRectangle requires the shared browser geometry bridge")
         if isinstance(corner_radius, (list, tuple)):
@@ -257,6 +259,9 @@ class SurroundingRectangle(RoundedRectangle):
         corner_radius: float = 0.0,
         **kwargs: Any,
     ) -> None:
+        """Fit a rectangle to the target's bounds with the specified padding and optional
+        corner radius.
+        """
         buff_x, buff_y = _shape_matcher_buff(buff)
         radius = _shared._ir._finite_number("corner_radius", corner_radius)
         bounds, context = _shape_matcher_bounds(mobject)
@@ -281,6 +286,9 @@ class BackgroundRectangle(SurroundingRectangle):
         buff: object = 0.0,
         **kwargs: Any,
     ) -> None:
+        """Fit a filled backdrop to the target bounds. The default is a black fill at 75
+        percent opacity and no visible stroke.
+        """
         options = dict(kwargs)
         corner_radius = _shared._ir._finite_number(
             "corner_radius", options.pop("corner_radius", 0.0)
@@ -311,6 +319,7 @@ class Cross(_compat.VGroup):
         scale_factor: float = 1.0,
         **kwargs: Any,
     ) -> None:
+        """Create a crossed-out mark with an optional target whose bounds determine its size."""
         if _shared._create_geometry_handle is None or _shared._geometry_options is None:
             raise RuntimeError("Cross requires the shared browser geometry bridge")
         scale_value = _shared._ir._finite_number("scale_factor", scale_factor)
@@ -343,6 +352,7 @@ class Underline(_compat.Line):
         buff: float = _base.SMALL_BUFF,
         **kwargs: Any,
     ) -> None:
+        """Place a line beneath the target bounds, separated by buff scene units."""
         if _shared._create_geometry_handle is None:
             raise RuntimeError("Underline requires the shared browser shape-matcher bridge")
         if not isinstance(mobject, _base.Mobject):
@@ -418,6 +428,7 @@ class AnnularSector(_compat.VMobject):
         color: _base.Color = _base.WHITE,
         **kwargs: Any,
     ) -> None:
+        """Create a ring slice between two radii. angle and start_angle are in radians."""
         if _shared._create_geometry_handle is None:
             raise RuntimeError("AnnularSector requires the shared browser geometry bridge")
 
@@ -455,6 +466,7 @@ class Sector(AnnularSector):
     """Manim-compatible circle sector backed by the shared Rust constructor."""
 
     def __init__(self, radius: float = 1.0, **kwargs: Any) -> None:
+        """Create a solid circular slice with a radius in scene units."""
         if _shared._create_geometry_handle is None:
             raise RuntimeError("Sector requires the shared browser geometry bridge")
 
@@ -505,6 +517,7 @@ class Annulus(_compat.VMobject):
         mark_paths_closed: bool = False,
         **kwargs: Any,
     ) -> None:
+        """Create a filled ring with an inner and outer radius in scene units."""
         if _shared._create_geometry_handle is None:
             raise RuntimeError("Annulus requires the shared browser geometry bridge")
 
@@ -570,22 +583,26 @@ def _boolean_init(self, operation: str, mobjects: tuple, options: dict) -> None:
 class Union(_compat.VMobject):
     """Union of filled regions, prepared once by shared Rust geometry."""
     def __init__(self, *vmobjects: _compat.VMobject, **kwargs: Any) -> None:
+        """Construct the region covered by any of the supplied planar vector shapes."""
         _boolean_init(self, "Union", vmobjects, kwargs)
 
 
 class Intersection(_compat.VMobject):
     """Intersection of two or more filled regions."""
     def __init__(self, *vmobjects: _compat.VMobject, **kwargs: Any) -> None:
+        """Construct the region covered by all the supplied planar vector shapes."""
         _boolean_init(self, "Intersection", vmobjects, kwargs)
 
 
 class Difference(_compat.VMobject):
     """Subtract the second filled region from the first."""
     def __init__(self, subject: _compat.VMobject, clip: _compat.VMobject, **kwargs: Any) -> None:
+        """Subtract the clip shape's filled region from the subject."""
         _boolean_init(self, "Difference", (subject, clip), kwargs)
 
 
 class Exclusion(_compat.VMobject):
     """Filled points belonging to exactly one of the two operands."""
     def __init__(self, subject: _compat.VMobject, clip: _compat.VMobject, **kwargs: Any) -> None:
+        """Keep regions covered by exactly one of the subject and clip shapes."""
         _boolean_init(self, "Exclusion", (subject, clip), kwargs)

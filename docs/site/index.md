@@ -20,6 +20,8 @@ walkthroughs use the same scene concepts in Python and Rust.
 
 Already know the name of a class or function? [Search by symbol](search.html)
 or open the [Python symbol index](api.html#python) or [Rust API](rust/noon/index.html).
+Use the [Python API guide](python-api.html) or [Rust API guide](rust-api.html)
+to find the type or method for a task.
 For viewer controls, see [Playback and interaction](playback.html). For blank
 output, edit errors, native builds, or export failures, see
 [Troubleshooting](troubleshooting.html).

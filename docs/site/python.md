@@ -53,5 +53,6 @@ numeric parameter is ordinary source authoring. For interactive changes driven
 by input during playback, use the appropriate input/reactive APIs and consult
 [playback and interaction](playback.html).
 
-Use the generated [Python API index](api.html#python) to find the actual signatures
-and declared methods of `Scene`, `Mobject`, `VGroup` and `Text` in this revision.
+Use the [Python API guide](python-api.html) to find the operation you need. The
+generated [Python index](api.html#python) provides the exact signatures and
+methods of `Scene`, `Mobject`, `VGroup` and `Text` in this revision.

@@ -40,10 +40,12 @@ pub use wgpu::{AdapterInfo, Backends};
 pub struct CaptureCancellation(Arc<AtomicBool>);
 
 impl CaptureCancellation {
+    /// Request cancellation. Capture observes the request at its next check.
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Relaxed);
     }
 
+    /// Return whether cancellation has been requested on this shared token.
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
@@ -52,7 +54,9 @@ impl CaptureCancellation {
 /// Native capture configuration. Output size is independent of display/DPR.
 #[derive(Clone, Debug)]
 pub struct CaptureOptions {
+    /// Output frame width in pixels.
     pub width: u32,
+    /// Output frame height in pixels.
     pub height: u32,
     /// Bound on the padded staging buffer; not a total scene/GPU memory budget.
     pub max_readback_bytes: u64,
@@ -60,13 +64,17 @@ pub struct CaptureOptions {
     pub gpu_wait_timeout: Duration,
     /// This native host supports Vulkan, Metal and DX12; no surface is created.
     pub backends: Backends,
+    /// Require a fallback graphics adapter when choosing a device.
     pub force_fallback_adapter: bool,
     /// Opaque clear RGB, in the production renderer's UNORM color convention.
     pub background: [f64; 3],
+    /// Shared token for requesting cancellation from the caller.
     pub cancellation: CaptureCancellation,
 }
 
 impl CaptureOptions {
+    /// Set the output size in pixels with a black background, a 256 MiB
+    /// readback budget, and a 30-second timeout for each GPU wait.
     pub fn new(width: u32, height: u32) -> Self {
         Self {
             width,

@@ -24,6 +24,7 @@ class CubicBezier(_compat.Path):
 
     def __init__(self, start_anchor: Point3DLike, start_handle: Point3DLike,
                  end_handle: Point3DLike, end_anchor: Point3DLike, **kwargs: Any) -> None:
+        """Construct a cubic vector curve from two anchors and two control points."""
         points = [_base._as_vec2(value) for value in
                   (start_anchor, start_handle, end_handle, end_anchor)]
         coordinates = [(point.x, point.y) for point in points]
@@ -43,6 +44,7 @@ class Dot(_compat.Circle):
         color: _base.Color = _base.WHITE,
         **kwargs: Any,
     ) -> None:
+        """Place a filled circular marker at point, with radius in scene units."""
         from _manim_shared_geometry import _dot_init
         _dot_init(self, point, radius, stroke_width, fill_opacity, color, **kwargs)
 
@@ -58,6 +60,7 @@ class AnnotationDot(Dot):
         fill_color: _base.Color = _base.BLUE,
         **kwargs: Any,
     ) -> None:
+        """Create a larger dot with a contrasting outline for annotating a point."""
         super().__init__(radius=radius, stroke_width=stroke_width,
                          stroke_color=stroke_color, fill_color=fill_color, **kwargs)
 
@@ -66,6 +69,7 @@ class Ellipse(_compat.Circle):
     """Manim-compatible ellipse backed by the shared Rust constructor."""
 
     def __init__(self, width: float = 2.0, height: float = 1.0, **kwargs: Any) -> None:
+        """Create an origin-centered ellipse with width and height in scene units."""
         from _manim_shared_geometry import _ellipse_init
         _ellipse_init(self, width, height, **kwargs)
 
@@ -74,6 +78,7 @@ class Triangle(RegularPolygon):
     """Manim-compatible equilateral ``Triangle`` with RegularPolygon defaults."""
 
     def __init__(self, **kwargs: Any) -> None:
+        """Create an equilateral triangle using the regular polygon options."""
         super().__init__(n=3, **kwargs)
 
 
@@ -88,6 +93,9 @@ class TangentLine(_compat.Line):
         d_alpha: float = 1.0e-6,
         **kwargs: Any,
     ) -> None:
+        """Approximate the tangent to a vector path at alpha using a nearby sample interval
+        d_alpha.
+        """
         import _manim_semantic_handles as shared
 
         if not isinstance(vmob, _compat.VMobject):
@@ -185,6 +193,7 @@ class ApplyMethod:
     """Manim ApplyMethod adapter over Noon's existing target-state animation builder."""
 
     def __new__(cls, method: object, *args: Any, **kwargs: Any):
+        """Build an animation from a supported bound mobject or group method and its arguments."""
         source = getattr(method, "__self__", None)
         if not isinstance(source, (_base.Mobject, _compat.Group)):
             raise TypeError("ApplyMethod requires a bound Mobject/Group method")

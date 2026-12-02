@@ -75,6 +75,13 @@ class Shape:
         self.write('web/python/noon.py', '__all__ = compute_public_names()')
         with self.assertRaises(ReferenceError): PythonReference(self.python).build()
 
+    def test_noon_exported_classes_and_callables_have_docstrings(self):
+        root = Path(__file__).resolve().parents[2]
+        entries = PythonReference(root / 'web/python').build()['entries']
+        missing = [row['name'] for item in entries for row in [item, *item['members']]
+                   if row.get('kind') != 'binding' and not row['doc']]
+        self.assertEqual(missing, [])
+
     def builder(self):
         self.facade()
         nav = [{'slug':'index','title':'Docs','group':'Start','source':'docs/site/index.md'},
@@ -123,6 +130,33 @@ class Shape:
         self.assertIn('&lt;unsafe&gt;',(result/'python-Shape.html').read_text())
         provenance = json.loads((result/'build-provenance.json').read_text())
         self.assertEqual(provenance['source_sha256']['docs/architecture.md'], __import__('hashlib').sha256((self.root/'docs/architecture.md').read_bytes()).hexdigest())
+
+    def test_class_attributes_aliases_and_base_members_are_discoverable(self):
+        _, rust = self.builder()
+        self.write('web/python/_shape.py', '''
+import _base_shape as base
+class Shape(base._Intermediate):
+    sides: int = 3
+    def move(self, x):
+        """Move to x."""
+    shift = move
+''')
+        self.write('web/python/_base_shape.py', '''
+from noon import Scene
+class _Intermediate(Scene):
+    def size(self):
+        """Return the size."""
+''')
+        builder = Builder(self.root, self.site, REVISION)
+        builder.build(rust)
+        scene = (builder.out / 'python-Shape.html').read_text()
+        self.assertIn('id="attributes"', scene)
+        self.assertIn('href="python-Scene.html"', scene)
+        self.assertIn('Alias for <code>Shape.move</code>', scene)
+        self.assertIn('Inherited from <code>_Intermediate</code>', scene)
+        search = json.loads((builder.out / 'search-index.json').read_text())
+        self.assertTrue(any(item['title'] == 'Shape.shift' and
+                            item['url'] == 'python-Shape.html#member-1' for item in search))
 
     def test_missing_fragment_blocks_publication(self):
         builder, rust = self.builder()

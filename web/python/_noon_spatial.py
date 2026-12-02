@@ -125,34 +125,45 @@ class _WorldMobject(_base.Mobject):
 
     @property
     def world_transform(self):
+        """Return the current world pose of a single drawable. Aggregate family poses are
+        unsupported.
+        """
         if getattr(self, "_semantic_family_handle", None) is not None:
             raise NotImplementedError("aggregate family world pose is unsupported")
         return _pose(self._world_call("worldTransform", "effectiveWorldTransform"))
 
     def get_center(self):
+        """Return the center of the drawable or family in world coordinates."""
         family = getattr(self, "_semantic_family_handle", None)
         authored = "worldFamilyCenter" if family is not None else "worldCenter"
         return _pose(self._world_call(authored, "effectiveWorldCenter"))
 
     @property
     def animate(self):
+        """Use WorldTransformTo to author a spatial animation with an explicit endpoint. This
+        builder is unsupported.
+        """
         raise NotImplementedError("spatial playback uses WorldTransformTo with an explicit world endpoint")
 
     def move_to(self, point):
+        """Translate the world object so its center reaches the specified point."""
         point = _vector(point)
         center = self.get_center()
         return self.shift(tuple(target - current for target, current in zip(point, center)))
 
     def shift(self, vector):
+        """Translate by an xyz displacement in world units."""
         self._world_call("shiftWorld", "shiftWorld", *_vector(vector))
         return self
 
     def rotate(self, angle, axis=(0, 0, 1), about_point=None):
+        """Rotate in world space by angle radians around axis and the optional pivot."""
         pivot = _bulk(()) if about_point is None else _bulk(_vector(about_point))
         self._world_call("rotateWorld", "rotateWorld", *_vector(axis), float(angle), pivot)
         return self
 
     def scale(self, factor, about_point=None):
+        """Scale the world object around the optional world point."""
         pivot = _bulk(()) if about_point is None else _bulk(_vector(about_point))
         self._world_call("scaleWorld", "scaleWorld", float(factor), pivot)
         return self
@@ -162,6 +173,9 @@ class Mesh3D(_WorldMobject):
     """An immutable indexed mesh with an independent ordinary semantic pose."""
 
     def __init__(self, candidate, *, color=_base.BLUE, point_lit=False):
+        """Create a retained drawable from a prepared mesh candidate with a color and
+        optional point lighting. Use a mesh factory to build the candidate.
+        """
         from _manim_compat import _as_color
         try:
             _mesh_arguments({"color": color, "point_lit": point_lit})
@@ -201,6 +215,7 @@ class Mesh3D(_WorldMobject):
     @classmethod
     def sphere(cls, radius=1, resolution=(32, 16), *, u_range=(0, 2 * math.pi),
                v_range=(0, math.pi), **options):
+        """Build a sphere with a radius in world units and angular sampling ranges in radians."""
         def checked_range(value, name):
             try:
                 values = tuple(float(item) for item in value)
@@ -221,10 +236,14 @@ class Mesh3D(_WorldMobject):
 
     @classmethod
     def cube(cls, size=2, **options):
+        """Build a cube with the given side length in world units."""
         return cls._solid("cube", (float(size),), options)
 
     @classmethod
     def line3d(cls, start=(0, 0, 0), end=(1, 0, 0), *, thickness=0.02, segments=16, **options):
+        """Build a tubular segment between two world points with the given thickness and
+        radial subdivisions.
+        """
         return cls._solid("line3D", (_bulk(_vector(start)), _bulk(_vector(end)),
                                     float(thickness), _count(segments)), options)
 
@@ -282,6 +301,7 @@ class Mesh3D(_WorldMobject):
 
     @classmethod
     def prism(cls, dimensions=(2, 2, 2), **options):
+        """Build an axis-aligned rectangular prism with the given xyz dimensions."""
         return cls._solid("prism", _vector(dimensions), options)
 
     @classmethod
@@ -308,11 +328,15 @@ class Mesh3D(_WorldMobject):
 
     @classmethod
     def torus(cls, major_radius=3, minor_radius=1, resolution=(32, 16), **options):
+        """Build a torus with major and minor radii in world units and two sampling resolutions."""
         return cls._solid("torus", (float(major_radius), float(minor_radius), *_resolution(resolution)), options)
 
     @classmethod
     def parametric(cls, function, *, u_range=(0, 1), v_range=(0, 1),
                    resolution=(32, 32), normal=None, **options):
+        """Sample a callable returning world points over the given u and v ranges. Supply a
+        normal function to provide surface shading normals.
+        """
         _mesh_arguments(options)
         if _surface_plan is None:
             raise RuntimeError("surface sampling requires the shared Rust authoring host")
@@ -341,6 +365,9 @@ class WorldTransformTo:
 
     def __init__(self, mobject, translation=(0, 0, 0), rotation=(1, 0, 0, 0),
                  scale=(1, 1, 1), **kwargs):
+        """Animate a world object to the supplied translation, scalar-first quaternion, and
+        per-axis scale.
+        """
         if not isinstance(mobject, _base.Mobject):
             raise TypeError("WorldTransformTo requires a Mobject")
         if getattr(mobject, "_semantic_family_handle", None) is not None:
@@ -355,6 +382,9 @@ class SpatialScene(_base.Scene):
 
     def __init__(self, *, position=(0, 0, 5), rotation=(1, 0, 0, 0),
                  vertical_fov=1, near=0.1, far=100):
+        """Initialize a perspective camera with a world position, scalar-first quaternion,
+        vertical field of view in radians, and near and far distances.
+        """
         super().__init__()
         self._initialize_camera("createCamera3D", _bulk(_vector(position)),
                                 _bulk(_vector(rotation, 4)), float(vertical_fov), float(near), float(far))
@@ -378,6 +408,7 @@ class SpatialScene(_base.Scene):
                                           spatial_domain="world_default" if kind == "add" else None)
 
     def point_light(self, position=(4, -3, 6), color=_base.WHITE, intensity=1):
+        """Create a point-light handle at a world position with the given color and intensity."""
         from _manim_compat import _as_color
         from _manim_scene import _context
         fill = _as_color("light color", color)
@@ -393,16 +424,21 @@ class SpatialScene(_base.Scene):
         return light
 
     def add_world_mobjects(self, *mobjects):
+        """Mount objects in the world so the spatial camera affects their projection."""
         from _manim_scene import _canonical_edit_membership
         pending = _canonical_edit_membership(self, "add", mobjects, spatial_domain="world")
         return _base._membership_result(pending, self)
 
     def add_fixed_in_frame_mobjects(self, *mobjects):
+        """Mount objects in a frame-fixed layer for labels or overlays."""
         from _manim_scene import _canonical_edit_membership
         pending = _canonical_edit_membership(self, "add", mobjects, spatial_domain="fixed_frame")
         return _base._membership_result(pending, self)
 
     def add_fixed_orientation_mobjects(self, *mobjects):
+        """Mount objects at world positions while keeping their orientation fixed relative to
+        the viewer.
+        """
         from _manim_scene import _canonical_edit_membership
         pending = _canonical_edit_membership(self, "add", mobjects, spatial_domain="fixed_orientation")
         return _base._membership_result(pending, self)
@@ -423,6 +459,7 @@ class SpatialScene(_base.Scene):
         return self
 
     def shift_world(self, mobject, vector):
+        """Translate a world mobject or family by the supplied xyz displacement."""
         from _manim_scene import _context
         context = _context(self)
         family = getattr(mobject, "_semantic_family_handle", None)
@@ -454,6 +491,7 @@ class ThreeDScene(SpatialScene):
     """
 
     def __init__(self, *, near=0.1, far=100):
+        """Initialize the three-angle camera profile with the given near and far clip distances."""
         _base.Scene.__init__(self)
         self._manim_camera_light_source = None
         self._renderer_proxy = _RendererProxy(self)
@@ -463,6 +501,7 @@ class ThreeDScene(SpatialScene):
 
     @property
     def renderer(self):
+        """The compatibility renderer proxy exposing camera-related properties."""
         return self._renderer_proxy
 
     def _camera_endpoint(self, *, phi=None, theta=None, gamma=None,
@@ -481,6 +520,9 @@ class ThreeDScene(SpatialScene):
 
     def set_camera_orientation(self, *, phi=None, theta=None, gamma=None,
                                zoom=None, focal_distance=None, frame_center=None):
+        """Set any supplied camera fields immediately. The three orientation angles are in
+        radians.
+        """
         from _manim_scene import _context
         endpoint = self._camera_endpoint(phi=phi, theta=theta, gamma=gamma, zoom=zoom,
                                          focal_distance=focal_distance, frame_center=frame_center)
@@ -489,11 +531,15 @@ class ThreeDScene(SpatialScene):
 
     def move_camera(self, *, phi=None, theta=None, gamma=None, zoom=None,
                     focal_distance=None, frame_center=None, added_anims=(), **kwargs):
+        """Animate the supplied camera fields alongside any added_anims. Pass ordinary play
+        timing options as keywords.
+        """
         endpoint = self._camera_endpoint(phi=phi, theta=theta, gamma=gamma, zoom=zoom,
                                          focal_distance=focal_distance, frame_center=frame_center)
         return self.play(CameraProfileTo(self.camera, endpoint), *added_anims, **kwargs)
 
     def begin_ambient_camera_rotation(self, rate=0.02, about="theta"):
+        """Start ongoing camera rotation in radians per second about phi, theta, or gamma."""
         from _manim_scene import _context
         if about not in {"phi", "theta", "gamma"}:
             raise ValueError("ambient rotation axis must be phi, theta, or gamma")
@@ -502,12 +548,14 @@ class ThreeDScene(SpatialScene):
         return self
 
     def stop_ambient_camera_rotation(self):
+        """Stop the active ambient camera rotation."""
         from _manim_scene import _context
         engine_call(_context(self).stopAmbientCameraRotation, _handle_for(self.camera))
         return self
 
 
     def begin_3dillusion_camera_rotation(self, rate=1, origin_phi=None, origin_theta=None):
+        """Start the illusion camera motion around the supplied or current orientation angles."""
         from _manim_scene import _context
         engine_call(_context(self).begin3DIllusionCameraRotation,
                     _handle_for(self.camera), float(rate),
@@ -516,6 +564,7 @@ class ThreeDScene(SpatialScene):
         return self
 
     def stop_3dillusion_camera_rotation(self):
+        """Stop the illusion camera motion."""
         from _manim_scene import _context
         engine_call(_context(self).stop3DIllusionCameraRotation, _handle_for(self.camera))
         return self

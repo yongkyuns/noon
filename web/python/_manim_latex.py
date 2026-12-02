@@ -98,12 +98,14 @@ class _TexBase(_compat.VGroup):
 
     @property
     def source(self) -> str:
+        """The original LaTeX source used to build the text."""
         if hasattr(self, "_source"):
             return self._source
         return str(engine_call(self._semantic_handle.textSource))
 
     @property
     def font_size(self) -> float:
+        """The current font size, including the effective value when available."""
         context = getattr(self, "_canonical_live_target_context", None)
         if context is None:
             return float(engine_call(lambda: self._semantic_latex_handle.fontSize))
@@ -111,9 +113,11 @@ class _TexBase(_compat.VGroup):
 
     @property
     def tex_string(self) -> str:
+        """The original TeX input as a string."""
         return self.source
 
     def get_tex_string(self) -> str:
+        """Return the original TeX input."""
         return self.source
 
     def __init__(self, *sources: str, font_size=48.0, color=_base.WHITE, opacity=1.0, **kwargs):
@@ -174,9 +178,11 @@ class _TexBase(_compat.VGroup):
             self.set_stroke(*sketch)
 
     def text_parts(self) -> tuple[TextSourcePart, ...]:
+        """The typeset source parts in composition order."""
         return tuple(member._part for member in self._part_views())
 
     def source_parts_for(self, needle: str) -> tuple[TextSourcePart, ...]:
+        """Return source parts matched by the supplied source string."""
         if not isinstance(needle, str):
             raise TypeError("text source-part needle must be a string")
         indices = tuple(engine_call(self._semantic_latex_handle.sourceMemberIndicesFor, needle))
@@ -206,6 +212,7 @@ class _TexBase(_compat.VGroup):
         self._part_views()
 
     def copy(self):
+        """Return an independently editable copy of the prepared LaTeX family."""
         import _manim_semantic_handles as semantic
 
         return semantic._group_copy(self)
@@ -242,6 +249,7 @@ class _TexBase(_compat.VGroup):
         return self._part_views()[index]
 
     def get_part_by_tex(self, tex: str, **kwargs):
+        """Return the first matching part, or None if the source string has no match."""
         if kwargs:
             raise NotImplementedError(
                 "unsupported get_part_by_tex option(s): " + ", ".join(sorted(kwargs))
@@ -250,6 +258,7 @@ class _TexBase(_compat.VGroup):
         return None if not parts else parts[0]
 
     def get_parts_by_tex(self, tex: str, **kwargs) -> tuple[MathTexPart, ...]:
+        """Return the typeset parts matching the supplied source string."""
         if kwargs:
             raise NotImplementedError(
                 "unsupported get_parts_by_tex option(s): " + ", ".join(sorted(kwargs))
@@ -259,6 +268,7 @@ class _TexBase(_compat.VGroup):
         return tuple(parts[int(index)] for index in indices)
 
     def set_color_by_tex(self, tex: str, color: _base.Color, **kwargs):
+        """Apply color to the typeset parts matching the supplied source string."""
         if kwargs:
             raise NotImplementedError(
                 "unsupported set_color_by_tex option(s): " + ", ".join(sorted(kwargs))
@@ -268,6 +278,7 @@ class _TexBase(_compat.VGroup):
         return self
 
     def set_color_by_tex_to_color_map(self, texs_to_color_map, **kwargs):
+        """Apply a mapping of source strings to colors to the matching parts."""
         if kwargs:
             raise NotImplementedError(
                 "unsupported color-map option(s): " + ", ".join(sorted(kwargs))
@@ -284,6 +295,7 @@ class _TexBase(_compat.VGroup):
         return self
 
     def index_of_part(self, part: MathTexPart) -> int:
+        """Return the zero-based index of a part from this text. Foreign parts raise ValueError."""
         if not isinstance(part, MathTexPart) or part._owner is not self:
             raise ValueError("Trying to get index of part not in MathTex")
         for index, candidate in enumerate(self._part_views()):
@@ -293,16 +305,21 @@ class _TexBase(_compat.VGroup):
 
 
 class SingleStringMathTex(_TexBase):
+    """A retained math mobject prepared from one TeX source string."""
     _math_mode = True
 
     def __init__(self, tex_string: str, **kwargs):
+        """Typeset one math string using the host's LaTeX preparation path."""
         super().__init__(tex_string, **kwargs)
 
 
 class MathTex(SingleStringMathTex):
+    """Retained LaTeX math content with optional source pieces for selection and styling."""
     def __init__(self, *sources: str, **kwargs):
+        """Typeset one or more math source pieces using the host's LaTeX preparation path."""
         _TexBase.__init__(self, *sources, **kwargs)
 
 
 class Tex(MathTex):
+    """Retained LaTeX content in text mode."""
     _math_mode = False

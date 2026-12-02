@@ -88,6 +88,7 @@ def _authoring_key(name: str, value: str | None, fallback: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Color:
+    """An immutable color with finite RGBA channels and alpha defaulting to one."""
     red: float
     green: float
     blue: float
@@ -102,6 +103,7 @@ class Color:
             )
 
     def to_ir(self) -> dict[str, float]:
+        """Return a mapping of the red, green, blue, and alpha channels."""
         return {
             "red": self.red,
             "green": self.green,
@@ -138,19 +140,23 @@ class VectorPath:
     """Renderer-independent vector path command builder."""
 
     def __init__(self) -> None:
+        """Start an empty vector path command sequence."""
         self._commands: list[Any] = []
 
     def move_to(self, to: tuple[float, float]) -> VectorPath:
+        """Start a subpath at a two-component point and return the builder."""
         self._commands.append({"move_to": {"to": _vec2("to", to)}})
         return self
 
     def line_to(self, to: tuple[float, float]) -> VectorPath:
+        """Append a straight segment to the given planar point."""
         self._commands.append({"line_to": {"to": _vec2("to", to)}})
         return self
 
     def quadratic_to(
         self, control: tuple[float, float], to: tuple[float, float]
     ) -> VectorPath:
+        """Append a quadratic Bézier segment with one control and an endpoint."""
         self._commands.append(
             {
                 "quadratic_to": {
@@ -167,6 +173,7 @@ class VectorPath:
         control2: tuple[float, float],
         to: tuple[float, float],
     ) -> VectorPath:
+        """Append a cubic Bézier segment with two controls and an endpoint."""
         self._commands.append(
             {
                 "cubic_to": {
@@ -179,10 +186,12 @@ class VectorPath:
         return self
 
     def close(self) -> VectorPath:
+        """Append a command to close the current subpath."""
         self._commands.append("close")
         return self
 
     def to_ir(self) -> dict[str, Any]:
+        """Return the authored commands in an intermediate-representation mapping."""
         return {"commands": list(self._commands)}
 
 

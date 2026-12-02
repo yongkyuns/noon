@@ -40,6 +40,7 @@ class Arc(_compat.VMobject):
         arc_center: object = _base.ORIGIN,
         **kwargs: Any,
     ) -> None:
+        """Create a circular arc about arc_center. Set the start and sweep angles in radians."""
         _require_geometry_host("Arc")
         radius_value = 1.0 if radius is None else _shared._ir._finite_number("radius", radius)
         start_value = _shared._ir._finite_number("start_angle", start_angle)
@@ -75,6 +76,9 @@ class ArcBetweenPoints(Arc):
         radius: float | None = None,
         **kwargs: Any,
     ) -> None:
+        """Create a circular arc between two scene points, using a sweep angle or radius to
+        control curvature.
+        """
         _require_geometry_host("ArcBetweenPoints")
         start_point = _base._as_vec2(start)
         end_point = _base._as_vec2(end)

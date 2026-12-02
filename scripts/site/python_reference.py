@@ -1,8 +1,8 @@
 """Build a Python reference from explicit public exports without executing Noon.
 
 This is a source reference, not a claim of runtime/platform support. Re-exports,
-annotations, defaults, aliases and declared members are resolved statically.
-Dynamic members and unresolved external exports remain visible in coverage.
+annotations, defaults, aliases, and local base classes are resolved statically.
+Runtime-added members and external bases are outside this scope.
 """
 from __future__ import annotations
 
@@ -121,12 +121,99 @@ class PythonReference:
             'doc': ast.get_docstring(node) or '', 'line': node.lineno, 'end_line': node.end_lineno,
             'module': module, 'decorators': [ast.unparse(n) for n in node.decorator_list]}
 
+    def resolve_expression(self, module: str, value: ast.expr):
+        if isinstance(value, ast.Name):
+            return self.resolve(module, value.id)
+        if not isinstance(value, ast.Attribute):
+            return None
+        for alias in ast.unparse(value.value).split('.'):
+            _, tree = self.module(module)
+            module = next((n.name for statement in tree.body if isinstance(statement, ast.Import)
+                           for n in statement.names if (n.asname or n.name) == alias), None)
+            if module is None or not (self.directory / f'{module}.py').is_file():
+                return None
+        return self.resolve(module, value.attr)
+
+    @staticmethod
+    def declared_methods(node):
+        return [member for member in node.body if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and (not member.name.startswith('_') or member.name in ('__init__', '__new__'))]
+
+    def class_reference(self, name, module, node, public_classes):
+        methods = self.declared_methods(node)
+        members = [self.callable(module, method, f'{name}.{method.name}') for method in methods]
+        attributes = []
+        methods_by_name = {method.name: method for method in methods}
+        for statement in node.body:
+            if isinstance(statement, ast.AnnAssign):
+                targets = [statement.target]
+            elif isinstance(statement, ast.Assign):
+                targets = statement.targets
+            else:
+                continue
+            for target in targets:
+                if not isinstance(target, ast.Name) or target.id.startswith('_'):
+                    continue
+                value = statement.value
+                alias = methods_by_name.get(value.id) if isinstance(value, ast.Name) else None
+                alias_module, owner = module, node.name
+                if isinstance(value, ast.Attribute):
+                    original = self.resolve_expression(module, value.value)
+                    if original and isinstance(original[1], ast.ClassDef):
+                        alias_module, base = original
+                        owner = base.name
+                        alias = next((method for method in self.declared_methods(base)
+                                      if method.name == value.attr), None)
+                if alias:
+                    member = self.callable(alias_module, alias, f'{name}.{target.id}')
+                    member['alias_of'] = f'{owner}.{alias.name}'
+                    members.append(member)
+                else:
+                    attributes.append(ast.unparse(statement))
+
+        links, inherited, visited = [], [], set()
+        names = {member['name'].rsplit('.', 1)[1] for member in members}
+
+        def visit_bases(module, node):
+            for expression in node.bases:
+                base = self.resolve_expression(module, expression)
+                if not base or not isinstance(base[1], ast.ClassDef):
+                    continue
+                base_module, declaration = base
+                key = base_module, declaration.lineno
+                if key in visited:
+                    continue
+                visited.add(key)
+                if key in public_classes:
+                    links.append(public_classes[key])
+                    continue
+                for method in self.declared_methods(declaration):
+                    if method.name in names:
+                        continue
+                    names.add(method.name)
+                    member = self.callable(base_module, method, f'{name}.{method.name}')
+                    member['inherited_from'] = declaration.name
+                    inherited.append(member)
+                visit_bases(base_module, declaration)
+
+        visit_bases(module, node)
+        return {'members': members + inherited, 'attributes': list(dict.fromkeys(attributes)),
+                'base_pages': links}
+
     def build(self) -> dict[str, Any]:
         exports, entries, unresolved = self.public_names(), [], []
-        for name, module in sorted(exports.items(), key=lambda item: item[0].casefold()):
-            found = self.resolve(module, name)
+        resolved = {name: self.resolve(module, name) for name, module in exports.items()}
+        public_classes = {}
+        for name, found in resolved.items():
+            if found and isinstance(found[1], ast.ClassDef):
+                module, node = found
+                key = module, node.lineno
+                if name == node.name or key not in public_classes:
+                    public_classes[key] = name
+        for name in sorted(exports, key=str.casefold):
+            found = resolved[name]
             if found is None:
-                unresolved.append({'name': name, 'module': module, 'reason': 'External or dynamic export; not statically resolved'})
+                unresolved.append({'name': name, 'module': exports[name], 'reason': 'External or dynamic export; not statically resolved'})
                 continue
             module, node = found
             item = {'name': name, 'module': module, 'line': node.lineno,
@@ -134,10 +221,7 @@ class PythonReference:
             if isinstance(node, ast.ClassDef):
                 item.update(kind='class', doc=ast.get_docstring(node) or '',
                             bases=[ast.unparse(n) for n in node.bases], decorators=[ast.unparse(n) for n in node.decorator_list])
-                # Only declared members: do not pretend inherited/dynamic ones are absent.
-                for member in node.body:
-                    if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and (not member.name.startswith('_') or member.name in ('__init__', '__new__')):
-                        item['members'].append(self.callable(module, member, f'{name}.{member.name}'))
+                item.update(self.class_reference(name, module, node, public_classes))
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 item.update(kind='function', **{k:v for k,v in self.callable(module, node, name).items() if k not in ('name', 'module', 'line', 'end_line')})
             else:
@@ -147,4 +231,4 @@ class PythonReference:
                   for name, (source, _) in sorted(self.modules.items())}
         return {'export_count': len(exports), 'resolved_count': len(entries), 'unresolved': unresolved,
                 'entries': entries, 'source_sha256': hashes,
-                'scope': 'Explicit __all__ and _PUBLIC_EXPORTS; local aliases and declared members. No code execution, inherited-member expansion, or dynamically attached-member inference.'}
+                'scope': 'Explicit __all__ and _PUBLIC_EXPORTS, local aliases, public class declarations, and statically resolved local bases. Runtime-added members and external bases are excluded.'}

@@ -20,6 +20,9 @@ class ShowPassingFlash:
         time_width: float = 0.1,
         **kwargs: Any,
     ) -> None:
+        """Move a highlight window along one vector path. time_width sets its normalized
+        width. Group targets are unsupported.
+        """
         if isinstance(mobject, (_compat.Group, _compat.VGroup)):
             raise NotImplementedError(
                 "ShowPassingFlash family semantics remain partial"

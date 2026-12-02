@@ -33,6 +33,9 @@ class DrawBorderThenFill:
                  rate_func: object = _double_smooth, stroke_width: float = 2.0,
                  stroke_color: object | None = None, introducer: bool = True,
                  **kwargs: Any) -> None:
+        """Reveal a vector object's outline before introducing its fill. Set stroke_width and
+        stroke_color for the temporary outline.
+        """
         if not isinstance(vmobject, _compat.VMobject) or isinstance(vmobject, _compat.Group):
             raise TypeError("DrawBorderThenFill only works for one leaf VMobject")
         if not _is_double_smooth(rate_func):

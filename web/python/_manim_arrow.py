@@ -279,6 +279,9 @@ class Arrow(_compat.Group):
         color: object | None = None,
         **kwargs: Any,
     ) -> None:
+        """Draw an arrow between two points. buff insets the endpoints and path_arc bends the
+        shaft by an angle in radians.
+        """
         if _arrow_options is None:
             raise RuntimeError("Arrow construction requires the shared Rust authoring host")
         _validate_straight_arrow_options(
@@ -300,6 +303,9 @@ class Arrow(_compat.Group):
         _create(self, options, color=color, kwargs=constructor_options)
 
     def scale(self, factor: float, scale_tips: bool = False, **kwargs: Any):
+        """Scale the arrow while preserving its tip size by default. Set scale_tips to resize
+        the tips too. Custom pivots are unsupported.
+        """
         if kwargs:
             unknown = ", ".join(sorted(kwargs))
             raise NotImplementedError(
@@ -322,36 +328,43 @@ class Arrow(_compat.Group):
         return self
 
     def get_start(self) -> _base.Vec2:
+        """Return the current start point of the arrow in scene coordinates."""
         return _base.Vec2(
             _arrow_scalar(self, "startX"),
             _arrow_scalar(self, "startY"),
         )
 
     def get_end(self) -> _base.Vec2:
+        """Return the current endpoint of the arrow in scene coordinates."""
         return _base.Vec2(
             _arrow_scalar(self, "endX"),
             _arrow_scalar(self, "endY"),
         )
 
     def get_vector(self) -> _base.Vec2:
+        """Return the displacement from the arrow's start to its end."""
         return _base.Vec2(
             _arrow_scalar(self, "vectorX"),
             _arrow_scalar(self, "vectorY"),
         )
 
     def get_length(self) -> float:
+        """Return the distance between the current endpoints."""
         return _arrow_scalar(self, "length")
 
     def get_unit_vector(self) -> _base.Vec2:
+        """Return the normalized start-to-end direction."""
         return _base.Vec2(
             _arrow_scalar(self, "unitVectorX"),
             _arrow_scalar(self, "unitVectorY"),
         )
 
     def get_angle(self) -> float:
+        """Return the planar angle of the arrow direction in radians."""
         return _arrow_scalar(self, "angle")
 
     def get_tip(self):
+        """Return the arrow's end tip."""
         return self.tip
 
     def get_stroke_width(self) -> float:
@@ -363,12 +376,15 @@ class Arrow(_compat.Group):
         return self._shaft.get_color()
 
     def has_tip(self) -> bool:
+        """Return whether an end tip is present."""
         return self.tip is not None
 
     def has_start_tip(self) -> bool:
+        """Return whether a start tip is present."""
         return self.start_tip is not None
 
     def get_start_tip(self):
+        """Return the start tip. Raises AttributeError when absent."""
         if self.start_tip is None:
             raise AttributeError("Arrow has no start tip")
         return self.start_tip
@@ -393,6 +409,9 @@ class Vector(Arrow):
         path_arc: float | None = 0.0,
         **kwargs: Any,
     ) -> None:
+        """Create an arrow from the origin in the supplied direction. Endpoint padding
+        defaults to zero.
+        """
         if _arrow_options is None:
             raise RuntimeError("Vector construction requires the shared Rust authoring host")
         _validate_straight_arrow_options(
@@ -437,6 +456,7 @@ class DoubleArrow(Arrow):
         path_arc: float | None = 0.0,
         **kwargs: Any,
     ) -> None:
+        """Draw an arrow with a tip at each end of the segment."""
         if _arrow_options is None:
             raise RuntimeError("DoubleArrow construction requires the shared Rust authoring host")
         if tip_shape_end is not None or tip_shape_start is not None:
@@ -543,6 +563,9 @@ class ArrowVectorField(_compat.VGroup):
         vector_config=None,
         **kwargs: Any,
     ) -> None:
+        """Sample a vector function on a grid and draw arrows whose lengths and colors can be
+        mapped from the samples.
+        """
         if _arrow_options is None or _create_arrow_handle is None:
             raise RuntimeError("ArrowVectorField construction requires the shared Rust authoring host")
         context = _shared._path_authoring_context()

@@ -262,8 +262,13 @@ class Builder:
         doc = '<pre class="docstring">' + E(member['doc']) + '</pre>' if member['doc'] else ''
         source = self.source_link(f'web/python/{member["module"]}.py', member['line'])
         decorators = '<p>Decorators: <code>' + E(', '.join(member['decorators'])) + '</code></p>' if member['decorators'] else ''
-        return f'''{doc}{code_block(member['signature'], 'python')}{decorators}
-<table><thead><tr><th>Parameter</th><th>Kind</th><th>Annotation</th><th>Default</th></tr></thead><tbody>{params}</tbody></table>
+        origin = ''
+        if 'alias_of' in member:
+            origin = f'<p>Alias for <code>{E(member["alias_of"])}</code>.</p>'
+        elif 'inherited_from' in member:
+            origin = f'<p>Inherited from <code>{E(member["inherited_from"])}</code>.</p>'
+        return f'''{doc}{origin}{code_block(member['signature'], 'python')}{decorators}
+<table><thead><tr><th>Parameter</th><th>Kind</th><th>Type</th><th>Default</th></tr></thead><tbody>{params}</tbody></table>
 <p>Return annotation: <code>{E(member['returns'] or 'Not annotated')}</code></p><p><a href="{source}">Source declaration</a></p>'''
 
     def python_pages(self):
@@ -275,7 +280,13 @@ class Builder:
                 content += self.callable_html(item)
             elif kind == 'class':
                 content += '<pre class="docstring">' + E(item['doc']) + '</pre>' if item['doc'] else ''
-                content += f'<p>Bases: <code>{E(", ".join(item["bases"]) or "object")}</code>. Declared members follow; inherited and dynamically attached members are not expanded.</p>'
+                content += f'<p>Bases: <code>{E(", ".join(item["bases"]) or "object")}</code>.</p>'
+                if item['base_pages']:
+                    bases = ', '.join(f'<a href="python-{quote(base)}.html"><code>{E(base)}</code></a>' for base in item['base_pages'])
+                    content += f'<p>See {bases} for additional inherited members.</p>'
+                if item['attributes']:
+                    headings.append((2, 'attributes', 'Class attributes'))
+                    content += '<h2 id="attributes">Class attributes</h2>' + code_block('\n'.join(item['attributes']), 'python')
                 for index, member in enumerate(item['members']):
                     identifier = f'member-{index}'
                     headings.append((2, identifier, member['name']))
@@ -332,7 +343,7 @@ class Builder:
                 try: target.relative_to(self.site)
                 except ValueError as exc: raise ValueError(f'Link escapes staged site: {page}: {url}') from exc
                 if not target.is_file(): raise ValueError(f'Broken local link in {page.name}: {url}')
-                if split.fragment and target.suffix == '.html' and target in self.generated:
+                if split.fragment and target.suffix == '.html' and (target in self.generated or self.out / 'rust' in target.parents):
                     if unquote(split.fragment) not in parsed(target).ids:
                         raise ValueError(f'Broken fragment in {page.name}: {url}')
 

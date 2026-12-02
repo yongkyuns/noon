@@ -40,6 +40,9 @@ class PolarPlane(_plot.Axes):
                  azimuth_label_font_size=24, radius_config=None,
                  background_line_style=None, faded_line_style=None,
                  faded_line_ratio=1, make_smooth_after_applying_functions=True, **kwargs):
+        """Build a polar grid with a radial limit, optional physical size, and radial and
+        angular steps.
+        """
         if kwargs:
             raise TypeError("unsupported PolarPlane option(s): " + ", ".join(sorted(kwargs)))
         if azimuth_units not in {"PI radians", "TAU radians", "degrees", "gradians", None}:
@@ -82,13 +85,21 @@ class PolarPlane(_plot.Axes):
         self.make_smooth_after_applying_functions = bool(make_smooth_after_applying_functions)
 
     @property
-    def faded_lines(self): return self.submobjects[0]
+    def faded_lines(self):
+        """The group for secondary grid lines."""
+        return self.submobjects[0]
     @property
-    def background_lines(self): return self.submobjects[1]
+    def background_lines(self):
+        """The group for primary polar grid lines."""
+        return self.submobjects[1]
     @property
-    def x_axis(self): return self.submobjects[2]
+    def x_axis(self):
+        """The x-axis drawable of the polar plane."""
+        return self.submobjects[2]
     @property
-    def y_axis(self): return self.submobjects[3]
+    def y_axis(self):
+        """The y-axis drawable of the polar plane."""
+        return self.submobjects[3]
 
     def _polar_frame(self):
         context = _plot._coordinate_context(self, self.x_axis.shaft, self.y_axis.shaft)
@@ -101,17 +112,24 @@ class PolarPlane(_plot.Axes):
             return engine_call(frame.axesFrame)
 
     def polar_to_point(self, radius, azimuth):
+        """Map radius and azimuth to a planar scene point."""
         with _plot._owned(self._polar_frame()) as frame:
             return _plot._base.Vec2(*engine_call(frame.polarToPoint, float(radius), float(azimuth)))
 
     def point_to_polar(self, point):
+        """Recover radius and azimuth from a planar scene point."""
         point = _plot._base._as_vec2(point)
         with _plot._owned(self._polar_frame()) as frame:
             return _plot._base.Vec2(*engine_call(frame.pointToPolar, point.x, point.y))
 
-    def get_origin(self): return self.polar_to_point(0.0, 0.0)
+    def get_origin(self):
+        """Return the scene point at radius zero."""
+        return self.polar_to_point(0.0, 0.0)
 
     def add_coordinates(self, *args, **kwargs):
+        """Reserved for polar numeric labels. The current implementation raises
+        NotImplementedError.
+        """
         raise NotImplementedError("PolarPlane numeric label families are not yet supported")
 
 

@@ -50,6 +50,9 @@ class MovingCameraScene(_compat.Scene):
     """Manim facade that only authors a shared semantic camera-frame object."""
 
     def __init__(self, **kwargs: Any) -> None:
+        """Initialize a scene with an editable planar camera frame. Additional constructor
+        options are unsupported.
+        """
         if kwargs:
             unsupported = ", ".join(sorted(kwargs))
             raise NotImplementedError(

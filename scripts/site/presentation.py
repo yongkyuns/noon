@@ -48,11 +48,11 @@ def learning_cards(kind):
 
 
 def render_shell(builder, key, title, content, headings, source):
-    current = 'api' if key.startswith('python-') else key
     pages = {item['slug']: item for item in builder.navigation}
+    current = 'api' if key not in pages and key.startswith('python-') else key
     page = pages.get(current, {})
     group = page.get('group', 'Reference' if current == 'api' else 'Documentation')
-    section = current if current in ('examples', 'api') else 'index'
+    section = 'api' if current in ('api', 'python-api', 'rust-api') else 'examples' if current == 'examples' else 'index'
     primary = []
     for target, label in [('index', 'Docs'), ('examples', 'Examples'), ('api', 'API')]:
         active = 'page' if key == target else 'location' if section == target else None
