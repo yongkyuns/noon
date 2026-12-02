@@ -111,7 +111,13 @@ fn recovery_preserves_a_committed_document_without_marking_it_saved() {
     };
     let mut drawing = Document::new().unwrap();
     drawing
-        .add_rectangle(Vec2::ZERO, Vec2::new(2.0, 1.0), Color::BLUE, false)
+        .add_shape(
+            crate::document::Shape::Rectangle,
+            Vec2::ZERO,
+            Vec2::new(2.0, 1.0),
+            Color::BLUE,
+            false,
+        )
         .unwrap();
     recovery.flush(&drawing).unwrap();
     assert!(drawing.is_dirty());

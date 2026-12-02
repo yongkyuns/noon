@@ -11,8 +11,25 @@ const FILL_OPACITY: f64 = 0.38;
 const STROKE_WIDTH: f64 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Rectangle,
+    Circle,
+}
+
+impl Shape {
+    pub fn half_extents(self, start: Vec2, end: Vec2) -> Vec2 {
+        let delta = (end - start) * 0.5;
+        let (x, y) = (delta.x.abs(), delta.y.abs());
+        match self {
+            Self::Rectangle => Vec2::new(x, y),
+            Self::Circle => Vec2::new(x.min(y), x.min(y)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditKind {
-    Create,
+    Create(Shape),
     Move,
     Fill,
     Delete,
@@ -23,7 +40,8 @@ pub enum EditKind {
 impl EditKind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Create => "draw rectangle",
+            Self::Create(Shape::Rectangle) => "draw rectangle",
+            Self::Create(Shape::Circle) => "draw circle",
             Self::Move => "move object",
             Self::Fill => "change fill",
             Self::Delete => "delete object",
@@ -33,7 +51,7 @@ impl EditKind {
     }
 
     pub fn changes_membership(self) -> bool {
-        matches!(self, Self::Create | Self::Delete)
+        matches!(self, Self::Create(_) | Self::Delete)
     }
 }
 
@@ -99,21 +117,35 @@ impl Document {
         (self.edit_sequence, self.is_dirty())
     }
 
-    pub fn add_rectangle(
+    pub fn is_empty(&self) -> bool {
+        let scene = self.execution.scene();
+        scene
+            .integration_store()
+            .borrow()
+            .node(scene.root())
+            .is_some_and(|root| root.member_count() == 0)
+    }
+
+    pub fn add_shape(
         &mut self,
+        shape: Shape,
         start: Vec2,
         end: Vec2,
         fill: Color,
         sketch: bool,
     ) -> Result<Option<Mobject>, SceneEditError> {
-        let width = (end.x - start.x).abs();
-        let height = (end.y - start.y).abs();
-        if width < 0.08 || height < 0.08 {
+        let half = shape.half_extents(start, end);
+        if half.x < 0.04 || half.y < 0.04 {
             return Ok(None);
         }
         let center = (start + end) * 0.5;
         let scene = self.execution.scene_mut();
-        let mut options = ManimGeometryOptions::rectangle(width.into(), height.into())?;
+        let mut options = match shape {
+            Shape::Rectangle => {
+                ManimGeometryOptions::rectangle(f64::from(half.x) * 2.0, f64::from(half.y) * 2.0)?
+            }
+            Shape::Circle => ManimGeometryOptions::circle(half.x.into())?,
+        };
         options.set_fill(
             fill.red.into(),
             fill.green.into(),
@@ -131,11 +163,11 @@ impl Document {
                 1.0,
             )?;
         }
-        let rectangle = scene.geometry(options)?;
-        scene.set_translation(&rectangle, center.x.into(), center.y.into())?;
-        let receipt = scene.place_root_member((&rectangle).into(), None)?;
-        self.record_edit(EditKind::Create, receipt);
-        Ok(Some(rectangle))
+        let object = scene.geometry(options)?;
+        scene.set_translation(&object, center.x.into(), center.y.into())?;
+        let receipt = scene.place_root_member((&object).into(), None)?;
+        self.record_edit(EditKind::Create(shape), receipt);
+        Ok(Some(object))
     }
 
     pub fn root_objects(&self) -> Result<Vec<Mobject>, noon::AuthoringError> {
@@ -289,7 +321,8 @@ mod tests {
 
         let mut document = Document::new().unwrap();
         let object = document
-            .add_rectangle(
+            .add_shape(
+                Shape::Rectangle,
                 Vec2::new(-0.5, -0.5),
                 Vec2::new(0.5, 0.5),
                 Color::TEAL,
@@ -373,7 +406,13 @@ mod tests {
     fn project_reopens_hierarchy_at_a_clean_savepoint() {
         let mut document = Document::new().unwrap();
         let card = document
-            .add_rectangle(Vec2::ZERO, Vec2::new(2.0, 1.0), Color::BLUE, true)
+            .add_shape(
+                Shape::Rectangle,
+                Vec2::ZERO,
+                Vec2::new(2.0, 1.0),
+                Color::BLUE,
+                true,
+            )
             .unwrap()
             .unwrap();
         let scene = document.execution.scene_mut();
@@ -417,11 +456,12 @@ mod tests {
     fn generated_source_follows_the_canonical_rectangle() {
         let mut document = Document::new().unwrap();
         assert!(document
-            .add_rectangle(Vec2::ZERO, Vec2::ZERO, Color::BLUE, true)
+            .add_shape(Shape::Rectangle, Vec2::ZERO, Vec2::ZERO, Color::BLUE, true)
             .unwrap()
             .is_none());
         let rectangle = document
-            .add_rectangle(
+            .add_shape(
+                Shape::Rectangle,
                 Vec2::new(-1.0, 1.0),
                 Vec2::new(2.0, -1.0),
                 Color::BLUE,
@@ -497,7 +537,8 @@ mod tests {
 
         let mut document = Document::new().unwrap();
         let rectangle = document
-            .add_rectangle(
+            .add_shape(
+                Shape::Rectangle,
                 Vec2::new(-1.0, -1.0),
                 Vec2::new(1.0, 1.0),
                 Color::BLUE,
@@ -544,11 +585,17 @@ mod tests {
         assert_eq!(rectangle.state().unwrap().style, original.style);
         assert_eq!(document.step_history(Undo).unwrap(), Some(EditKind::Move));
         assert_eq!(rectangle.state().unwrap().transform, original.transform);
-        assert_eq!(document.step_history(Undo).unwrap(), Some(EditKind::Create));
+        assert_eq!(
+            document.step_history(Undo).unwrap(),
+            Some(EditKind::Create(Shape::Rectangle))
+        );
         assert!(document.root_objects().unwrap().is_empty());
         assert_eq!(document.step_history(Undo).unwrap(), None);
 
-        assert_eq!(document.step_history(Redo).unwrap(), Some(EditKind::Create));
+        assert_eq!(
+            document.step_history(Redo).unwrap(),
+            Some(EditKind::Create(Shape::Rectangle))
+        );
         assert_eq!(
             document.root_objects().unwrap(),
             std::slice::from_ref(&rectangle)

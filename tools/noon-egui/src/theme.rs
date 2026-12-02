@@ -6,6 +6,7 @@ use eframe::egui::{
 const SYMBOLS: &str = "Material Symbols Rounded";
 pub const SELECT: char = '\u{f82f}';
 pub const RECTANGLE: char = '\u{eb54}';
+pub const CIRCLE: char = '\u{e836}';
 pub const HAND: char = '\u{e925}';
 pub const PANELS: char = '\u{f114}';
 pub const FOLDER: char = '\u{e2c8}';
@@ -121,16 +122,54 @@ fn family() -> FontFamily {
 
 pub fn icon(glyph: char) -> Button<'static> {
     Button::new(RichText::new(glyph.to_string()).font(FontId::new(24.0, family())))
-        .min_size(egui::vec2(48.0, 44.0))
+        .min_size(egui::vec2(44.0, 44.0))
         .corner_radius(22.0)
+        .frame_when_inactive(false)
+}
+
+pub fn primary_icon(glyph: char, visuals: &Visuals) -> Button<'static> {
+    icon(glyph)
+        .frame_when_inactive(true)
+        .fill(visuals.selection.bg_fill)
 }
 
 pub fn describe(response: Response, label: &str, selected: Option<bool>) -> Response {
+    named(response, label, selected).on_hover_text(label)
+}
+
+pub fn describe_shortcut(
+    response: Response,
+    label: &str,
+    selected: Option<bool>,
+    shortcut: egui::KeyboardShortcut,
+) -> Response {
+    let ctx = &response.ctx;
+    let modifiers = shortcut.modifiers;
+    let command = if modifiers.command {
+        if ctx.os().is_mac() {
+            "Meta+"
+        } else {
+            "Control+"
+        }
+    } else {
+        ""
+    };
+    let shift = if modifiers.shift { "Shift+" } else { "" };
+    let key = shortcut.logical_key.name();
+    let tooltip = format!("{label} ({})", ctx.format_shortcut(&shortcut));
+    let response = named(response, label, selected);
+    response.ctx.accesskit_node_builder(response.id, |node| {
+        node.set_keyboard_shortcut(format!("{command}{shift}{key}"));
+    });
+    response.on_hover_text(tooltip)
+}
+
+fn named(response: Response, label: &str, selected: Option<bool>) -> Response {
     response.widget_info(|| match selected {
         Some(selected) => WidgetInfo::selected(Role::Button, response.enabled(), selected, label),
         None => WidgetInfo::labeled(Role::Button, response.enabled(), label),
     });
-    response.on_hover_text(label)
+    response
 }
 
 #[cfg(test)]
@@ -143,8 +182,13 @@ mod tests {
         configure(&ctx);
         ctx.enable_accesskit();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let response = ui.add(icon(RECTANGLE).shortcut_text("R").selected(true));
-            describe(response, "Rectangle", Some(true));
+            let response = ui.add(icon(RECTANGLE).selected(true).frame_when_inactive(true));
+            describe_shortcut(
+                response,
+                "Rectangle",
+                Some(true),
+                egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::R),
+            );
         });
         output.textures_delta.clear();
         let update = output.platform_output.accesskit_update.unwrap();
@@ -155,5 +199,6 @@ mod tests {
             .expect("the icon button has a human-readable name");
         assert_eq!(node.role(), Role::Button);
         assert!(node.toggled().is_some());
+        assert_eq!(node.keyboard_shortcut(), Some("R"));
     }
 }

@@ -58,7 +58,7 @@ async function expectFrame(page, clip, predicate, label) {
 
 async function touchSmoke() {
   const clip = { x: 70, y: 300, width: 250, height: 200 };
-  const page = await openSketch({ width: 390, height: 750 }, { hasTouch: true });
+  const page = await openSketch({ width: 320, height: 750 }, { hasTouch: true });
   const input = await page.context().newCDPSession(page);
   const touch = (type, point) => input.send("Input.dispatchTouchEvent", {
     type,
@@ -68,6 +68,12 @@ async function touchSmoke() {
   const destination = (image) => pixel(image, 193, 127);
 
   try {
+    await page.touchscreen.tap(286, 42);
+    const openDrawing = page.locator("#sketch").getByText("Open drawing…", { exact: true });
+    await openDrawing.waitFor({ state: "attached" });
+    await page.keyboard.press("Escape");
+    await openDrawing.waitFor({ state: "detached" });
+
     const empty = await capture(page, clip);
     await touch("touchStart", [108, 326]);
     await touch("touchMove", [229, 409]);
@@ -102,9 +108,9 @@ async function touchSmoke() {
 async function panelSmoke() {
   const clip = { x: 300, y: 240, width: 360, height: 220 };
   const panel = { x: 860, y: 70, width: 225, height: 185 };
-  const menu = { x: 612, y: 75, width: 95, height: 160 };
+  const menu = { x: 620, y: 75, width: 110, height: 160 };
   const page = await openSketch({ width: 1100, height: 720 });
-  const view = { x: 627, y: 44 };
+  const view = { x: 631, y: 44 };
   const original = (image) => pixel(image, 118, 75);
   const destination = (image) => pixel(image, 292, 92);
   const toggleView = async (y) => {
@@ -178,14 +184,14 @@ async function accessibilitySmoke() {
   try {
     await control("Rectangle").waitFor({ state: "attached" });
     const { nodes } = await input.send("Accessibility.getFullAXTree");
-    for (const name of ["Select", "Rectangle", "Pan view", "View", "Drawing files", "Fit frame"]) {
+    for (const name of ["Select", "Rectangle", "Circle", "Pan view", "View", "Drawing files", "Fit frame"]) {
       assert.ok(nodes.some((node) => !node.ignored && node.role?.value === "button" && node.name?.value === name),
         `${name} is missing from Chromium's accessibility tree`);
     }
     assert.equal(await control("Rectangle").getAttribute("aria-keyshortcuts"), "R");
     assert.equal(await control("Rectangle").getAttribute("aria-pressed"), "true");
     await page.locator("#sketch").focus();
-    for (const name of ["Select", "Rectangle", "Pan view"]) {
+    for (const name of ["Select", "Rectangle", "Circle", "Pan view"]) {
       await page.keyboard.press("Tab");
       assert.equal(await page.locator(":focus").textContent(), name, "Tab did not follow the canvas controls");
     }
@@ -208,8 +214,8 @@ async function accessibilitySmoke() {
     await control("Rectangle fill").and(page.locator('[aria-description="Iris"]')).waitFor({ state: "attached" });
     assert.equal(await control("Rectangle fill").count(), 1, "a static label appeared as a second control");
     await activate("Rectangle fill");
-    await activate("● Mint");
-    await control("● Mint").waitFor({ state: "detached" });
+    await activate("Mint");
+    await control("Mint").waitFor({ state: "detached" });
     const fill = (name) => control("Rectangle fill").and(page.locator(`[aria-description="${name}"]`));
     await fill("Mint").waitFor({ state: "attached" });
     await activate("Undo change fill");
@@ -523,6 +529,50 @@ async function motionSmoke() {
   }
 }
 
+async function circleSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const clip = { x: 680, y: 275, width: 180, height: 150 };
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).focus();
+    await page.keyboard.press("Enter");
+  };
+  const center = (frame) => pixel(frame, 82, 82);
+  const corner = (frame) => pixel(frame, 32, 35);
+  try {
+    const blank = await capture(page, clip);
+    await page.locator("#sketch").focus();
+    await page.keyboard.press("c");
+    await control("Circle").and(page.locator('[aria-pressed="true"][aria-keyshortcuts="C"]'))
+      .waitFor({ state: "attached" });
+    await page.mouse.move(680, 300);
+    await page.mouse.down();
+    await page.mouse.move(845, 415, { steps: 4 });
+    await expectFrame(page, clip, frame => !frame.data.equals(blank.data), "circle outline did not appear");
+    await page.mouse.up();
+    await control("Undo draw circle").waitFor({ state: "attached" });
+    const drawn = await expectFrame(page, clip, frame => center(frame) !== center(blank), "circle fill did not appear");
+    assert.equal(corner(drawn), corner(blank), "corner of circle bounds should be empty");
+    await page.mouse.click(712, 310);
+    await control("Animate").waitFor({ state: "detached" });
+    await page.mouse.click(762, 357);
+    await control("Animate").waitFor({ state: "attached" });
+    await activate("Undo draw circle");
+    await expectFrame(page, clip, frame => frame.data.equals(blank.data), "undo did not remove the circle");
+    await activate("Redo draw circle");
+    await expectFrame(page, clip, frame => center(frame) === center(drawn), "redo did not restore the circle");
+
+    await activate("View");
+    await activate("Source");
+    const pending = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download .py");
+    const python = await readFile(await (await pending).path(), "utf8");
+    assert.match(python, /Circle\(radius=/);
+  } finally {
+    await page.close();
+  }
+}
+
 try {
   browser = await chromium.launch({
     args: [...browserArgs("webgpu"), "--force-device-scale-factor=2"],
@@ -532,6 +582,7 @@ try {
   await accessibilitySmoke();
   await recoverySmoke();
   await motionSmoke();
+  await circleSmoke();
   assert.deepEqual(browserErrors, []);
   console.log("Noon Sketch WebGPU navigation, accessibility, history, project recovery, and animation checks passed.");
 } finally {
