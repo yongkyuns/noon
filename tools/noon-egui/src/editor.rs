@@ -83,7 +83,7 @@ pub(crate) struct Editor {
     source_open: bool,
     fit_requested: bool,
     focus_canvas: bool,
-    python: Option<String>,
+    python: Option<Result<String, String>>,
     output: String,
     project_name: String,
     project_picker: Option<ProjectPicker>,
@@ -636,16 +636,20 @@ impl Editor {
     }
 
     fn source(&mut self, ui: &mut egui::Ui) {
-        if self.python.is_none() {
-            match self.document.execution.scene().to_authoring_python() {
-                Ok(python) => self.python = Some(python),
-                Err(error) => {
-                    ui.label(error.to_string());
-                    return;
-                }
+        let output = self.python.get_or_insert_with(|| {
+            self.document
+                .execution
+                .scene()
+                .to_authoring_python()
+                .map_err(|error| error.to_string())
+        });
+        let python = match output.as_deref() {
+            Ok(python) => python,
+            Err(error) => {
+                ui.label(error.as_str());
+                return;
             }
-        }
-        let python = self.python.as_deref().unwrap();
+        };
         ui.horizontal_wrapped(|ui| {
             if theme::describe(ui.add(theme::icon(theme::COPY)), "Copy Python", None).clicked() {
                 ui.ctx().copy_text(python.to_owned());
