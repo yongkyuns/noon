@@ -1,0 +1,863 @@
+//! Portable exchange of the finite authored drawing profile.
+
+use crate::{
+    AuthoringError, AuthoringPreviewError, Color, DeclaredAnimation, ManimGeometryOptions, Mobject,
+    MobjectFamily, MobjectTarget, PathCommand, Scene, SceneExecution, SceneExecutionError,
+    SemanticPaint, SemanticStyle, StoredGeometry, StrokeJoin, Vec2, VectorPath,
+};
+use noon_core::{
+    GeometryResource, SemanticAnimationIntent, SemanticAnimationState, SemanticMutationTransaction,
+    SemanticNodeId, SemanticObjectRole, SemanticObjectTrackProperty, SemanticObjectTrackValues,
+    SemanticStore, SemanticTransform2_5D, TrackTiming,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeSet, HashMap},
+    fmt::Write,
+};
+
+const VERSION: u32 = 1;
+
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum SceneFileError {
+    Format(serde_json::Error),
+    Version(u32),
+    Unsupported(&'static str),
+    MissingGeometry,
+    Authoring(AuthoringError),
+    Execution(SceneExecutionError),
+    Preview(AuthoringPreviewError),
+}
+
+impl std::fmt::Display for SceneFileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Format(error) => error.fmt(f),
+            Self::Version(version) => write!(f, "unsupported scene file version {version}"),
+            Self::Unsupported(reason) => f.write_str(reason),
+            Self::MissingGeometry => f.write_str("the authored path resource is missing"),
+            Self::Authoring(error) => error.fmt(f),
+            Self::Execution(error) => error.fmt(f),
+            Self::Preview(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for SceneFileError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Format(error) => Some(error),
+            Self::Authoring(error) => Some(error),
+            Self::Execution(error) => Some(error),
+            Self::Preview(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<AuthoringError> for SceneFileError {
+    fn from(error: AuthoringError) -> Self {
+        Self::Authoring(error)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneFile {
+    version: u32,
+    objects: Vec<FileObject>,
+    roots: Vec<FileMember>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tracks: Vec<FileTrack>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum FileMember {
+    Object(usize),
+    Group {
+        members: Vec<FileMember>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+}
+
+enum RestoredMember<'a> {
+    Object(&'a Mobject),
+    Group(MobjectFamily),
+}
+
+impl RestoredMember<'_> {
+    fn target(&self) -> MobjectTarget<'_> {
+        match self {
+            Self::Object(object) => (*object).into(),
+            Self::Group(family) => family.into(),
+        }
+    }
+}
+
+impl FileMember {
+    fn restore<'a>(
+        self,
+        scene: &mut Scene,
+        objects: &'a [Mobject],
+        used: &mut BTreeSet<usize>,
+    ) -> Result<RestoredMember<'a>, SceneFileError> {
+        match self {
+            Self::Object(key) => {
+                if !used.insert(key) {
+                    return Err(SceneFileError::Unsupported(
+                        "object aliases are outside the file profile",
+                    ));
+                }
+                let object = objects.get(key).ok_or(SceneFileError::Unsupported(
+                    "object key is absent from the file",
+                ))?;
+                Ok(RestoredMember::Object(object))
+            }
+            Self::Group { members, name } => {
+                let objects = members
+                    .into_iter()
+                    .map(|member| member.restore(scene, objects, used))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let targets = objects
+                    .iter()
+                    .map(RestoredMember::target)
+                    .collect::<Vec<_>>();
+                let family = scene.family(&targets)?;
+                if name.is_some() {
+                    let mut tx = SemanticMutationTransaction::new();
+                    tx.set_authored_name(
+                        MobjectTarget::from(&family).node_id(),
+                        name.map(Into::into),
+                    );
+                    scene.apply_semantic_transaction(tx)?;
+                }
+                Ok(RestoredMember::Group(family))
+            }
+        }
+    }
+
+    fn write_python(&self, source: &mut String, group: &mut usize) -> String {
+        match self {
+            Self::Object(index) => format!("object_{}", index + 1),
+            Self::Group { members, name } => {
+                let args = members
+                    .iter()
+                    .map(|member| member.write_python(source, group))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                *group += 1;
+                if let Some(name) = name {
+                    writeln!(source, "        # {name:?}").expect("writing to a string");
+                }
+                let name = format!("group_{group}");
+                writeln!(source, "        {name} = Group({args})").expect("writing to a string");
+                name
+            }
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileObject {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    geometry: FileGeometry,
+    transform: SemanticTransform2_5D,
+    style: SemanticStyle,
+    z_index: f64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
+enum FileGeometry {
+    Rectangle { size: Vec2 },
+    Circle { radius: f32 },
+    Line { start: Vec2, end: Vec2 },
+    Path { path: VectorPath },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileTrack {
+    object: usize,
+    timing: TrackTiming,
+    action: FileAction,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum FileAction {
+    Reveal,
+    Move { from: (f64, f64), to: (f64, f64) },
+}
+
+impl Scene {
+    /// Encode the current authored drawing as a versioned file. Running frame
+    /// state and history are outside the file format.
+    pub fn encode_authoring_file(&self) -> Result<Vec<u8>, SceneFileError> {
+        serde_json::to_vec_pretty(&SceneFile::capture(self)?).map_err(SceneFileError::Format)
+    }
+
+    /// Prepare a new scene and its execution before replacing the caller's scene.
+    /// The caller keeps the old owner on error.
+    pub fn decode_authoring_file(bytes: &[u8]) -> Result<SceneExecution, SceneFileError> {
+        #[derive(Deserialize)]
+        struct Version {
+            version: u32,
+        }
+
+        let Version { version } = serde_json::from_slice(bytes).map_err(SceneFileError::Format)?;
+        if version != VERSION {
+            return Err(SceneFileError::Version(version));
+        }
+        let file: SceneFile = serde_json::from_slice(bytes).map_err(SceneFileError::Format)?;
+        let mut scene = Self::new();
+        let objects = file
+            .objects
+            .into_iter()
+            .map(|object| object.construct(&mut scene))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut used = BTreeSet::new();
+        let roots = file
+            .roots
+            .into_iter()
+            .map(|member| member.restore(&mut scene, &objects, &mut used))
+            .collect::<Result<Vec<_>, _>>()?;
+        if used.len() != objects.len() {
+            return Err(SceneFileError::Unsupported(
+                "the file declares objects without membership",
+            ));
+        }
+        let targets = roots.iter().map(RestoredMember::target).collect::<Vec<_>>();
+        scene.add_many(&targets)?;
+        let tracks = file
+            .tracks
+            .into_iter()
+            .map(|track| track.declare(&mut scene, &objects))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut execution = scene.into_execution().map_err(SceneFileError::Execution)?;
+        if !tracks.is_empty() {
+            let tracks = tracks.iter().collect::<Vec<_>>();
+            execution
+                .begin_authoring_preview(&tracks)
+                .map_err(SceneFileError::Preview)?;
+            execution
+                .show_authoring_layout()
+                .map_err(SceneFileError::Preview)?;
+        }
+        Ok(execution)
+    }
+
+    /// Generate an ordinary Noon Python Scene from authored drawing content.
+    pub fn to_authoring_python(&self) -> Result<String, SceneFileError> {
+        let file = SceneFile::capture(self)?;
+        let mut source = String::from(
+            "from noon import Circle, Color, Create, Group, Line, Path, Rectangle, Scene, SketchStroke, VectorPath, linear, smooth\n\n\nclass Drawing(Scene):\n    def construct(self):\n",
+        );
+        for (index, object) in file.objects.iter().enumerate() {
+            object.write_python(index + 1, &mut source);
+        }
+        file.write_python_timeline(&mut source)?;
+        Ok(source)
+    }
+}
+
+impl SceneFile {
+    fn write_python_timeline(&self, source: &mut String) -> Result<(), SceneFileError> {
+        let mut tracks: Vec<_> = self.tracks.iter().collect();
+        tracks.sort_by(|left, right| left.timing.start_time.total_cmp(&right.timing.start_time));
+        let reveal_order: Vec<_> = tracks
+            .iter()
+            .filter_map(|track| matches!(track.action, FileAction::Reveal).then_some(track.object))
+            .collect();
+        let visible_count = self.objects.len() - reveal_order.len();
+        if !reveal_order
+            .iter()
+            .copied()
+            .eq(visible_count..self.objects.len())
+        {
+            return Err(SceneFileError::Unsupported(
+                "Python Reveal source requires additions in authored painter order",
+            ));
+        }
+        if !reveal_order.is_empty()
+            && self
+                .roots
+                .iter()
+                .enumerate()
+                .any(|(index, member)| !matches!(member, FileMember::Object(key) if *key == index))
+        {
+            return Err(SceneFileError::Unsupported(
+                "Python Reveal source requires direct root targets",
+            ));
+        }
+        let mut group = 0;
+        let roots = self.roots.len().min(visible_count);
+        for member in &self.roots[..roots] {
+            let name = member.write_python(source, &mut group);
+            writeln!(source, "        self.add({name})").expect("writing to a string");
+        }
+        if tracks.is_empty() {
+            source.push_str("        self.wait(1)\n");
+            return Ok(());
+        }
+        let mut added = visible_count;
+        let mut cursor = 0.0;
+        for track in tracks {
+            let TrackTiming {
+                start_time,
+                duration,
+                easing,
+                ..
+            } = track.timing;
+            if start_time < cursor {
+                return Err(SceneFileError::Unsupported(
+                    "Python source requires nonoverlapping authored actions",
+                ));
+            }
+            if start_time > cursor {
+                writeln!(source, "        self.wait({})", start_time - cursor)
+                    .expect("writing to a string");
+            }
+            let name = format!("object_{}", track.object + 1);
+            let action = match track.action {
+                FileAction::Reveal => {
+                    added += 1;
+                    format!("Create({name})")
+                }
+                FileAction::Move { from, to } => {
+                    if track.object >= added
+                        || self.objects[track.object].transform.translation.xy() != from
+                    {
+                        return Err(SceneFileError::Unsupported("Python Move source requires a visible target and an endpoint starting at its authored position"));
+                    }
+                    format!(
+                        "{name}.animate.shift(({}, {}, 0))",
+                        to.0 - from.0,
+                        to.1 - from.1
+                    )
+                }
+            };
+            let rate = if easing == crate::RateFunction::Linear {
+                "linear"
+            } else {
+                "smooth"
+            };
+            writeln!(
+                source,
+                "        self.play({action}, run_time={duration}, rate_func={rate})"
+            )
+            .expect("writing to a string");
+            cursor = start_time + duration;
+        }
+        Ok(())
+    }
+
+    fn capture(scene: &Scene) -> Result<Self, SceneFileError> {
+        let store = scene.integration_store().borrow();
+        let root = store.node(scene.root()).expect("scene owns its root");
+        if scene.time() != 0.0
+            || !scene.sections().is_empty()
+            || scene.running_execution().is_some_and(|session| {
+                !session.authoring_preview_active()
+                    && session.finite_timeline_end_time() != Some(0.0)
+            })
+            || root.has_scoped_audio_clips()
+            || !root.scoped_signals().is_empty()
+            || !root.effect_ids().is_empty()
+            || !root.foreground_members().is_empty()
+            || !root.host_updaters().is_empty()
+        {
+            return Err(SceneFileError::Unsupported(
+                "the drawing file profile requires a static scene with ordinary painter order",
+            ));
+        }
+        let mut objects = Vec::with_capacity(root.member_count());
+        let mut object_indices = HashMap::with_capacity(root.member_count());
+        let roots = root
+            .members_iter()
+            .map(|id| capture_member(&store, id, scene.root(), &mut objects, &mut object_indices))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut tracks = Vec::new();
+        let mut channels = BTreeSet::new();
+        for (_, state) in store.animation_declarations() {
+            let track = FileTrack::capture(state, &object_indices)?;
+            if !channels.insert((track.object, matches!(track.action, FileAction::Reveal))) {
+                return Err(SceneFileError::Unsupported(
+                    "a drawing has more than one driver per object channel",
+                ));
+            }
+            tracks.push(track);
+        }
+        Ok(Self {
+            version: VERSION,
+            objects,
+            roots,
+            tracks,
+        })
+    }
+}
+
+fn capture_member(
+    store: &SemanticStore,
+    id: SemanticNodeId,
+    parent: SemanticNodeId,
+    objects: &mut Vec<FileObject>,
+    indices: &mut HashMap<SemanticNodeId, usize>,
+) -> Result<FileMember, SceneFileError> {
+    let node = store.node(id).expect("validated family member");
+    if node.parents() != [parent]
+        || node.updating_suspended()
+        || !node.scoped_signals().is_empty()
+        || node.has_scoped_audio_clips()
+        || !node.effect_ids().is_empty()
+        || !node.host_updaters().is_empty()
+        || !node.foreground_members().is_empty()
+        || node.graph_declaration().is_some()
+    {
+        return Err(SceneFileError::Unsupported(
+            "the drawing profile supports ordinary unaliased groups without derived content",
+        ));
+    }
+    let Some(state) = node.semantic_object_state() else {
+        if node
+            .family_style()
+            .is_none_or(|style| *style != SemanticStyle::manim_family_root(Color::WHITE))
+            || node.sheen_direction() != Some(noon_core::SemanticSheenDirection::DEFAULT)
+            || node.presentation().is_some_and(|presentation| {
+                presentation.z_index != 0.0 || !presentation.draw_enabled
+            })
+        {
+            return Err(SceneFileError::Unsupported(
+                "the drawing profile requires ordinary group style",
+            ));
+        }
+        let members = node
+            .members_iter()
+            .map(|member| capture_member(store, member, id, objects, indices))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(FileMember::Group {
+            members,
+            name: store.authored_name(id).map(ToString::to_string),
+        });
+    };
+    if state.role() != SemanticObjectRole::Ordinary
+        || !state.draw_enabled()
+        || state.spatial_properties().is_some()
+        || state.click_action().is_some()
+        || state.viewer_draggable()
+        || state.sheen_direction != noon_core::SemanticSheenDirection::DEFAULT
+        || !state.signal_bindings().is_empty()
+        || node.member_count() != 0
+    {
+        return Err(SceneFileError::Unsupported(
+            "the drawing file profile requires ordinary planar leaves",
+        ));
+    }
+    let geometry = match state.content.geometry() {
+        Some(StoredGeometry::Rectangle { size }) => FileGeometry::Rectangle { size },
+        Some(StoredGeometry::Circle { radius }) => FileGeometry::Circle { radius },
+        Some(StoredGeometry::Line { start, end }) => FileGeometry::Line { start, end },
+        Some(StoredGeometry::Resource(handle)) => match store.geometry_resources().get(handle) {
+            Some(GeometryResource::VectorPath(path)) => FileGeometry::Path {
+                path: path.as_ref().clone(),
+            },
+            Some(GeometryResource::Mesh(_)) => {
+                return Err(SceneFileError::Unsupported(
+                    "the drawing file profile requires planar geometry",
+                ))
+            }
+            None => return Err(SceneFileError::MissingGeometry),
+        },
+        None => {
+            return Err(SceneFileError::Unsupported(
+                "the drawing file profile requires geometry",
+            ))
+        }
+    };
+    let transform = state
+        .transform
+        .as_planar()
+        .ok_or(SceneFileError::Unsupported(
+            "the drawing file profile requires planar transforms",
+        ))?;
+    let object = FileObject {
+        name: store.authored_name(id).map(ToString::to_string),
+        geometry,
+        transform,
+        style: state.style.clone(),
+        z_index: state.z_index(),
+    };
+    object.validate()?;
+    let key = objects.len();
+    indices.insert(id, key);
+    objects.push(object);
+    Ok(FileMember::Object(key))
+}
+
+impl FileTrack {
+    fn capture(
+        state: &SemanticAnimationState,
+        indices: &HashMap<noon_core::SemanticNodeId, usize>,
+    ) -> Result<Self, SceneFileError> {
+        let unsupported = || {
+            SceneFileError::Unsupported(
+                "the drawing file profile supports exact planar Reveal and Move tracks",
+            )
+        };
+        let SemanticAnimationIntent::ObjectPropertyTrack {
+            target,
+            property,
+            values,
+            timing,
+            time_map,
+        } = state.intent()
+        else {
+            return Err(unsupported());
+        };
+        if !time_map.is_identity()
+            || !crate::execution_session::authoring_preview::supported_timing(*timing)
+        {
+            return Err(unsupported());
+        }
+        let object = indices.get(target).copied().ok_or_else(unsupported)?;
+        let action = match (property, values) {
+            (
+                SemanticObjectTrackProperty::Reveal,
+                SemanticObjectTrackValues::Scalar { from, to },
+            ) if *from == 0.0 && *to == 1.0 => FileAction::Reveal,
+            (
+                SemanticObjectTrackProperty::Position,
+                SemanticObjectTrackValues::Vec3 { from, to },
+            ) if from.z == 0.0 && to.z == 0.0 => FileAction::Move {
+                from: from.xy(),
+                to: to.xy(),
+            },
+            _ => return Err(unsupported()),
+        };
+        Ok(Self {
+            object,
+            timing: *timing,
+            action,
+        })
+    }
+
+    fn declare(
+        self,
+        scene: &mut Scene,
+        objects: &[Mobject],
+    ) -> Result<DeclaredAnimation, SceneFileError> {
+        let object = objects.get(self.object).ok_or(SceneFileError::Unsupported(
+            "animation target key is absent from the file",
+        ))?;
+        match self.action {
+            FileAction::Reveal => scene.declare_reveal(object, self.timing),
+            FileAction::Move { from, to } => scene.declare_move(object, from, to, self.timing),
+        }
+        .map_err(Into::into)
+    }
+}
+
+impl FileObject {
+    fn validate(&self) -> Result<(), SceneFileError> {
+        let supported_paint = |paint: &Option<SemanticPaint>| {
+            paint.as_ref().is_none_or(
+                |paint| matches!(paint, SemanticPaint::Solid(color) if color.alpha == 1.0),
+            )
+        };
+        let style = &self.style;
+        if self.transform.translation.z != 0.0
+            || self.transform.scale.z != 1.0
+            || !style.is_finite()
+            || !supported_paint(&style.fill)
+            || !supported_paint(&style.stroke)
+            || style.background_stroke != Some(SemanticPaint::Solid(Color::BLACK))
+            || style.background_stroke_opacity != 1.0
+            || style.background_stroke_width != 0.0
+            || !style.emission.is_neutral()
+            || (style.sketch_stroke.is_some() && style.stroke.is_none())
+        {
+            return Err(SceneFileError::Unsupported(
+                "the drawing file profile requires a planar pose and solid foreground paint",
+            ));
+        }
+        if let FileGeometry::Path { path } = &self.geometry {
+            if !path.is_finite() || path.morph_target().is_some() || path.manim_points().is_some() {
+                return Err(SceneFileError::Unsupported(
+                    "the drawing file profile requires finite path commands",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn construct(self, scene: &mut Scene) -> Result<Mobject, SceneFileError> {
+        self.validate()?;
+        let transform = self.transform;
+        let mut options = match self.geometry {
+            FileGeometry::Rectangle { size } => {
+                ManimGeometryOptions::rectangle(size.x.into(), size.y.into())?
+            }
+            FileGeometry::Circle { radius } => ManimGeometryOptions::circle(radius.into())?,
+            FileGeometry::Line { start, end } => ManimGeometryOptions::line(
+                start.x.into(),
+                start.y.into(),
+                end.x.into(),
+                end.y.into(),
+            )?,
+            FileGeometry::Path { path } => ManimGeometryOptions::path(path)?,
+        };
+        options.set_translation(transform.translation.x, transform.translation.y)?;
+        options.set_scale(transform.scale.x, transform.scale.y)?;
+        options.set_rotation(transform.rotation_z)?;
+        options.set_z_index(self.z_index)?;
+        let object = scene.geometry(options)?;
+        let mut transaction = SemanticMutationTransaction::new();
+        transaction.replace_style(object.node_id(), self.style);
+        if self.name.is_some() {
+            transaction.set_authored_name(object.node_id(), self.name.map(Into::into));
+        }
+        scene.apply_semantic_transaction(transaction)?;
+        Ok(object)
+    }
+
+    fn write_python(&self, index: usize, out: &mut String) {
+        let shape = match &self.geometry {
+            FileGeometry::Rectangle { size } => {
+                format!("Rectangle(width={}, height={}", size.x, size.y)
+            }
+            FileGeometry::Circle { radius } => format!("Circle(radius={radius}"),
+            FileGeometry::Line { start, end } => format!("Line({}, {}", point(*start), point(*end)),
+            FileGeometry::Path { path } => {
+                let mut source = String::from("VectorPath()");
+                for command in path.commands() {
+                    match *command {
+                        PathCommand::MoveTo { to } => write!(source, ".move_to({})", point(to)),
+                        PathCommand::LineTo { to } => write!(source, ".line_to({})", point(to)),
+                        PathCommand::QuadraticTo { control, to } => {
+                            write!(source, ".quadratic_to({}, {})", point(control), point(to))
+                        }
+                        PathCommand::CubicTo {
+                            control1,
+                            control2,
+                            to,
+                        } => write!(
+                            source,
+                            ".cubic_to({}, {}, {})",
+                            point(control1),
+                            point(control2),
+                            point(to)
+                        ),
+                        PathCommand::Close => write!(source, ".close()"),
+                    }
+                    .expect("writing to a string");
+                }
+                format!("Path({source}")
+            }
+        };
+        let style = &self.style;
+        let mut stroke = color(&style.stroke);
+        if let Some(sketch) = style.sketch_stroke {
+            stroke = format!(
+                "SketchStroke({stroke}, roughness={}, seed={})",
+                sketch.roughness(),
+                sketch.seed()
+            );
+        }
+        let join = match style.stroke_join {
+            StrokeJoin::Round => "round",
+            StrokeJoin::Miter => "miter",
+            StrokeJoin::Bevel => "bevel",
+        };
+        let pose = self.transform;
+        if let Some(name) = &self.name {
+            writeln!(out, "        # {name:?}").expect("writing to a string");
+        }
+        let name = format!("object_{index}");
+        writeln!(
+            out,
+            concat!(
+            "        {} = {},\n",
+            "            position=({}, {}), scale=({}, {}), rotation={}, z_index={},\n",
+            "            fill={}, fill_opacity={},\n",
+            "            stroke={}, stroke_width={}, stroke_opacity={},\n",
+            "            stroke_width_mode={:?}, stroke_join={:?}, stroke_cap={:?}, opacity={},\n",
+            "        )\n",
+        ),
+            name,
+            shape,
+            pose.translation.x,
+            pose.translation.y,
+            pose.scale.x,
+            pose.scale.y,
+            pose.rotation_z,
+            self.z_index,
+            color(&style.fill),
+            style.fill_opacity,
+            stroke,
+            style.stroke_width * 100.0,
+            style.stroke_opacity,
+            if style.stroke_width_mode.is_scale_with_object() {
+                "scale_with_object"
+            } else {
+                "screen_space"
+            },
+            join,
+            style.stroke_cap.as_str(),
+            style.object_opacity,
+        )
+        .expect("writing to a string");
+    }
+}
+
+fn point(value: Vec2) -> String {
+    format!("({}, {})", value.x, value.y)
+}
+
+fn color(paint: &Option<SemanticPaint>) -> String {
+    match paint {
+        Some(SemanticPaint::Solid(color)) => {
+            format!("Color({}, {}, {})", color.red, color.green, color.blue)
+        }
+        None => "None".to_owned(),
+        Some(_) => unreachable!("the file profile validates paint first"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AnimationOptions, SemanticVec3};
+
+    #[test]
+    fn file_round_trip_preserves_authored_order_and_recreates_resources() {
+        let mut scene = Scene::new();
+        let mut rectangle = ManimGeometryOptions::rectangle(2.0, 1.0).unwrap();
+        rectangle.set_sketch_stroke(Color::BLUE, 0.8, 42).unwrap();
+        let card = scene.geometry(rectangle).unwrap();
+        let path = VectorPath::default()
+            .move_to(Vec2::ZERO)
+            .quadratic_to(Vec2::new(0.5, 1.0), Vec2::new(1.0, 1.0));
+        let curve = scene.path(path, SemanticStyle::default()).unwrap();
+        let group = scene.family(&[(&curve).into(), (&card).into()]).unwrap();
+        scene.add_many(&[(&group).into()]).unwrap();
+        scene
+            .set_translation(&card, 0.12345678901234567, 2.0)
+            .unwrap();
+        scene.set_fill(&card, Color::TEAL, 0.72).unwrap();
+        scene.rename((&card).into(), Some("Reply card")).unwrap();
+        scene.rename((&group).into(), Some("Diagram")).unwrap();
+        let mut source = scene.into_execution().unwrap();
+        source.session_mut().advance_to(0.5).unwrap();
+        let bytes = source.scene().encode_authoring_file().unwrap();
+
+        let reopened = Scene::decode_authoring_file(&bytes).unwrap();
+        assert_eq!(reopened.scene().encode_authoring_file().unwrap(), bytes);
+        assert_eq!(reopened.session().frame().time, 0.0);
+        assert!(matches!(
+            reopened.scene().authored(&card),
+            Err(AuthoringError::ForeignStore)
+        ));
+        assert_eq!(reopened.session().frame().objects.len(), 2);
+        let mut expected: Vec<_> = source
+            .session()
+            .frame()
+            .objects
+            .iter()
+            .map(|row| (row.transform, row.style))
+            .collect();
+        let mut actual: Vec<_> = reopened
+            .session()
+            .frame()
+            .objects
+            .iter()
+            .map(|row| (row.transform, row.style))
+            .collect();
+        expected.sort_by(|left, right| left.0.translation.x.total_cmp(&right.0.translation.x));
+        actual.sort_by(|left, right| left.0.translation.x.total_cmp(&right.0.translation.x));
+        assert_eq!(actual, expected);
+        assert_eq!(
+            source
+                .scene()
+                .authored(&card)
+                .unwrap()
+                .transform
+                .translation,
+            SemanticVec3::new(0.12345678901234567, 2.0, 0.0)
+        );
+
+        let python = source.scene().to_authoring_python().unwrap();
+        assert!(python.contains(".quadratic_to((0.5, 1), (1, 1))"));
+        assert!(python.contains("seed=42"));
+        assert!(python.contains("Group(object_1, object_2)"));
+        assert!(python.contains(r#"# "Reply card""#));
+        assert!(python.contains(r#"# "Diagram""#));
+        assert_eq!(reopened.scene().to_authoring_python().unwrap(), python);
+    }
+
+    #[test]
+    fn file_round_trip_preserves_edited_motion_from_active_preview() {
+        use crate::RateFunction;
+        let mut scene = Scene::new();
+        let circle = scene.circle(1.0).unwrap();
+        scene.add(&circle).unwrap();
+        let timing = TrackTiming::new(0.0, 2.0, RateFunction::Linear);
+        let movement = scene
+            .declare_move(&circle, (0.0, 0.0), (4.0, 2.0), timing)
+            .unwrap();
+        let mut execution = scene.into_execution().unwrap();
+        execution.begin_authoring_preview(&[&movement]).unwrap();
+        execution.seek_authoring_preview(1.0).unwrap();
+        execution
+            .scene_mut()
+            .edit_planar_track(&movement, timing, Some((6.0, 2.0)))
+            .unwrap();
+
+        let bytes = execution.scene().encode_authoring_file().unwrap();
+        let mut reopened = Scene::decode_authoring_file(&bytes).unwrap();
+        assert_eq!(reopened.scene().encode_authoring_file().unwrap(), bytes);
+        assert_eq!(
+            reopened.session().frame().objects[0].transform.translation,
+            Vec2::ZERO
+        );
+
+        let node = reopened.scene().root_member_ids().unwrap()[0];
+        let circle =
+            Mobject::from_node(reopened.scene().integration_store().clone(), node).unwrap();
+        let tracks = reopened.scene().planar_tracks(&circle).unwrap();
+        reopened.begin_authoring_preview(&[&tracks[0]]).unwrap();
+        let saved_sample = reopened.seek_authoring_preview(1.0).unwrap().objects[0].transform;
+        assert_eq!(saved_sample.translation, Vec2::new(3.0, 1.0));
+    }
+
+    #[test]
+    fn file_rejects_unknown_version_and_does_not_drop_unhandled_animation() {
+        assert!(matches!(
+            Scene::decode_authoring_file(br#"{"version":2,"future_format":true}"#),
+            Err(SceneFileError::Version(2)),
+        ));
+        let mut scene = Scene::new();
+        let circle = scene.circle(1.0).unwrap();
+        scene.add(&circle).unwrap();
+        scene
+            .declare_animation(
+                noon_core::SemanticAnimationIntent::Create {
+                    target: circle.node_id(),
+                },
+                AnimationOptions::new(),
+            )
+            .unwrap();
+        assert!(matches!(
+            scene.encode_authoring_file(),
+            Err(SceneFileError::Unsupported(_))
+        ));
+        assert!(matches!(
+            scene.to_authoring_python(),
+            Err(SceneFileError::Unsupported(_))
+        ));
+    }
+}

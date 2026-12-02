@@ -273,7 +273,11 @@ mod sample_space;
 mod scalar_authoring;
 mod scene;
 mod scene_edit;
+#[cfg(feature = "authoring-files")]
+mod scene_file;
 pub use scene_edit::{MobjectEditingState, SceneEditError, SceneEditReceipt};
+#[cfg(feature = "authoring-files")]
+pub use scene_file::SceneFileError;
 mod scene_membership;
 mod scene_ordering;
 mod scene_script;

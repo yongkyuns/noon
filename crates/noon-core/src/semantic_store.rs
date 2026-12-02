@@ -1094,6 +1094,19 @@ impl SemanticStore {
         self.next_insertion_order = next;
     }
 
+    /// Iterate the arena's live animation declarations at an explicit file boundary.
+    pub fn animation_declarations(
+        &self,
+    ) -> impl Iterator<Item = (SemanticNodeId, &SemanticAnimationState)> {
+        self.slots.iter().filter_map(|slot| {
+            let node = slot.node.as_ref()?;
+            match node.kind() {
+                SemanticNodeKind::Animation(state) => Some((node.id(), state)),
+                _ => None,
+            }
+        })
+    }
+
     /// An authored name is independent of source reconciliation keys and render rows.
     pub fn authored_name(&self, node: SemanticNodeId) -> Option<&std::sync::Arc<str>> {
         self.authored_names.get(&node)
