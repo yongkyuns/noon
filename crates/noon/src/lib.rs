@@ -193,6 +193,7 @@ mod elbow_authoring;
 pub mod example_scenes;
 mod execution_segment;
 mod execution_session;
+pub use execution_session::{AuthoringPreviewError, AuthoringPreviewStatus};
 mod family_affine;
 mod family_arrangement;
 mod family_authoring;
@@ -271,6 +272,12 @@ mod rounded_rectangle_authoring;
 mod sample_space;
 mod scalar_authoring;
 mod scene;
+mod scene_edit;
+#[cfg(feature = "authoring-files")]
+mod scene_file;
+pub use scene_edit::{MobjectEditingState, PlanarAnimation, SceneEditError, SceneEditReceipt};
+#[cfg(feature = "authoring-files")]
+pub use scene_file::SceneFileError;
 mod scene_membership;
 mod scene_ordering;
 mod scene_script;
@@ -411,14 +418,14 @@ pub use noon_core::{
     SemanticPaint, SemanticPathSegment, SemanticSheenDirection, SemanticSignalValue, SemanticStyle,
     SemanticTransform2_5D, SemanticTransformInterpolation, SemanticVec3, SourceIdentity,
     StoredGeometry, StrokeCap, StrokeJoin, StrokeWidthMode, Style, TextPart, TextPartQueryError,
-    TextSourceFill, TextSourceSpan, TextSourceStyleError, Transform2D, Vec2, VectorPath, BLACK,
-    BLUE, BLUE_A, BLUE_B, BLUE_C, BLUE_D, BLUE_E, DEFAULT_FRAME_HEIGHT, DEFAULT_FRAME_WIDTH,
-    DEFAULT_MOBJECT_TO_EDGE_BUFFER, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, DL, DOWN, DR, GOLD,
-    GRAY, GREEN, GREEN_A, GREEN_B, GREEN_C, GREEN_D, GREEN_E, GREY, LARGE_BUFF, LEFT, LIGHT_PINK,
-    MAROON, MED_LARGE_BUFF, MED_SMALL_BUFF, ORANGE, ORIGIN, PI, PINK, PURPLE, PURPLE_A, PURPLE_B,
-    PURPLE_C, PURPLE_D, PURPLE_E, RED, RED_A, RED_B, RED_C, RED_D, RED_E, RIGHT, SMALL_BUFF, TAU,
-    TEAL, TEAL_A, TEAL_B, TEAL_C, TEAL_D, TEAL_E, UL, UP, UR, WHITE, YELLOW, YELLOW_A, YELLOW_B,
-    YELLOW_C, YELLOW_D, YELLOW_E,
+    TextSourceFill, TextSourceSpan, TextSourceStyleError, TrackTiming, Transform2D, Vec2,
+    VectorPath, BLACK, BLUE, BLUE_A, BLUE_B, BLUE_C, BLUE_D, BLUE_E, DEFAULT_FRAME_HEIGHT,
+    DEFAULT_FRAME_WIDTH, DEFAULT_MOBJECT_TO_EDGE_BUFFER, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER,
+    DEGREES, DL, DOWN, DR, GOLD, GRAY, GREEN, GREEN_A, GREEN_B, GREEN_C, GREEN_D, GREEN_E, GREY,
+    LARGE_BUFF, LEFT, LIGHT_PINK, MAROON, MED_LARGE_BUFF, MED_SMALL_BUFF, ORANGE, ORIGIN, PI, PINK,
+    PURPLE, PURPLE_A, PURPLE_B, PURPLE_C, PURPLE_D, PURPLE_E, RED, RED_A, RED_B, RED_C, RED_D,
+    RED_E, RIGHT, SMALL_BUFF, TAU, TEAL, TEAL_A, TEAL_B, TEAL_C, TEAL_D, TEAL_E, UL, UP, UR, WHITE,
+    YELLOW, YELLOW_A, YELLOW_B, YELLOW_C, YELLOW_D, YELLOW_E,
 };
 pub use noon_core::{
     AudioClipDefinition, AudioClipError, AudioClipOptions, AudioResource, AudioResourceError,

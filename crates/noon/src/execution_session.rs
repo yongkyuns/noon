@@ -1,3 +1,4 @@
+pub(crate) mod authoring_preview;
 mod callback;
 mod completion;
 mod dissolve;
@@ -9,6 +10,7 @@ mod family_transform_tests;
 mod glow_pulse;
 mod input;
 mod inspection;
+pub use authoring_preview::{AuthoringPreviewError, AuthoringPreviewStatus};
 #[cfg(test)]
 mod matching_foreground_tests;
 mod translation_drag;
@@ -402,6 +404,19 @@ pub(crate) enum SemanticCompositionRequest {
         children: Vec<SemanticCompositionRequest>,
         options: AnimationOptions,
     },
+}
+
+fn is_planar_position_target(
+    source: &noon_core::SemanticObjectState,
+    target: &noon_core::SemanticObjectState,
+) -> bool {
+    if source.transform.as_planar().is_none() {
+        return false;
+    }
+    let mut source = source.clone();
+    source.transform.translation.x = target.transform.translation.x;
+    source.transform.translation.y = target.transform.translation.y;
+    target.matches_authored_state_of(&source)
 }
 
 impl SemanticCompositionRequest {
@@ -901,6 +916,7 @@ pub struct ExecutionSession {
     camera_object: Option<ObjectId>,
     playback_motion_blur: f32,
     next_activation_track_id: Option<u64>,
+    authoring_preview: Option<authoring_preview::AuthoringPreviewState>,
     last_native_event_sequence: Option<u64>,
     pointer_input: input::PointerInputState,
     pointer_selection: selection::PointerSelectionState,
@@ -960,6 +976,10 @@ impl Clone for ExecutionSession {
             camera_object: self.camera_object,
             playback_motion_blur: self.playback_motion_blur,
             next_activation_track_id: self.next_activation_track_id,
+            authoring_preview: self
+                .authoring_preview
+                .as_ref()
+                .map(|preview| preview.snapshot(self.frame().time)),
             last_native_event_sequence: self.last_native_event_sequence,
             pointer_input: self.pointer_input.clone(),
             pointer_selection: self.pointer_selection.fresh(),
@@ -1160,6 +1180,7 @@ impl ExecutionSession {
             camera_object,
             playback_motion_blur: 0.0,
             next_activation_track_id,
+            authoring_preview: None,
             last_native_event_sequence: None,
             pointer_input: input::PointerInputState::default(),
             pointer_selection: selection::PointerSelectionState::default(),
@@ -3360,9 +3381,18 @@ impl ExecutionSession {
                     .create_fade_animation_with_endpoint(*target, *direction, *endpoint, *options))
             }
             SemanticCompositionRequest::Create { target, options } => {
-                self.require_create_target(store, *target)?;
-                if !(reuse_compatible_admission && admitted.seen.contains(&(*target).into())) {
-                    admit(*target, admitted)?;
+                if self.reachability.is_object_reachable(*target) {
+                    self.require_reveal_safe(store, *target)?;
+                    if options.remover == Some(true) {
+                        return Err(ExecutionSessionAnimationError::InvalidComposition(
+                            "Create on a mounted leaf cannot remove it".into(),
+                        ));
+                    }
+                } else {
+                    self.require_create_target(store, *target)?;
+                    if !(reuse_compatible_admission && admitted.seen.contains(&(*target).into())) {
+                        admit(*target, admitted)?;
+                    }
                 }
                 Ok(declaration.create_create_animation(*target, *options))
             }
@@ -3407,13 +3437,12 @@ impl ExecutionSession {
                         error: ExecutionSessionCreateError::EmptyParallel,
                     });
                 }
-                // Reveal and effect-only target edits own disjoint drivers, as
-                // does the existing Create/content-morph extension. Admit one
-                // detached source once while preserving each animation identity.
-                // Competing introductions or other edits still reject atomically.
+                // Reveal can share a mounted leaf with planar motion. Effect
+                // edits and content morphs can also share a detached admission.
                 let mut introductions = HashMap::<SemanticNodeId, usize>::new();
                 let mut morphs = HashMap::<SemanticNodeId, usize>::new();
                 let mut effect_edits = HashMap::<SemanticNodeId, usize>::new();
+                let mut mounted_moves = HashSet::new();
                 let mut creates = HashSet::new();
                 let mut occurrences = HashMap::<SemanticNodeId, usize>::new();
                 if *kind == SemanticAnimationCompositionKind::Parallel {
@@ -3443,6 +3472,7 @@ impl ExecutionSession {
                             SemanticCompositionRequest::TransformTo {
                                 source,
                                 target_state,
+                                interpolation,
                                 ..
                             } => {
                                 let source_state =
@@ -3485,6 +3515,35 @@ impl ExecutionSession {
                                         })
                                 {
                                     *effect_edits.entry(*source).or_default() += 1;
+                                } else if *interpolation
+                                    == noon_core::SemanticTransformInterpolation::Affine
+                                    && self.reachability.is_object_reachable(*source)
+                                    && is_planar_position_target(source_state, target_state_value)
+                                    && store
+                                        .animation_effect_snapshot(*source)
+                                        .ok()
+                                        .zip(store.animation_effect_snapshot(*target_state).ok())
+                                        .is_some_and(|(source, target)| source == target)
+                                {
+                                    mounted_moves.insert(*source);
+                                }
+                                *occurrences.entry(*source).or_default() += 1;
+                            }
+                            SemanticCompositionRequest::MethodTarget {
+                                source,
+                                target_state,
+                                interpolation: noon_core::SemanticTransformInterpolation::Affine,
+                                ..
+                            } if self.reachability.is_object_reachable(*source) => {
+                                let source_state =
+                                    store.semantic_object_state_checked(*source).map_err(
+                                        |error| ExecutionSessionAnimationError::TargetState {
+                                            target: *source,
+                                            error,
+                                        },
+                                    )?;
+                                if is_planar_position_target(source_state, target_state) {
+                                    mounted_moves.insert(*source);
                                 }
                                 *occurrences.entry(*source).or_default() += 1;
                             }
@@ -3500,7 +3559,9 @@ impl ExecutionSession {
                 for (&target, &count) in &introductions {
                     let valid = count == 1
                         && (effect_edits.get(&target) == Some(&1)
-                            || (creates.contains(&target) && morphs.get(&target) == Some(&1)))
+                            || (creates.contains(&target)
+                                && (morphs.get(&target) == Some(&1)
+                                    || mounted_moves.contains(&target))))
                         && occurrences.get(&target) == Some(&2);
                     if valid {
                         compatible.insert(target);
@@ -3635,7 +3696,7 @@ impl ExecutionSession {
         )
     }
 
-    /// Atomically introduce one detached leaf and activate its geometry reveal.
+    /// Reveal a mounted leaf or atomically introduce a detached leaf.
     pub(crate) fn declare_and_activate_create(
         &mut self,
         store: &mut SemanticStore,
@@ -3643,18 +3704,11 @@ impl ExecutionSession {
         target: SemanticNodeId,
         options: AnimationOptions,
     ) -> Result<ExecutionSegment, ExecutionSessionAnimationError> {
-        self.require_animation_declaration_context(store)?;
-        self.require_create_root(root, target)?;
-        self.require_create_target(store, target)?;
-        let mut declaration = SemanticMutationTransaction::new();
-        stage_animation_admissions(store, root, &[target.into()], &mut declaration)?;
-        let animation = declaration.create_create_animation(target, options);
-        self.declare_and_activate_prepared_animation(
+        self.declare_and_activate_composition(
             store,
-            declaration,
-            animation,
+            root,
+            &SemanticCompositionRequest::Create { target, options },
             AnimationOptions::new(),
-            Some(PreparedAnimationLifecycle::Introduce(root)),
         )
     }
 
@@ -3875,7 +3929,7 @@ impl ExecutionSession {
         false
     }
 
-    fn require_create_target(
+    fn require_reveal_safe(
         &self,
         store: &SemanticStore,
         target: SemanticNodeId,
@@ -3895,6 +3949,15 @@ impl ExecutionSession {
                 error: ExecutionSessionCreateError::ReactiveBindingsUnsupported,
             });
         }
+        Ok(())
+    }
+
+    fn require_create_target(
+        &self,
+        store: &SemanticStore,
+        target: SemanticNodeId,
+    ) -> Result<(), ExecutionSessionAnimationError> {
+        self.require_reveal_safe(store, target)?;
         let node = store
             .node(target)
             .expect("validated semantic object has a live node");

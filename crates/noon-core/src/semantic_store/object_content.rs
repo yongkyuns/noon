@@ -31,6 +31,22 @@ impl TextPresentationBaseline {
     }
 }
 
+/// Retained native text inputs that cannot be recovered from shaped glyphs.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SemanticPlainText {
+    pub font: String,
+    pub font_size: f32,
+    pub line_spacing: f32,
+}
+
+/// Constructor inputs for text that the visual authoring codec can rebuild.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SemanticAuthoredText {
+    Plain(SemanticPlainText),
+    Typst { font_size: f32 },
+}
+
 mod coordinate_role;
 pub use coordinate_role::{SemanticNumberLineRole, SemanticNumberLineScale};
 mod angle_role;
@@ -402,6 +418,7 @@ pub struct SemanticObjectState {
     // metadata payload in every authored object state.
     decimal_number: Option<Arc<SemanticDecimalNumber>>,
     text_presentation_baseline: Option<TextPresentationBaseline>,
+    authored_text: Option<Arc<(TextResourceHandle, SemanticAuthoredText)>>,
     /// Optional, pointer-sized BarChart source metadata. The immutable payload
     /// is allocated only for retained chart bars, so ordinary scene objects do
     /// not carry a BarChart-sized role variant.
@@ -568,6 +585,7 @@ impl SemanticObjectState {
             view_color_profile: crate::ViewColorProfile::Compatibility,
             decimal_number: None,
             text_presentation_baseline: None,
+            authored_text: None,
             bar_metadata: None,
             signal_bindings: Vec::new(),
             click_action: None,
@@ -597,6 +615,7 @@ impl SemanticObjectState {
             // number or formatting inputs. Explicit set_value changes those.
             decimal_number: self.decimal_number.clone(),
             text_presentation_baseline: self.text_presentation_baseline,
+            authored_text: target.authored_text.clone(),
             bar_metadata: self.bar_metadata.clone(),
             signal_bindings: self.signal_bindings.clone(),
             click_action: self.click_action.clone(),
@@ -1081,6 +1100,42 @@ impl SemanticObjectState {
 
     pub const fn text_presentation_baseline(&self) -> Option<TextPresentationBaseline> {
         self.text_presentation_baseline
+    }
+
+    pub fn with_authored_text(
+        mut self,
+        resource: TextResourceHandle,
+        input: Option<SemanticAuthoredText>,
+    ) -> Self {
+        self.authored_text = input.map(|input| Arc::new((resource, input)));
+        self
+    }
+
+    pub(crate) fn set_authored_text(
+        &mut self,
+        resource: TextResourceHandle,
+        input: SemanticAuthoredText,
+    ) {
+        self.authored_text = Some(Arc::new((resource, input)));
+    }
+
+    pub(crate) fn remap_authored_text_resource(
+        &mut self,
+        previous: TextResourceHandle,
+        current: TextResourceHandle,
+    ) {
+        if let Some(authored) = self
+            .authored_text
+            .as_mut()
+            .filter(|entry| entry.0 == previous)
+        {
+            Arc::make_mut(authored).0 = current;
+        }
+    }
+
+    pub fn authored_text(&self) -> Option<&SemanticAuthoredText> {
+        let (handle, input) = self.authored_text.as_deref()?;
+        (self.content.text() == Some(*handle)).then_some(input)
     }
 
     pub fn set_text_presentation_baseline(&mut self, baseline: TextPresentationBaseline) {

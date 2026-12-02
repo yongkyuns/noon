@@ -23,6 +23,7 @@ typst = ["dep:noon-typst"]
 # Weak forwarding does not activate the Typst compiler for native-text consumers.
 bundled-fonts = ["dep:typst-assets", "noon-typst?/bundled-fonts"]
 diagnostics = ["dep:serde_json"]
+authoring-files = ["dep:serde", "dep:serde_json", "serde_json/float_roundtrip"]
 
 [[example]]
 name = "cross_language_parity"
@@ -40,8 +41,13 @@ required-features = ["diagnostics"]
 name = "glow_scene_playback"
 required-features = ["typst", "bundled-fonts"]
 
+[[example]]
+name = "visual_authoring"
+required-features = ["authoring-files", "native-text", "bundled-fonts"]
+
 [dependencies]
 num-bigint = { version = "=0.4.8", default-features = false }
+serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 noon-compile = { version = "0.1.0", path = "../noon-compile" }
 noon-core = { version = "0.1.0", path = "../noon-core" }
@@ -57,7 +63,6 @@ usvg = { version = "=0.48.1", default-features = false }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-serde = { version = "1", features = ["derive"], optional = true }
 tempfile = { version = "=3.27.0", optional = true }
 
 [dev-dependencies]

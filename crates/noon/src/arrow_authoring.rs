@@ -492,7 +492,7 @@ pub(crate) fn resolve_staged_arrow(
     })
 }
 
-fn tip_state(
+pub(crate) fn tip_state(
     prepared: &PreparedArrow,
     handle: noon_core::GeometryResourceHandle,
     role: SemanticObjectRole,

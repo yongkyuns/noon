@@ -191,11 +191,11 @@ if [[ -n "$deleted_legacy_web_references" ]]; then
   deleted_legacy_web_surface_found=1
 fi
 
-canonical_clock_file='crates/noon-web/src/clock.rs'
+canonical_clock_file='crates/noon/src/integration/playback_clock.rs'
 playback_clock_defs="$(
   git grep -nE \
     '^[[:space:]]*(pub([[:space:]]*\([^)]*\))?[[:space:]]+)?struct[[:space:]]+PlaybackClock([[:space:]{(;]|$)' \
-    -- 'crates/noon-web/src' || true
+    -- crates tools || true
 )"
 playback_clock_count=0
 if [[ -n "$playback_clock_defs" ]]; then
@@ -255,7 +255,7 @@ if (( deleted_legacy_web_surface_found != 0 )); then
 The browser package/smoke boundaries, duplicate playback clock, and manual legacy
 profiler pages were cleaned by #1003, #1005, and follow-up A4 migration. Those
 completed boundaries must not regain the NoonCanvasPlayer/demoSceneJson frontend,
-noon-web must keep one PlaybackClock definition in crates/noon-web/src/clock.rs,
+the shared host integration must keep one PlaybackClock definition, and
 identity-only family bindings and deleted validation paths must stay absent. The remaining workflow-backed
 performance pages are separate A4 deletion debt; do not spread that debt back into
 cleaned product or validation paths. See #959/A4 and #961/A6.8.

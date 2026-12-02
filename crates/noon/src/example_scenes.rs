@@ -3623,3 +3623,6 @@ pub mod latex_text;
 pub mod sketch_text;
 
 pub mod polynomial_rates;
+
+#[cfg(all(feature = "native-text", feature = "bundled-fonts"))]
+pub mod visual_authoring;

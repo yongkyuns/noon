@@ -330,6 +330,8 @@ impl SemanticExecutionReachability {
                 | SemanticMutationImpact::ForegroundMembers { .. }
                 | SemanticMutationImpact::FamilyMemberReordered { .. }
                 | SemanticMutationImpact::NodeAdded { .. }
+                | SemanticMutationImpact::AuthoredNameChanged { .. }
+                | SemanticMutationImpact::AnimationChanged { .. }
                 | SemanticMutationImpact::AnimationAdded { .. } => {}
                 SemanticMutationImpact::GraphDeclaration { scope } => {
                     let Some(reachable) =

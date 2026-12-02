@@ -598,6 +598,7 @@ impl SemanticAnimationIntent {
 pub struct SemanticAnimationState {
     intent: SemanticAnimationIntent,
     options: AnimationOptions,
+    detached_from_drawing: bool,
     pub(crate) transform_effects: Option<Box<SemanticTransformEffectSnapshot>>,
     pub(crate) transform_start: Option<Box<crate::SemanticTransform2_5D>>,
 }
@@ -636,8 +637,63 @@ impl SemanticAnimationState {
         Self {
             intent,
             options,
+            detached_from_drawing: false,
             transform_effects: None,
             transform_start: None,
+        }
+    }
+
+    /// Whether the declaration participates in the drawing's implicit timeline.
+    pub const fn in_drawing(&self) -> bool {
+        !self.detached_from_drawing
+    }
+
+    pub(super) fn set_in_drawing(&mut self, included: bool) {
+        self.detached_from_drawing = !included;
+    }
+
+    /// Values editable without changing the declaration's target or channel.
+    pub fn planar_edit_values(&self) -> Option<(TrackTiming, Option<crate::SemanticVec3>)> {
+        let SemanticAnimationIntent::ObjectPropertyTrack {
+            property,
+            values,
+            timing,
+            time_map,
+            ..
+        } = &self.intent
+        else {
+            return None;
+        };
+        if !time_map.is_identity() {
+            return None;
+        }
+        match (property, values) {
+            (SemanticObjectTrackProperty::Position, SemanticObjectTrackValues::Vec3 { to, .. }) => {
+                Some((*timing, Some(*to)))
+            }
+            (SemanticObjectTrackProperty::Reveal, SemanticObjectTrackValues::Scalar { .. }) => {
+                Some((*timing, None))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn edit_planar_track(
+        &mut self,
+        timing: TrackTiming,
+        endpoint: Option<crate::SemanticVec3>,
+    ) {
+        let SemanticAnimationIntent::ObjectPropertyTrack {
+            values,
+            timing: current,
+            ..
+        } = &mut self.intent
+        else {
+            unreachable!("prepared planar track edit")
+        };
+        *current = timing;
+        if let (SemanticObjectTrackValues::Vec3 { to, .. }, Some(endpoint)) = (values, endpoint) {
+            *to = endpoint;
         }
     }
 

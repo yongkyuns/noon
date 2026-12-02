@@ -791,6 +791,61 @@ impl SceneInstance {
         self.compiled.inset_2d_views()
     }
 
+    #[doc(hidden)]
+    pub fn has_timeline_tracks(&self) -> bool {
+        !self.groups.is_empty()
+    }
+
+    /// Admission for the bounded direct authoring timeline. The selected
+    /// channels share the regular compiled tracks and scheduler.
+    #[doc(hidden)]
+    pub fn can_sample_authoring_timeline(&self) -> bool {
+        !self.replay_scope_active()
+            && self.effective_driver_rows.is_empty()
+            && self.effective_content_drivers.is_empty()
+            && self.numeric_text.is_empty()
+            && self.translation_drag_rows.is_empty()
+            && !self.interactions_active()
+            && !self.has_audio()
+            && self.time_effect_rows.is_empty()
+            && self.compiled.video_rasters().next().is_none()
+            && self.compiled.family_animations().is_empty()
+            && self
+                .groups
+                .keys()
+                .all(|channel| matches!(channel.property, Property::Position | Property::Reveal))
+    }
+
+    /// Evaluate the bounded authoring timeline. A backward sample resets and
+    /// evaluates only scheduled channels plus their spatial dependencies.
+    #[doc(hidden)]
+    pub fn seek_authoring_timeline(&mut self, time: f64) -> Result<&FrameState, EvaluationError> {
+        self.preflight_raw_interaction_seek(time)?;
+        if time >= self.frame.time {
+            self.advance_unchecked(time);
+            return Ok(&self.frame);
+        }
+        self.frame.time = time;
+        self.timeline_scheduler.seek(time);
+        let mut stats = EvaluationStats::default();
+        let channels: Vec<_> = self.groups.keys().copied().collect();
+        for channel in channels {
+            let index = channel.object_index as usize;
+            let position = self.frame.objects[index].transform.translation;
+            let reveal = self.frame.reveals[index];
+            self.relower_timeline_object(index, &[Some(channel), None], &mut stats);
+            if self.frame.objects[index].transform.translation != position
+                || self.frame.reveals[index] != reveal
+            {
+                self.mark_changed(index);
+            }
+        }
+        self.flush_spatial_anchor_changes();
+        self.last_stats = stats;
+        self.publish_effective_change();
+        Ok(&self.frame)
+    }
+
     pub fn apply_execution_patch(
         &mut self,
         patch: &ExecutionPatch,

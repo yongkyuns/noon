@@ -48,7 +48,9 @@ with tempfile.TemporaryDirectory(prefix='noon architecture gate ') as directory:
     for owner in owners:
         (core / f'{owner}.rs').write_text('')
     (root / 'crates/noon-core/src/semantic_store.rs').write_text('struct SemanticNodeId;\nimpl SemanticNodeId {}\nstruct SemanticStore;\n')
-    (root / 'crates/noon-web/src/clock.rs').write_text('struct PlaybackClock;\n')
+    clock = root / 'crates/noon/src/integration/playback_clock.rs'
+    clock.parent.mkdir()
+    clock.write_text('struct PlaybackClock;\n')
 
     # The common gate fixture must satisfy the transient-presentation architecture
     # contract now enforced by check-architecture.sh. These are structural source

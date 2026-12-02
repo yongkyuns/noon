@@ -15,6 +15,7 @@ struct TypstAdmission {
     geometry: noon_core::GeometryResourceArena,
     transform: noon_core::SemanticTransform2_5D,
     style: noon_core::SemanticStyle,
+    authored: Option<noon_core::SemanticAuthoredText>,
 }
 
 trait CompiledTextAdmission {
@@ -45,13 +46,16 @@ impl TypstAdmission {
             geometry,
             transform,
             style,
+            authored,
         } = self;
         store.publish_compiled_detached_text(
             identity,
             resource,
             fonts,
             &geometry,
-            move |handle| semantic_text_state(handle, transform, style),
+            move |handle| {
+                semantic_text_state(handle, transform, style).with_authored_text(handle, authored)
+            },
             publish,
         )
     }
@@ -64,6 +68,7 @@ pub(crate) struct NativeTextAdmission {
     fonts: noon_core::FontResourceArena,
     transform: noon_core::SemanticTransform2_5D,
     style: noon_core::SemanticStyle,
+    authored: Option<noon_core::SemanticAuthoredText>,
 }
 
 #[cfg(feature = "native-text")]
@@ -107,12 +112,15 @@ impl NativeTextAdmission {
             fonts,
             transform,
             style,
+            authored,
         } = self;
         store.publish_compiled_glyph_detached_text(
             identity,
             resource,
             fonts,
-            move |handle| semantic_text_state(handle, transform, style),
+            move |handle| {
+                semantic_text_state(handle, transform, style).with_authored_text(handle, authored)
+            },
             publish,
         )
     }
@@ -157,12 +165,25 @@ pub(crate) fn prepare_native_text(text: Text) -> Result<NativeTextAdmission, Tex
     )?;
     transform.scale.x *= NATIVE_POINT_TO_SCENE_SCALE;
     transform.scale.y *= NATIVE_POINT_TO_SCENE_SCALE;
+    let authored = (!text.markup
+        && text.font_face.is_none()
+        && !text.disable_ligatures
+        && text.source_fills.is_empty()
+        && text.text2color.is_empty())
+    .then(|| {
+        noon_core::SemanticAuthoredText::Plain(noon_core::SemanticPlainText {
+            font: text.font_family().to_owned(),
+            font_size: text.font_size(),
+            line_spacing: text.line_spacing(),
+        })
+    });
     Ok(NativeTextAdmission {
         identity,
         resource: artifact.resource.as_ref().clone(),
         fonts: artifact.fonts.as_ref().clone(),
         transform,
         style,
+        authored,
     })
 }
 
@@ -199,6 +220,72 @@ impl crate::Scene {
         self.require_resource_admission()
             .map_err(TextAuthoringError::Semantic)?;
         self.publish_compiled_text_admission(prepare_math_typst(text)?)
+    }
+
+    #[cfg(any(feature = "native-text", feature = "typst"))]
+    pub(crate) fn publish_text_source_edit(
+        &mut self,
+        node: noon_core::SemanticNodeId,
+        kind: noon_core::TextSourceKind,
+        input: noon_core::SemanticAuthoredText,
+        source: std::sync::Arc<str>,
+    ) -> Result<(), crate::SceneEditError> {
+        use noon_core::{SemanticAuthoredText, TextSourceKind};
+
+        let (identity, resource, fonts, geometry) = match (&input, kind) {
+            #[cfg(feature = "native-text")]
+            (SemanticAuthoredText::Plain(input), TextSourceKind::Plain) => {
+                let text = Text::new(source)
+                    .with_font(input.font.as_str())
+                    .with_font_size(input.font_size)
+                    .with_line_spacing(input.line_spacing);
+                let admission = prepare_native_text(text).map_err(crate::SceneEditError::Text)?;
+                (
+                    admission.identity,
+                    admission.resource,
+                    admission.fonts,
+                    noon_core::GeometryResourceArena::new(),
+                )
+            }
+            #[cfg(feature = "typst")]
+            (
+                SemanticAuthoredText::Typst { font_size },
+                TextSourceKind::Typst | TextSourceKind::MathTypst,
+            ) => {
+                let admission = if kind == TextSourceKind::MathTypst {
+                    prepare_math_typst(MathTypst::new(source).with_font_size(*font_size))
+                } else {
+                    prepare_typst(Typst::new(source).with_font_size(*font_size))
+                }
+                .map_err(crate::SceneEditError::Text)?;
+                (
+                    admission.identity,
+                    admission.resource,
+                    admission.fonts,
+                    admission.geometry,
+                )
+            }
+            _ => {
+                return Err(crate::SceneEditError::Unsupported(
+                    "this text backend is unavailable",
+                ))
+            }
+        };
+        self.with_semantic_publication(|store, publish| {
+            store.publish_compiled_text_resource(
+                identity,
+                resource,
+                fonts,
+                &geometry,
+                |store, handle| {
+                    let mut transaction = noon_core::SemanticMutationTransaction::new();
+                    transaction.replace_authored_text(node, handle, input);
+                    publish(store, transaction).map_err(TextAuthoringError::Semantic)?;
+                    Ok::<_, TextAuthoringError>(())
+                },
+            )
+        })
+        .map_err(crate::SceneEditError::Text)
     }
 
     fn publish_compiled_text_admission<A: CompiledTextAdmission>(
@@ -288,6 +375,12 @@ fn prepare_typst_spec(
         geometry: artifact.geometry.as_ref().clone(),
         transform,
         style,
+        authored: text
+            .fonts
+            .is_none()
+            .then_some(noon_core::SemanticAuthoredText::Typst {
+                font_size: text.font_size,
+            }),
     })
 }
 

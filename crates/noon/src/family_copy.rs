@@ -396,6 +396,9 @@ pub(crate) fn stage_semantic_copy<E: From<AuthoringError>>(
             (false, None) => unreachable!("validated object owns a payload"),
         };
         let pending = transaction.create_node(creation);
+        if let Some(name) = store.authored_name(id) {
+            transaction.set_authored_name(pending, Some(name.clone()));
+        }
         transaction.set_draw_enabled(pending, draw_enabled);
         if updating_suspended {
             transaction.set_updating_suspended(pending, true);

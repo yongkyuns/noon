@@ -1712,9 +1712,23 @@ impl<'a> PreparedSemanticMutationTransaction<'a> {
                     written_slots.insert(object);
                     impacts.push(SemanticMutationImpact::ClickAction { object });
                 }
-                SemanticMutation::ReplaceContent { object, content } => {
+                SemanticMutation::ReplaceContent {
+                    object,
+                    content,
+                    authored_text,
+                } => {
                     let object = resolve_node_ref(object, &committed_nodes);
                     store.replace_semantic_object_content(object, content);
+                    if let Some(input) = authored_text {
+                        store
+                            .node_mut(object)
+                            .and_then(|node| node.semantic_object_state_mut())
+                            .expect("preflighted text object")
+                            .set_authored_text(
+                                content.text().expect("preflighted text content"),
+                                input,
+                            );
+                    }
                     written_slots.insert(object);
                     impacts.push(SemanticMutationImpact::ObjectContent { object });
                 }
@@ -2065,6 +2079,41 @@ impl<'a> PreparedSemanticMutationTransaction<'a> {
                             effect: node,
                         });
                     }
+                }
+                SemanticMutation::SetAuthoredName { node, name } => {
+                    let node = resolve_node_ref(node, &committed_nodes);
+                    store.write_authored_name(node, name);
+                    written_slots.insert(node);
+                    impacts.push(SemanticMutationImpact::AuthoredNameChanged { node });
+                }
+                SemanticMutation::SetPlanarTrackPresence {
+                    animation,
+                    included,
+                } => {
+                    let node = store
+                        .node_mut(animation)
+                        .expect("prepared animation identity");
+                    let SemanticNodeKind::Animation(state) = &mut node.kind else {
+                        unreachable!("prepared planar track presence");
+                    };
+                    state.set_in_drawing(included);
+                    written_slots.insert(animation);
+                    impacts.push(SemanticMutationImpact::AnimationChanged { animation });
+                }
+                SemanticMutation::EditPlanarTrack {
+                    animation,
+                    timing,
+                    endpoint,
+                } => {
+                    let node = store
+                        .node_mut(animation)
+                        .expect("prepared animation identity");
+                    let SemanticNodeKind::Animation(state) = &mut node.kind else {
+                        unreachable!("prepared planar track edit")
+                    };
+                    state.edit_planar_track(timing, endpoint);
+                    written_slots.insert(animation);
+                    impacts.push(SemanticMutationImpact::AnimationChanged { animation });
                 }
                 SemanticMutation::AddAnimation { token, .. } => {
                     let animation = committed_nodes[&token];

@@ -10,18 +10,18 @@ use crate::semantic_store::SemanticRemoveNodeEffect;
 use crate::{
     AnimationOptions, HostCallbackId, ManimCamera3DProfile, SemanticAffineLifecycleDirection,
     SemanticAffineLifecycleEndpoint, SemanticAnimationCompositionKind, SemanticAnimationState,
-    SemanticBarMetadata, SemanticClickAction, SemanticClickIndicate, SemanticDecimalNumber,
-    SemanticFadeDirection, SemanticFadeEndpoint, SemanticFamilyTransformMode, SemanticNodeId,
-    SemanticNodeKind, SemanticObjectContent, SemanticObjectProperty, SemanticObjectRole,
-    SemanticObjectState, SemanticObjectTrackProperty, SemanticObjectTrackValues,
-    SemanticScalarSignalHold, SemanticScalarSignalTimelineEntry, SemanticScalarSignalTrack,
-    SemanticScalarSignalTrackError, SemanticSceneOperationError, SemanticSignalBinding,
-    SemanticSignalError, SemanticSignalSource, SemanticSignalValue, SemanticSignalValueKind,
-    SemanticSpatialCompositionDomain, SemanticSpatialMaterial, SemanticStore, SemanticStoreError,
-    SemanticStyle, SemanticTransactionGraphDeclaration, SemanticTransactionGraphEdgeDependency,
-    SemanticTransactionTableLayout, SemanticTransform, SemanticTransformInterpolation,
-    SemanticUpdaterEndpointPolicy, SemanticUpdaterRegistration, SemanticVec3, StoredGeometry,
-    TextPresentationBaseline, VectorPath,
+    SemanticAuthoredText, SemanticBarMetadata, SemanticClickAction, SemanticClickIndicate,
+    SemanticDecimalNumber, SemanticFadeDirection, SemanticFadeEndpoint,
+    SemanticFamilyTransformMode, SemanticNodeId, SemanticNodeKind, SemanticObjectContent,
+    SemanticObjectProperty, SemanticObjectRole, SemanticObjectState, SemanticObjectTrackProperty,
+    SemanticObjectTrackValues, SemanticScalarSignalHold, SemanticScalarSignalTimelineEntry,
+    SemanticScalarSignalTrack, SemanticScalarSignalTrackError, SemanticSceneOperationError,
+    SemanticSignalBinding, SemanticSignalError, SemanticSignalSource, SemanticSignalValue,
+    SemanticSignalValueKind, SemanticSpatialCompositionDomain, SemanticSpatialMaterial,
+    SemanticStore, SemanticStoreError, SemanticStyle, SemanticTransactionGraphDeclaration,
+    SemanticTransactionGraphEdgeDependency, SemanticTransactionTableLayout, SemanticTransform,
+    SemanticTransformInterpolation, SemanticUpdaterEndpointPolicy, SemanticUpdaterRegistration,
+    SemanticVec3, StoredGeometry, TextPresentationBaseline, VectorPath,
 };
 use crate::{CompositionTimeMap, TrackTiming};
 
@@ -152,6 +152,7 @@ pub enum SemanticMutation {
     ReplaceContent {
         object: SemanticTransactionNodeRef,
         content: SemanticObjectContent,
+        authored_text: Option<SemanticAuthoredText>,
     },
     /// Replace retained DecimalNumber inputs together with a normal text-content
     /// mutation. This deliberately does not generalize object roles.
@@ -277,6 +278,19 @@ pub enum SemanticMutation {
         token: SemanticLocalNodeToken,
         animation: SemanticTransactionAnimation,
     },
+    SetAuthoredName {
+        node: SemanticTransactionNodeRef,
+        name: Option<std::sync::Arc<str>>,
+    },
+    SetPlanarTrackPresence {
+        animation: SemanticNodeId,
+        included: bool,
+    },
+    EditPlanarTrack {
+        animation: SemanticNodeId,
+        timing: TrackTiming,
+        endpoint: Option<crate::SemanticVec3>,
+    },
     RemoveAnimation {
         animation: SemanticNodeId,
     },
@@ -360,6 +374,9 @@ impl SemanticMutation {
                 creation: SemanticNodeCreation::AudioClip { scope, .. },
                 ..
             } => vec![*scope],
+            Self::SetAuthoredName { node, .. } => vec![*node],
+            Self::EditPlanarTrack { animation, .. }
+            | Self::SetPlanarTrackPresence { animation, .. } => vec![(*animation).into()],
             Self::ReplaceAudioClip { clip, .. } => vec![(*clip).into()],
             Self::UpdateEffect { effect, .. } => vec![(*effect).into()],
             Self::SetSignal { .. }
@@ -422,7 +439,10 @@ impl SemanticMutation {
             | Self::RemoveMember { family, .. }
             | Self::ReorderMember { family, .. } => family.existing(),
             Self::AddNode { .. } | Self::AddAnimation { .. } => None,
-            Self::RemoveAnimation { animation } => Some(*animation),
+            Self::SetAuthoredName { node, .. } => node.existing(),
+            Self::EditPlanarTrack { animation, .. }
+            | Self::SetPlanarTrackPresence { animation, .. }
+            | Self::RemoveAnimation { animation } => Some(*animation),
             Self::RemoveNode { node } => node.existing(),
         }
     }
@@ -508,6 +528,11 @@ impl SemanticMutation {
                 member: *member,
             }),
             Self::AddNode { .. } | Self::AddAnimation { .. } => None,
+            Self::SetAuthoredName { node, .. } => Some(SemanticMutationKey::AuthoredName(*node)),
+            Self::EditPlanarTrack { animation, .. }
+            | Self::SetPlanarTrackPresence { animation, .. } => {
+                Some(SemanticMutationKey::Animation(*animation))
+            }
             Self::RemoveAnimation { animation } => Some(SemanticMutationKey::NodeRemoval(
                 SemanticTransactionNodeRef::Existing(*animation),
             )),
@@ -518,6 +543,8 @@ impl SemanticMutation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum SemanticMutationKey {
+    AuthoredName(SemanticTransactionNodeRef),
+    Animation(SemanticNodeId),
     AudioClip(SemanticNodeId),
     EffectParameter {
         effect: SemanticNodeId,
@@ -691,6 +718,12 @@ pub enum SemanticMutationImpact {
     },
     NodeAdded {
         node: SemanticNodeId,
+    },
+    AuthoredNameChanged {
+        node: SemanticNodeId,
+    },
+    AnimationChanged {
+        animation: SemanticNodeId,
     },
     AnimationAdded {
         animation: SemanticNodeId,
@@ -1159,6 +1192,22 @@ impl SemanticMutationTransaction {
         self.mutations.push(SemanticMutation::ReplaceContent {
             object: object.into(),
             content: content.into(),
+            authored_text: None,
+        });
+        self
+    }
+
+    /// Publish prepared text and its retained constructor inputs together.
+    pub fn replace_authored_text(
+        &mut self,
+        object: impl Into<SemanticTransactionNodeRef>,
+        resource: crate::TextResourceHandle,
+        input: SemanticAuthoredText,
+    ) -> &mut Self {
+        self.mutations.push(SemanticMutation::ReplaceContent {
+            object: object.into(),
+            content: SemanticObjectContent::from(resource),
+            authored_text: Some(input),
         });
         self
     }
@@ -2392,6 +2441,49 @@ impl SemanticMutationTransaction {
     /// child animation also removes parent compositions that can no longer remain
     /// valid; composition children are references and are not owned/deleted when a
     /// composition itself is removed.
+    /// Write the user-facing name without changing identity or presentation.
+    pub fn set_authored_name(
+        &mut self,
+        node: impl Into<SemanticTransactionNodeRef>,
+        name: Option<std::sync::Arc<str>>,
+    ) -> &mut Self {
+        self.mutations.push(SemanticMutation::SetAuthoredName {
+            node: node.into(),
+            name,
+        });
+        self
+    }
+
+    /// Change timing and optionally a Move's endpoint on one exact planar
+    /// declaration. The original target, channel, and semantic identity remain.
+    pub fn edit_planar_track(
+        &mut self,
+        animation: SemanticNodeId,
+        timing: TrackTiming,
+        endpoint: Option<crate::SemanticVec3>,
+    ) -> &mut Self {
+        self.mutations.push(SemanticMutation::EditPlanarTrack {
+            animation,
+            timing,
+            endpoint,
+        });
+        self
+    }
+
+    /// Attach or detach an independent planar track while retaining its declaration identity.
+    pub fn set_planar_track_presence(
+        &mut self,
+        animation: SemanticNodeId,
+        included: bool,
+    ) -> &mut Self {
+        self.mutations
+            .push(SemanticMutation::SetPlanarTrackPresence {
+                animation,
+                included,
+            });
+        self
+    }
+
     pub fn remove_animation(&mut self, animation: SemanticNodeId) -> &mut Self {
         self.mutations
             .push(SemanticMutation::RemoveAnimation { animation });
@@ -2996,7 +3088,11 @@ impl SemanticMutationTransaction {
                     }
                     changed.push(did_change);
                 }
-                SemanticMutation::ReplaceContent { object, content } => {
+                SemanticMutation::ReplaceContent {
+                    object,
+                    content,
+                    authored_text,
+                } => {
                     // A family can acquire its own content without replacing its
                     // identity or membership. Preparation uses real content and
                     // the current staged root metadata, never a fake resource.
@@ -3036,10 +3132,41 @@ impl SemanticMutationTransaction {
                         *content,
                         index,
                     )?;
-                    let did_change = materializing || state.content != *content;
-                    if did_change {
-                        state.content = *content;
+                    let mut did_change = materializing || state.content != *content;
+                    if let Some(input) = authored_text {
+                        let handle = content.text().ok_or(
+                            SemanticMutationTransactionError::InvalidObjectContent { index },
+                        )?;
+                        let kind = store
+                            .text_resources()
+                            .get(handle)
+                            .expect("validated text resource")
+                            .kind;
+                        let compatible = match input {
+                            SemanticAuthoredText::Plain(input) => {
+                                kind == crate::TextSourceKind::Plain
+                                    && !input.font.is_empty()
+                                    && input.font_size.is_finite()
+                                    && input.font_size > 0.0
+                                    && input.line_spacing.is_finite()
+                            }
+                            SemanticAuthoredText::Typst { font_size } => {
+                                matches!(
+                                    kind,
+                                    crate::TextSourceKind::Typst | crate::TextSourceKind::MathTypst
+                                ) && font_size.is_finite()
+                                    && *font_size > 0.0
+                            }
+                        };
+                        if !compatible || materializing {
+                            return Err(SemanticMutationTransactionError::InvalidObjectContent {
+                                index,
+                            });
+                        }
+                        did_change |= state.authored_text() != Some(input);
+                        state.set_authored_text(handle, input.clone());
                     }
+                    state.content = *content;
                     changed.push(did_change);
                 }
                 SemanticMutation::SetBarMetadata { object, metadata } => {
@@ -4014,6 +4141,85 @@ impl SemanticMutationTransaction {
                         index,
                     )?;
                     changed.push(!removed_pending.contains(token));
+                }
+                SemanticMutation::SetAuthoredName { node, name } => {
+                    catalog.ensure_authoring_node(*node, index)?;
+                    let previous = node.existing().and_then(|node| store.authored_name(node));
+                    changed.push(previous != name.as_ref());
+                }
+                SemanticMutation::SetPlanarTrackPresence {
+                    animation,
+                    included,
+                } => {
+                    let state = store.semantic_animation_state(*animation).map_err(|_| {
+                        SemanticMutationTransactionError::UnknownAnimation {
+                            index,
+                            animation: *animation,
+                        }
+                    })?;
+                    if state.planar_edit_values().is_none()
+                        || store.semantic_referring_nodes(*animation).next().is_some()
+                    {
+                        return Err(
+                            SemanticMutationTransactionError::InvalidObjectPropertyTrack { index },
+                        );
+                    }
+                    changed.push(state.in_drawing() != *included);
+                }
+                SemanticMutation::EditPlanarTrack {
+                    animation,
+                    timing,
+                    endpoint,
+                } => {
+                    let state = store
+                        .semantic_animation_state(*animation)
+                        .map_err(|error| match error {
+                            crate::SemanticAnimationError::UnknownAnimation(_) => {
+                                SemanticMutationTransactionError::UnknownAnimation {
+                                    index,
+                                    animation: *animation,
+                                }
+                            }
+                            _ => SemanticMutationTransactionError::NotAnimation {
+                                index,
+                                animation: *animation,
+                            },
+                        })?;
+                    let invalid =
+                        || SemanticMutationTransactionError::InvalidObjectPropertyTrack { index };
+                    let (previous_timing, previous_endpoint) =
+                        state.planar_edit_values().ok_or_else(invalid)?;
+                    let crate::SemanticAnimationIntent::ObjectPropertyTrack {
+                        target,
+                        property,
+                        values,
+                        time_map,
+                        ..
+                    } = state.intent()
+                    else {
+                        unreachable!("planar edit values require an object track")
+                    };
+                    if removed_nodes.contains(target) {
+                        return Err(SemanticMutationTransactionError::AnimationUsesRemovedNode {
+                            index,
+                            node: *target,
+                        });
+                    }
+                    let mut values = values.clone();
+                    if let Some(endpoint) = endpoint {
+                        let SemanticObjectTrackValues::Vec3 { to, .. } = &mut values else {
+                            return Err(invalid());
+                        };
+                        *to = *endpoint;
+                    }
+                    super::semantic_animations::validate_object_property_track(
+                        *property, &values, *timing, time_map,
+                    )
+                    .map_err(|_| invalid())?;
+                    changed.push(
+                        previous_timing != *timing
+                            || endpoint.is_some_and(|end| Some(end) != previous_endpoint),
+                    );
                 }
                 SemanticMutation::RemoveAnimation { .. } => {
                     changed.push(true);

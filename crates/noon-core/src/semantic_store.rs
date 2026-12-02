@@ -887,12 +887,15 @@ pub struct SemanticStore {
     partial_opacity_families: usize,
     explicit_family_opacity_targets: usize,
     appearance_target_animations: usize,
+    // Derived membership for animation discovery without scanning static nodes.
+    animation_nodes: BTreeSet<SemanticNodeId>,
     audio_clip_nodes: usize,
     scene_head: Option<SemanticNodeId>,
     scene_tail: Option<SemanticNodeId>,
     scene_nodes: usize,
     next_insertion_order: u64,
     source_nodes: HashMap<SourceIdentity, SemanticNodeId>,
+    authored_names: HashMap<SemanticNodeId, std::sync::Arc<str>>,
     incoming_references: HashMap<SemanticNodeId, Vec<SemanticIncomingReference>>,
     table_layouts: HashMap<SemanticNodeId, SemanticTableLayout>,
     /// Derived index of authored inset display roles. The role on each ordinary
@@ -958,7 +961,10 @@ impl Clone for SemanticStore {
                         crate::SemanticObjectContent::Text(handle)
                             if self.text_resources.get(*handle).is_some() =>
                         {
+                            let previous = *handle;
                             handle.arena = text_namespace;
+                            let current = *handle;
+                            state.remap_authored_text_resource(previous, current);
                         }
                         crate::SemanticObjectContent::Image(content)
                             if self
@@ -1030,12 +1036,14 @@ impl Clone for SemanticStore {
             partial_opacity_families: self.partial_opacity_families,
             explicit_family_opacity_targets: self.explicit_family_opacity_targets,
             appearance_target_animations: self.appearance_target_animations,
+            animation_nodes: self.animation_nodes.clone(),
             audio_clip_nodes: self.audio_clip_nodes,
             scene_head: self.scene_head,
             scene_tail: self.scene_tail,
             scene_nodes: self.scene_nodes,
             next_insertion_order: self.next_insertion_order,
             source_nodes: self.source_nodes.clone(),
+            authored_names: self.authored_names.clone(),
             incoming_references: self.incoming_references.clone(),
             table_layouts: self.table_layouts.clone(),
             inset_2d_displays: self.inset_2d_displays.clone(),
@@ -1090,6 +1098,31 @@ impl SemanticStore {
     #[cfg(test)]
     pub(crate) fn set_next_insertion_order_for_test(&mut self, next: u64) {
         self.next_insertion_order = next;
+    }
+
+    /// Iterate live authored animation declarations in semantic slot order.
+    pub fn animation_declarations(
+        &self,
+    ) -> impl Iterator<Item = (SemanticNodeId, &SemanticAnimationState)> {
+        self.animation_nodes.iter().map(|&id| {
+            let state = self
+                .semantic_animation_state(id)
+                .expect("indexed animation is live");
+            (id, state)
+        })
+    }
+
+    /// An authored name is independent of source reconciliation keys and render rows.
+    pub fn authored_name(&self, node: SemanticNodeId) -> Option<&std::sync::Arc<str>> {
+        self.authored_names.get(&node)
+    }
+
+    fn write_authored_name(&mut self, node: SemanticNodeId, name: Option<std::sync::Arc<str>>) {
+        if let Some(name) = name {
+            self.authored_names.insert(node, name);
+        } else {
+            self.authored_names.remove(&node);
+        }
     }
 
     /// A cloneable provenance token; cloning a store itself creates a new owner.
@@ -1296,6 +1329,7 @@ impl SemanticStore {
             self.retain_semantic_image_resource(handle);
         }
         let id = self.insert_kind(SemanticNodeKind::Animation(state));
+        self.animation_nodes.insert(id);
         self.register_semantic_references_for_owner(id);
         id
     }
@@ -2051,9 +2085,11 @@ impl SemanticStore {
         }
         self.inset_2d_displays.remove(&id);
         self.incoming_references.remove(&id);
+        self.authored_names.remove(&id);
         self.table_layouts.remove(&id);
 
         if let SemanticNodeKind::Animation(state) = node.kind() {
+            self.animation_nodes.remove(&id);
             for handle in state.image_resources() {
                 self.release_semantic_image_resource(handle);
             }

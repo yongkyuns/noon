@@ -862,6 +862,7 @@ pub(super) fn duplicate_mutation_error(
         | SemanticMutationKey::ZIndex(object)
         | SemanticMutationKey::DrawEnabled(object)
         | SemanticMutationKey::Subscription { object, .. }
+        | SemanticMutationKey::AuthoredName(object)
         | SemanticMutationKey::NodeRemoval(object) => match object {
             SemanticTransactionNodeRef::Pending(token) => Some(token),
             SemanticTransactionNodeRef::Existing(_) => None,
@@ -874,6 +875,7 @@ pub(super) fn duplicate_mutation_error(
             })
         }
         SemanticMutationKey::EffectParameter { .. }
+        | SemanticMutationKey::Animation(_)
         | SemanticMutationKey::AudioClip(_)
         | SemanticMutationKey::Signal(_) => None,
     };
@@ -881,6 +883,10 @@ pub(super) fn duplicate_mutation_error(
         return SemanticMutationTransactionError::DuplicatePendingMutation { index, node };
     }
     match key {
+        SemanticMutationKey::AuthoredName(SemanticTransactionNodeRef::Existing(target))
+        | SemanticMutationKey::Animation(target) => {
+            SemanticMutationTransactionError::DuplicateTarget { index, target }
+        }
         SemanticMutationKey::EffectParameter { effect, parameter } => {
             SemanticMutationTransactionError::DuplicateEffectParameter {
                 index,

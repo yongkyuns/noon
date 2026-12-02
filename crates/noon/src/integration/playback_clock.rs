@@ -31,9 +31,9 @@ impl std::fmt::Display for ClockError {
 
 impl std::error::Error for ClockError {}
 
-/// Converts monotonic browser presentation timestamps into deterministic scene time.
+/// Converts monotonic host presentation timestamps into deterministic scene time.
 ///
-/// Browser scheduling is never the semantic time owner. Pause freezes the current
+/// The runtime owns authored time and selects wake boundaries. Pause freezes the current
 /// logical phase, resume and running seek re-anchor on the next accepted frame so
 /// control latency cannot create a catch-up jump, and seek establishes one exact
 /// logical time without replaying intermediate frames. For looping clocks, the exact
@@ -81,14 +81,13 @@ impl PlaybackClock {
         Ok(self.running_time(elapsed))
     }
 
-    /// Anchor browser wake conversion without advancing the published scene sample.
+    /// Anchor wake conversion without advancing the published scene sample.
     ///
     /// The semantic endpoint and this clock share one `performance.now()` origin. A
     /// renderer-worker timestamp is only admission for a wake and must never become
     /// the authored clock. Keeping `previous_ms` unchanged here also preserves normal
     /// engine/render processing latency in the next actual scene-time sample.
-    #[cfg(any(target_arch = "wasm32", test))]
-    pub(crate) fn observe_wake_time(&mut self, timestamp_ms: f64) -> Result<(), ClockError> {
+    pub fn observe_wake_time(&mut self, timestamp_ms: f64) -> Result<(), ClockError> {
         self.validate_timestamp(timestamp_ms)?;
         if self.playing && self.anchor_ms.is_none() {
             self.anchor_ms = Some(timestamp_ms);
@@ -96,14 +95,13 @@ impl PlaybackClock {
         Ok(())
     }
 
-    /// Convert one runtime-owned scene-time boundary to a relative browser timer.
+    /// Convert one runtime-owned scene-time boundary to a relative host timer.
     ///
     /// Timeline event selection remains in the runtime. This method only projects its
     /// selected deadline through the existing playback anchor. `current_scene_time`
     /// is the last coherently published runtime sample and disambiguates an explicit
     /// seek to the exact loop endpoint from the first sample of the next loop.
-    #[cfg(any(target_arch = "wasm32", test))]
-    pub(crate) fn timer_delay_milliseconds(
+    pub fn timer_delay_milliseconds(
         &mut self,
         scene_deadline: f64,
         timestamp_ms: f64,
@@ -202,6 +200,10 @@ impl PlaybackClock {
         self.playing
     }
 
+    pub(crate) const fn awaiting_anchor(&self) -> bool {
+        self.playing && self.anchor_ms.is_none()
+    }
+
     pub fn current_time(&self) -> f64 {
         if !self.playing {
             return self.anchor_scene_time;
@@ -254,7 +256,8 @@ impl PlaybackClock {
 }
 
 /// Shared loop phase used by the completed clock and prepared reader transport.
-pub(crate) fn loop_phase(time: f64, duration: f64) -> f64 {
+#[doc(hidden)]
+pub fn loop_phase(time: f64, duration: f64) -> f64 {
     if time < duration {
         time
     } else {
@@ -263,8 +266,8 @@ pub(crate) fn loop_phase(time: f64, duration: f64) -> f64 {
 }
 
 /// Completed loop cycles in an elapsed scene-time sample, before phase wrapping.
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) fn completed_loop_cycles(time: f64, duration: f64) -> u64 {
+#[doc(hidden)]
+pub fn completed_loop_cycles(time: f64, duration: f64) -> u64 {
     (time / duration).floor().min(u64::MAX as f64) as u64
 }
 

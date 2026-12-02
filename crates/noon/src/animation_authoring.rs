@@ -42,6 +42,22 @@ impl DeclaredAnimation {
             .map_err(|error| error.to_string())
     }
 
+    /// Read the authored timing and absolute endpoint of an exact Move, or
+    /// the timing of an exact Reveal. Other declarations have their own API.
+    pub fn planar_track(
+        &self,
+    ) -> Result<(noon_core::TrackTiming, Option<noon_core::SemanticVec3>), crate::SceneEditError>
+    {
+        self.store
+            .borrow()
+            .semantic_animation_state(self.node)
+            .map_err(|_| crate::SceneEditError::Stale)?
+            .planar_edit_values()
+            .ok_or(crate::SceneEditError::Unsupported(
+                "expected a planar Move or Reveal declaration",
+            ))
+    }
+
     pub(crate) fn require_store(&self, store: &Rc<RefCell<SemanticStore>>) -> Result<(), String> {
         if !Rc::ptr_eq(&self.store, store) {
             return Err("animation belongs to another semantic store".into());
@@ -55,6 +71,25 @@ impl DeclaredAnimation {
 }
 
 impl crate::Scene {
+    /// Find the bounded editable animations on this object without scanning the scene.
+    pub fn planar_tracks(
+        &self,
+        object: &Mobject,
+    ) -> Result<Vec<DeclaredAnimation>, AuthoringError> {
+        self.require_object(object)?;
+        let store = self.integration_store();
+        let borrowed = store.borrow();
+        Ok(borrowed
+            .object_animation_declarations(object.node_id())
+            .filter(|node| {
+                borrowed
+                    .semantic_animation_state(*node)
+                    .is_ok_and(|state| state.in_drawing() && state.planar_edit_values().is_some())
+            })
+            .map(|node| DeclaredAnimation::new(Rc::clone(store), node))
+            .collect())
+    }
+
     /// Publish an animation declaration during setup or at an authoring
     /// boundary. Playback starts separately when the declaration is activated.
     pub fn declare_animation(
@@ -72,6 +107,51 @@ impl crate::Scene {
             Rc::clone(self.integration_store()),
             animation,
         ))
+    }
+
+    /// Declare an exact planar move. Both endpoints are absolute authored
+    /// positions in scene units, independent of the sampled frame and base pose.
+    pub fn declare_move(
+        &mut self,
+        target: &Mobject,
+        from: (f64, f64),
+        to: (f64, f64),
+        timing: noon_core::TrackTiming,
+    ) -> Result<DeclaredAnimation, AuthoringError> {
+        let translation = self.authored(target)?.transform.translation;
+        self.declare_animation(
+            SemanticAnimationIntent::ObjectPropertyTrack {
+                target: target.node_id(),
+                property: noon_core::SemanticObjectTrackProperty::Position,
+                values: noon_core::SemanticObjectTrackValues::Vec3 {
+                    from: noon_core::SemanticVec3::new(from.0, from.1, translation.z),
+                    to: noon_core::SemanticVec3::new(to.0, to.1, translation.z),
+                },
+                timing,
+                time_map: noon_core::CompositionTimeMap::identity(),
+            },
+            AnimationOptions::new(),
+        )
+    }
+
+    /// Declare an exact reveal. The frame is hidden before the interval and
+    /// progressively exposes the retained geometry as the track advances.
+    pub fn declare_reveal(
+        &mut self,
+        target: &Mobject,
+        timing: noon_core::TrackTiming,
+    ) -> Result<DeclaredAnimation, AuthoringError> {
+        self.require_object(target)?;
+        self.declare_animation(
+            SemanticAnimationIntent::ObjectPropertyTrack {
+                target: target.node_id(),
+                property: noon_core::SemanticObjectTrackProperty::Reveal,
+                values: noon_core::SemanticObjectTrackValues::Scalar { from: 0.0, to: 1.0 },
+                timing,
+                time_map: noon_core::CompositionTimeMap::identity(),
+            },
+            AnimationOptions::new(),
+        )
     }
 
     /// Declare a shared affine transform between two store-scoped mobjects.

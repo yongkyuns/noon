@@ -134,6 +134,23 @@ impl TranslationDragUndo {
         self.undo_in_session(session, &mut store)
     }
 
+    /// Convert a newly committed gesture into a reciprocal authored edit for
+    /// chronological undo/redo. Capture this while handling the release receipt.
+    pub fn into_scene_edit(
+        self,
+        scene: &crate::Scene,
+    ) -> Result<Option<crate::SceneEditReceipt>, TranslationDragError> {
+        if !self.is_current(scene) {
+            return Err(TranslationDragError::StaleUndo);
+        }
+        Ok(crate::SceneEditReceipt::translation(
+            scene,
+            self.node,
+            self.before,
+            self.after,
+        ))
+    }
+
     pub(super) fn undo_in_session(
         self,
         session: &mut ExecutionSession,
@@ -153,6 +170,11 @@ pub struct TranslationDragReceipt {
 }
 
 impl ExecutionSession {
+    pub(crate) fn translation_edit_conflicts(&self, node: SemanticNodeId) -> bool {
+        self.execution_object_id(node)
+            .is_some_and(|object| self.runtime.translation_drag_conflicts(object))
+    }
+
     /// Configure the complete native target policy. Frontends supply only typed
     /// pointer occurrences; they never choose an object identity per event.
     pub(crate) fn set_translation_drag_targets(

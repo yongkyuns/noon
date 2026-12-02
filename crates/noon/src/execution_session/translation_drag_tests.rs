@@ -1137,3 +1137,86 @@ fn structural_segment_cannot_acquire_a_drag_even_on_an_unrelated_object() {
     assert!(!session.translation_drag_active());
     assert_eq!(translation(&session, target), Vec2::ZERO);
 }
+
+#[test]
+fn committed_drag_integrates_with_chronological_edits_and_cancel_remains_transient() {
+    let mut scene = crate::Scene::new();
+    let target = scene.rectangle(2.0, 2.0).unwrap();
+    scene.set_fill(&target, crate::Color::WHITE, 1.0).unwrap();
+    scene.add(&target).unwrap();
+    let mut execution = scene.into_execution().unwrap();
+    execution
+        .session_mut()
+        .configure_native_pointer_input(POINTER, 1)
+        .unwrap();
+    execution
+        .live()
+        .set_translation_drag_targets([&target])
+        .unwrap();
+    let submit = |execution: &mut crate::SceneExecution, sequence, kind| {
+        let (token, event) = input(execution.session(), sequence, kind);
+        execution
+            .submit_translation_drag_input(&token, event)
+            .unwrap()
+    };
+    let press = |x| NativePointerInputKind::Press {
+        position: position(x),
+        button: 0,
+    };
+
+    submit(&mut execution, 1, press(0.0));
+    submit(
+        &mut execution,
+        2,
+        NativePointerInputKind::Move(position(2.0)),
+    );
+    let revision = execution.scene().revision();
+    assert_eq!(
+        translation(execution.session(), target.node_id()),
+        Vec2::new(2.0, 0.0)
+    );
+    execution.session_mut().cancel_translation_drag().unwrap();
+    assert_eq!(execution.scene().revision(), revision);
+    assert_eq!(
+        translation(execution.session(), target.node_id()),
+        Vec2::ZERO
+    );
+
+    submit(&mut execution, 3, press(0.0));
+    let release = submit(
+        &mut execution,
+        4,
+        NativePointerInputKind::Release {
+            position: position(3.0),
+            button: 0,
+        },
+    );
+    assert_eq!(
+        execution.scene().revision(),
+        revision.checked_next().unwrap()
+    );
+    let drag = release
+        .undo
+        .unwrap()
+        .into_scene_edit(execution.scene())
+        .unwrap()
+        .unwrap();
+
+    let later = execution
+        .scene_mut()
+        .edit_translation(&target, 6.0, 0.0)
+        .unwrap()
+        .unwrap();
+    let redo_later = later.reverse(execution.scene_mut()).unwrap();
+    let redo_drag = drag.reverse(execution.scene_mut()).unwrap();
+    assert_eq!(
+        translation(execution.session(), target.node_id()),
+        Vec2::ZERO
+    );
+    redo_drag.reverse(execution.scene_mut()).unwrap();
+    redo_later.reverse(execution.scene_mut()).unwrap();
+    assert_eq!(
+        translation(execution.session(), target.node_id()),
+        Vec2::new(6.0, 0.0)
+    );
+}

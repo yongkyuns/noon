@@ -130,6 +130,8 @@ impl SemanticExecutionIndex {
                 | SemanticMutationImpact::SignalScoped { .. }
                 | SemanticMutationImpact::ForegroundMembers { .. }
                 | SemanticMutationImpact::GraphDeclaration { .. }
+                | SemanticMutationImpact::AuthoredNameChanged { .. }
+                | SemanticMutationImpact::AnimationChanged { .. }
                 | SemanticMutationImpact::AnimationAdded { .. } => {}
                 SemanticMutationImpact::SpatialCompositionDomain { object }
                 | SemanticMutationImpact::SpatialAnchorChanged { object } => {

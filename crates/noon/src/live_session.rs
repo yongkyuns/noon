@@ -921,7 +921,7 @@ impl<'a> LiveSession<'a> {
             .map_err(Into::into)
     }
 
-    /// Atomically introduce one detached leaf and activate shared Create reveal semantics.
+    /// Reveal a mounted leaf in place or atomically introduce a detached leaf.
     pub fn declare_and_activate_create(
         &mut self,
         target: &Mobject,
@@ -2920,6 +2920,106 @@ mod tests {
         session.live().complete_segment(segment).unwrap();
         assert!(session.live().segment_state(segment).is_complete());
         assert_eq!(session.live().session.frame().objects.len(), 2);
+    }
+
+    #[test]
+    fn create_reveals_a_connected_leaf_in_place() {
+        let mut scene = Scene::new();
+        let left = scene.rectangle(1.0, 1.0).unwrap();
+        let right = scene.rectangle(1.0, 1.0).unwrap();
+        scene.set_translation(&right, 3.0, 0.0).unwrap();
+        let connection = scene
+            .connect(
+                &left,
+                &right,
+                (0.5, 0.0),
+                (-0.5, 0.0),
+                crate::ConnectionKind::Arrow,
+            )
+            .unwrap();
+        scene.add_many(&[(&connection).into()]).unwrap();
+        let mut execution = scene.into_execution().unwrap();
+        let roots = execution.scene().root_member_ids().unwrap();
+        let object = execution
+            .session()
+            .execution_object_id(left.node_id())
+            .unwrap();
+        let mut live = execution.live();
+        let segment = live
+            .declare_and_activate_create(
+                &left,
+                AnimationOptions::new()
+                    .run_time(1.0)
+                    .rate_func(RateFunction::Linear),
+            )
+            .unwrap();
+        let index = live
+            .session
+            .frame()
+            .objects
+            .iter()
+            .position(|row| row.id == object)
+            .unwrap();
+        assert_eq!(live.session.frame().reveals[index], 0.0);
+        live.advance_segment_to(segment, 0.5).unwrap();
+        assert_eq!(live.session.frame().reveals[index], 0.5);
+        live.advance_segment_to(segment, segment.end_time())
+            .unwrap();
+        live.complete_segment(segment).unwrap();
+        assert_eq!(execution.scene().root_member_ids().unwrap(), roots);
+        assert_eq!(
+            execution.session().execution_object_id(left.node_id()),
+            Some(object)
+        );
+    }
+
+    #[test]
+    fn ordinary_create_and_move_share_a_mounted_leaf() {
+        let mut scene = Scene::new();
+        let rectangle = scene.rectangle(2.0, 1.0).unwrap();
+        scene.add(&rectangle).unwrap();
+        let mut target = rectangle.target_editor().unwrap();
+        target.set_translation(4.0, 0.0).unwrap();
+        let mut execution = scene.into_execution().unwrap();
+        let object = execution
+            .session()
+            .execution_object_id(rectangle.node_id())
+            .unwrap();
+        let options = AnimationOptions::new()
+            .run_time(1.0)
+            .rate_func(RateFunction::Linear);
+        let request = AnimationCompositionRequest::Composition {
+            kind: SemanticAnimationCompositionKind::Parallel,
+            options: AnimationOptions::new(),
+            children: vec![
+                AnimationCompositionRequest::Create {
+                    target: &rectangle,
+                    options,
+                },
+                AnimationCompositionRequest::TransformTo(
+                    TransformToRequest::new(&rectangle, &target, options).method_target(),
+                ),
+            ],
+        };
+        let mut live = execution.live();
+        let segment = live
+            .declare_and_activate_composition(&request, AnimationOptions::new())
+            .unwrap();
+        live.advance_segment_to(segment, 0.5).unwrap();
+        let frame = live.session.frame();
+        assert_eq!(frame.objects.len(), 1);
+        assert_eq!(frame.objects[0].id, object);
+        assert_eq!(frame.reveals[0], 0.5);
+        assert_eq!(
+            execution
+                .scene()
+                .effective(&rectangle)
+                .unwrap()
+                .transform
+                .translation
+                .x,
+            2.0
+        );
     }
 
     #[test]

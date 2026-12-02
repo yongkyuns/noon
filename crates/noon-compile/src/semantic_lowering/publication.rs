@@ -683,7 +683,11 @@ fn validate_mutations(
                 | SemanticMutation::RemoveMember { .. }
                 | SemanticMutation::ReorderMember { .. }
                 | SemanticMutation::AddNode { .. }
+                | SemanticMutation::SetAuthoredName { .. }
+                | SemanticMutation::SetPlanarTrackPresence { .. }
+                | SemanticMutation::EditPlanarTrack { .. }
                 | SemanticMutation::AddAnimation { .. }
+                | SemanticMutation::RemoveAnimation { .. }
                 | SemanticMutation::RemoveNode { .. }
         );
         let handled_scalar = handled_scalar_signals.is_some_and(|signals| match mutation {
@@ -799,6 +803,17 @@ fn prepare_semantic_publication_with_handled_scalar_signals(
                             &mut possible_exit_nodes,
                         )?;
                     }
+                }
+            }
+            SemanticMutation::RemoveAnimation { animation } => {
+                let store = prepared.store();
+                let detached = store
+                    .semantic_animation_state(*animation)
+                    .is_ok_and(|state| !state.in_drawing() && state.planar_edit_values().is_some());
+                if !detached || store.semantic_referring_nodes(*animation).next().is_some() {
+                    return Err(SemanticPublicationLoweringError::UnsupportedNodeRemoval {
+                        node: *animation,
+                    });
                 }
             }
             SemanticMutation::RemoveNode { node } => {
@@ -1608,7 +1623,11 @@ fn lower_semantic_publication(
             | SemanticMutation::RemoveMember { .. }
             | SemanticMutation::ReorderMember { .. }
             | SemanticMutation::AddNode { .. }
+            | SemanticMutation::SetAuthoredName { .. }
+            | SemanticMutation::SetPlanarTrackPresence { .. }
+            | SemanticMutation::EditPlanarTrack { .. }
             | SemanticMutation::AddAnimation { .. }
+            | SemanticMutation::RemoveAnimation { .. }
             | SemanticMutation::RemoveNode { .. }
             | SemanticMutation::AddScalarSignalTrack { .. }
             | SemanticMutation::SetScalarSignalAt { .. }
