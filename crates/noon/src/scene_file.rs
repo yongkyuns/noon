@@ -361,6 +361,14 @@ impl Scene {
     }
 }
 
+fn python_animation_options(timing: TrackTiming) -> String {
+    let rate = timing.easing.semantic_id();
+    format!(
+        "run_time={}, rate_func=rate_functions.{rate}",
+        timing.duration
+    )
+}
+
 impl SceneFile {
     fn write_python_timeline(&self, source: &mut String) -> Result<(), SceneFileError> {
         let mut tracks: Vec<_> = self.tracks.iter().collect();
@@ -404,27 +412,31 @@ impl SceneFile {
             })
             .collect();
         let mut cursor = 0.0;
-        for batch in tracks.chunk_by(|a, b| a.timing == b.timing) {
-            let TrackTiming {
-                start_time,
-                duration,
-                easing,
-                ..
-            } = batch[0].timing;
+        for batch in tracks.chunk_by(|a, b| a.timing.start_time == b.timing.start_time) {
+            let timing = batch[0].timing;
+            let start_time = timing.start_time;
             if start_time < cursor {
                 return Err(SceneFileError::Unsupported(
-                    "Python source requires nonoverlapping actions or parallel actions with identical timing",
+                    "Python source requires nonoverlapping batches of actions with a shared start time",
                 ));
             }
             if start_time > cursor {
                 writeln!(source, "        self.wait({})", start_time - cursor)
                     .expect("writing to a string");
             }
+            let shared_options = batch.iter().all(|track| track.timing == timing);
             let mut actions = Vec::with_capacity(batch.len());
+            let mut duration = timing.duration;
             for track in batch {
                 let name = format!("object_{}", track.object + 1);
+                let options = if shared_options {
+                    String::new()
+                } else {
+                    python_animation_options(track.timing)
+                };
                 let action = match track.action {
-                    FileAction::Reveal => format!("Create({name})"),
+                    FileAction::Reveal if shared_options => format!("Create({name})"),
+                    FileAction::Reveal => format!("Create({name}, {options})"),
                     FileAction::Move { from, to } => {
                         if reveal_times
                             .get(&track.object)
@@ -434,22 +446,22 @@ impl SceneFile {
                                 "Python Move source requires the target to be introduced by its start time",
                             ));
                         }
-                        format!(
-                            "{name}.animate.shift(({}, {}, 0))",
-                            to.0 - from.0,
-                            to.1 - from.1
-                        )
+                        let animate = if shared_options {
+                            format!("{name}.animate")
+                        } else {
+                            format!("{name}.animate({options})")
+                        };
+                        format!("{animate}.shift(({}, {}, 0))", to.0 - from.0, to.1 - from.1)
                     }
                 };
                 actions.push(action);
+                duration = duration.max(track.timing.duration);
             }
-            let rate = easing.semantic_id();
-            writeln!(
-                source,
-                "        self.play({}, run_time={duration}, rate_func=rate_functions.{rate})",
-                actions.join(", "),
-            )
-            .expect("writing to a string");
+            if shared_options {
+                actions.push(python_animation_options(timing));
+            }
+            writeln!(source, "        self.play({})", actions.join(", "))
+                .expect("writing to a string");
             cursor = start_time + duration;
         }
         Ok(())
@@ -1213,6 +1225,9 @@ mod tests {
         let movement = scene
             .declare_move(&circle, (0.0, 0.0), (4.0, 2.0), timing)
             .unwrap();
+        scene
+            .declare_reveal(&circle, TrackTiming::new(0.0, 1.0, RateFunction::Linear))
+            .unwrap();
         let mut execution = scene.into_execution().unwrap();
         execution.begin_authoring_preview(&[&movement]).unwrap();
         execution.seek_authoring_preview(1.0).unwrap();
@@ -1241,14 +1256,18 @@ mod tests {
             .set_translation_drag_targets([&circle])
             .unwrap();
         assert_eq!(reopened.begin_drawing_preview().unwrap(), Some(2.0));
-        let saved_sample = reopened.seek_authoring_preview(1.0).unwrap().objects[0].transform;
-        let fraction = RateFunction::EaseInSine.evaluate(0.5);
-        assert_eq!(saved_sample.translation, Vec2::new(6.0, 2.0) * fraction);
-        assert!(reopened
-            .scene()
-            .to_authoring_python()
-            .unwrap()
-            .contains("rate_func=rate_functions.ease_in_sine"));
+        let halfway = reopened.seek_authoring_preview(0.5).unwrap();
+        let fraction = RateFunction::EaseInSine.evaluate(0.25);
+        assert_eq!(
+            halfway.objects[0].transform.translation,
+            Vec2::new(6.0, 2.0) * fraction
+        );
+        assert_eq!(halfway.reveals[0], 0.5);
+        let python = reopened.scene().to_authoring_python().unwrap();
+        assert!(python.contains("Create(object_1, run_time=1, rate_func=rate_functions.linear)"));
+        assert!(python.contains(
+            "object_1.animate(run_time=2, rate_func=rate_functions.ease_in_sine).shift((6, 2, 0))"
+        ));
 
         reopened.show_authoring_layout().unwrap();
         let removal = reopened

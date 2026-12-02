@@ -406,6 +406,19 @@ pub(crate) enum SemanticCompositionRequest {
     },
 }
 
+fn is_planar_position_target(
+    source: &noon_core::SemanticObjectState,
+    target: &noon_core::SemanticObjectState,
+) -> bool {
+    if source.transform.as_planar().is_none() {
+        return false;
+    }
+    let mut source = source.clone();
+    source.transform.translation.x = target.transform.translation.x;
+    source.transform.translation.y = target.transform.translation.y;
+    target.matches_authored_state_of(&source)
+}
+
 impl SemanticCompositionRequest {
     /// Direct leaf target used to reject competing parallel introductions.
     /// Compound requests are validated while staging their children.
@@ -3424,13 +3437,12 @@ impl ExecutionSession {
                         error: ExecutionSessionCreateError::EmptyParallel,
                     });
                 }
-                // Reveal and effect-only target edits own disjoint drivers, as
-                // does the existing Create/content-morph extension. Admit one
-                // detached source once while preserving each animation identity.
-                // Competing introductions or other edits still reject atomically.
+                // Reveal can share a mounted leaf with planar motion. Effect
+                // edits and content morphs can also share a detached admission.
                 let mut introductions = HashMap::<SemanticNodeId, usize>::new();
                 let mut morphs = HashMap::<SemanticNodeId, usize>::new();
                 let mut effect_edits = HashMap::<SemanticNodeId, usize>::new();
+                let mut mounted_moves = HashSet::new();
                 let mut creates = HashSet::new();
                 let mut occurrences = HashMap::<SemanticNodeId, usize>::new();
                 if *kind == SemanticAnimationCompositionKind::Parallel {
@@ -3460,6 +3472,7 @@ impl ExecutionSession {
                             SemanticCompositionRequest::TransformTo {
                                 source,
                                 target_state,
+                                interpolation,
                                 ..
                             } => {
                                 let source_state =
@@ -3502,6 +3515,35 @@ impl ExecutionSession {
                                         })
                                 {
                                     *effect_edits.entry(*source).or_default() += 1;
+                                } else if *interpolation
+                                    == noon_core::SemanticTransformInterpolation::Affine
+                                    && self.reachability.is_object_reachable(*source)
+                                    && is_planar_position_target(source_state, target_state_value)
+                                    && store
+                                        .animation_effect_snapshot(*source)
+                                        .ok()
+                                        .zip(store.animation_effect_snapshot(*target_state).ok())
+                                        .is_some_and(|(source, target)| source == target)
+                                {
+                                    mounted_moves.insert(*source);
+                                }
+                                *occurrences.entry(*source).or_default() += 1;
+                            }
+                            SemanticCompositionRequest::MethodTarget {
+                                source,
+                                target_state,
+                                interpolation: noon_core::SemanticTransformInterpolation::Affine,
+                                ..
+                            } if self.reachability.is_object_reachable(*source) => {
+                                let source_state =
+                                    store.semantic_object_state_checked(*source).map_err(
+                                        |error| ExecutionSessionAnimationError::TargetState {
+                                            target: *source,
+                                            error,
+                                        },
+                                    )?;
+                                if is_planar_position_target(source_state, target_state) {
+                                    mounted_moves.insert(*source);
                                 }
                                 *occurrences.entry(*source).or_default() += 1;
                             }
@@ -3517,7 +3559,9 @@ impl ExecutionSession {
                 for (&target, &count) in &introductions {
                     let valid = count == 1
                         && (effect_edits.get(&target) == Some(&1)
-                            || (creates.contains(&target) && morphs.get(&target) == Some(&1)))
+                            || (creates.contains(&target)
+                                && (morphs.get(&target) == Some(&1)
+                                    || mounted_moves.contains(&target))))
                         && occurrences.get(&target) == Some(&2);
                     if valid {
                         compatible.insert(target);
