@@ -1,0 +1,32 @@
+name: Noon Sketch
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/authoring-noon-sketch.yml"
+      - "tools/noon-egui/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: noon-sketch-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  application:
+    name: Native and WASM editor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tools/noon-egui
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup install
+      - run: cargo fmt -- --check
+      - run: cargo test --locked
+      - run: cargo check --locked --target wasm32-unknown-unknown --lib

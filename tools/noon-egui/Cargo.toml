@@ -16,14 +16,15 @@ eframe = { version = "=0.38.0", default-features = false, features = ["default_f
 noon = { path = "../../crates/noon", default-features = false }
 noon-core = { path = "../../crates/noon-core" }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-eframe = { version = "=0.38.0", default-features = false, features = ["clipboard", "x11", "wayland"] }
+eframe = { version = "=0.38.0", default-features = false, features = ["accesskit", "clipboard", "x11", "wayland"] }
 noon-render-wgpu = { path = "../../crates/noon-render-wgpu", default-features = false, features = ["native"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 noon-render-wgpu = { path = "../../crates/noon-render-wgpu", default-features = false, features = ["web"] }
+js-sys = "=0.3.106"
 wasm-bindgen = "=0.2.129"
 wasm-bindgen-futures = "=0.4.79"
-web-sys = { version = "=0.3.106", features = ["HtmlCanvasElement"] }
+web-sys = { version = "=0.3.106", features = ["Blob", "BlobPropertyBag", "Document", "HtmlAnchorElement", "HtmlCanvasElement", "Url", "Window"] }
 
 [profile.release]
 strip = "symbols"
