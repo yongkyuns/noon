@@ -198,6 +198,21 @@ impl SemanticStore {
         owners
     }
 
+    /// Whether this object is the designated line or shaft of a retained graph edge.
+    pub fn is_semantic_graph_line(&self, target: SemanticNodeId) -> bool {
+        self.incoming_references
+            .get(&target)
+            .into_iter()
+            .flatten()
+            .any(|reference| {
+                reference.kind == SemanticReferenceKind::GraphDependency
+                    && self
+                        .node(reference.owner)
+                        .and_then(SemanticNode::graph_declaration)
+                        .is_some_and(|graph| graph.edge_for_line_node(target).is_some())
+            })
+    }
+
     pub(crate) fn register_semantic_scoped_signal_reference(
         &mut self,
         scope: SemanticNodeId,

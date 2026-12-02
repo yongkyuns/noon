@@ -874,6 +874,10 @@ pub enum TrackValues {
         to: f32,
         geometry: crate::GeometryRef,
         render_frame: Option<MorphRenderFrame>,
+        /// Local attachment bases baked into a fixed-frame path pair. Keep
+        /// these on the morph value so unrelated compiled tracks stay small.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor_bases: Option<[crate::Transform2D; 2]>,
         /// Captured semantic frame of the source. Before activation, geometry
         /// must follow earlier affine drivers, including collapsed entrances.
         source_transform: crate::Transform2D,
@@ -1030,6 +1034,7 @@ impl TrackValues {
                 to,
                 geometry,
                 render_frame,
+                anchor_bases,
                 source_transform,
             } => {
                 if !from.is_finite() || !to.is_finite() {
@@ -1055,6 +1060,14 @@ impl TrackValues {
                     validate_transform(object, frame.sample(0.5)).map_err(|error| {
                         invalid_object_track_value(property, TrackValueEndpoint::To, error)
                     })?;
+                    if let Some([from, to]) = anchor_bases {
+                        validate_transform(object, *from).map_err(|error| {
+                            invalid_object_track_value(property, TrackValueEndpoint::From, error)
+                        })?;
+                        validate_transform(object, *to).map_err(|error| {
+                            invalid_object_track_value(property, TrackValueEndpoint::To, error)
+                        })?;
+                    }
                 }
                 Ok(())
             }
@@ -2002,6 +2015,7 @@ mod tests {
                             ),
                     ),
                     render_frame: Some(frame),
+                    anchor_bases: None,
                     source_transform: Transform2D::IDENTITY,
                 },
                 timing(),
