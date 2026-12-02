@@ -23,6 +23,15 @@ Open [Noon Sketch](http://127.0.0.1:8080) in a WebGPU browser.
 
 To create equations or open drawings that contain Typst, add `--features equations` to the native `cargo run` or browser `cargo build` command. This build includes Noon's shared Typst compiler.
 
+## Package the app
+
+Use Python 3.9 or later and the repository's pinned Rust toolchain.
+
+- On macOS, run `python3 tools/noon-egui/package.py macos /tmp/noon-sketch-mac`. Open `Noon Sketch.app` in that folder. This is an ad-hoc-signed bundle for local use on the build Mac's architecture.
+- For web, install the wasm32 target and matching `wasm-bindgen` as shown above, then run `python3 tools/noon-egui/package.py web /tmp/noon-sketch-web`. Serve that directory over HTTPS or on localhost and open `index.html`.
+
+Pass `--equations` to either command to include the Typst compiler. Use a new destination each time. Both packages run the editor without a Python interpreter.
+
 ## Draw and inspect
 
 - **R** draws a rectangle. **C** draws a circle. Drag diagonally on the canvas to set the size. **V** selects and moves shapes. **H**, middle drag, or Space+drag pans the view. Scroll or pinch over the canvas to zoom. **Fit frame** returns to the authored output frame.
@@ -57,4 +66,4 @@ npx playwright install chromium
 node tools/noon-egui/tests/web-smoke.mjs
 ```
 
-For a browser package built with `--features equations`, run the same test with `NOON_SKETCH_EQUATIONS=1` to exercise equation creation, editing, and export.
+Set `NOON_SKETCH_WEB_ROOT` to test a staged web package. Set `NOON_SKETCH_EQUATIONS=1` when that package includes the equation compiler to exercise equation creation, editing, and export.

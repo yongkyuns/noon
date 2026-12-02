@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { PNG } from "pngjs";
@@ -7,7 +8,7 @@ import { PNG } from "pngjs";
 import { serveRepository } from "../../../scripts/browser-test-server.mjs";
 import { browserArgs } from "../../../scripts/manim-raster-support.mjs";
 
-const webRoot = fileURLToPath(new URL("../web", import.meta.url));
+const webRoot = resolve(process.env.NOON_SKETCH_WEB_ROOT ?? fileURLToPath(new URL("../web", import.meta.url)));
 const server = await serveRepository(webRoot, 0);
 let browser;
 const equations = process.env.NOON_SKETCH_EQUATIONS === "1";
