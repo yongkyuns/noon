@@ -164,6 +164,30 @@ fn focus_controls(region: &HtmlElement, from: Option<&HtmlButtonElement>, key: &
     }
 }
 
+fn control_key(event: &KeyboardEvent, pressed: bool) -> Option<egui::Event> {
+    let modifiers = egui::Modifiers {
+        alt: event.alt_key(),
+        ctrl: event.ctrl_key(),
+        shift: event.shift_key(),
+        mac_cmd: event.meta_key(),
+        command: event.ctrl_key() || event.meta_key(),
+    };
+    let key = match event.key().as_str() {
+        "Escape" if modifiers == egui::Modifiers::NONE => egui::Key::Escape,
+        "z" | "Z" if modifiers.command && !modifiers.alt => egui::Key::Z,
+        _ => return None,
+    };
+    event.prevent_default();
+    event.stop_propagation();
+    Some(egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: event.repeat(),
+        modifiers,
+    })
+}
+
 pub(crate) struct CanvasAccessibility {
     canvas: HtmlCanvasElement,
     document: Document,
@@ -228,23 +252,10 @@ impl CanvasAccessibility {
                         if key.key() == "Tab" && kind == "keydown" {
                             focus_controls(&region, Some(button), key);
                         }
-                        if key.key() != "Escape"
-                            || key.alt_key()
-                            || key.ctrl_key()
-                            || key.meta_key()
-                            || key.shift_key()
-                        {
+                        let Some(input) = control_key(key, kind == "keydown") else {
                             return;
-                        }
-                        event.prevent_default();
-                        event.stop_propagation();
-                        egui::Event::Key {
-                            key: egui::Key::Escape,
-                            physical_key: Some(egui::Key::Escape),
-                            pressed: kind == "keydown",
-                            repeat: key.repeat(),
-                            modifiers: egui::Modifiers::NONE,
-                        }
+                        };
+                        input
                     }
                 };
                 events.borrow_mut().push(input);
@@ -276,7 +287,13 @@ impl CanvasAccessibility {
     }
 
     pub(crate) fn receive(&self, input: &mut egui::RawInput) {
-        input.focused |= self.active_button().is_some();
+        if self.active_button().is_some() && self.document.has_focus().unwrap_or(false) {
+            // Moving from the canvas to one of its controls is an internal focus change.
+            input.focused = true;
+            input
+                .events
+                .retain(|event| !matches!(event, egui::Event::WindowFocused(false)));
+        }
         input.events.append(&mut self.events.borrow_mut());
     }
 

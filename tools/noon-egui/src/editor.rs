@@ -7,7 +7,18 @@ use noon_core::{
     DEFAULT_FRAME_WIDTH,
 };
 
-use crate::{canvas::Canvas, document::Document, files::save_python, theme};
+use crate::{
+    canvas::Canvas,
+    document::{Document, HistoryDirection},
+    files::save_python,
+    theme,
+};
+
+const UNDO: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::Z);
+const REDO: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
+    egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+    Key::Z,
+);
 
 const PALETTE: [(&str, Color); 4] = [
     ("Iris", Color::from_hex(0x738DFF)),
@@ -131,13 +142,35 @@ impl Editor {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         if let Some(object) = &self.selected {
             match self.document.remove(object) {
-                Ok(()) => {
+                Ok(changed) => {
                     self.selected = None;
-                    self.python = None;
-                    self.refresh_drag_targets();
+                    if changed {
+                        self.python = None;
+                        self.refresh_drag_targets();
+                    }
                 }
                 Err(error) => self.status = error.to_string(),
             }
+        }
+    }
+
+    fn step_history(&mut self, direction: HistoryDirection) {
+        self.cancel_gesture(NativePointerCancellation::Cancelled);
+        match self.document.step_history(direction) {
+            Ok(Some(kind)) => {
+                let selected = self
+                    .selected
+                    .as_ref()
+                    .and_then(|object| self.document.rectangle(object.node_id()));
+                self.select(selected);
+                self.python = None;
+                self.status.clear();
+                if kind.changes_membership() {
+                    self.refresh_drag_targets();
+                }
+            }
+            Ok(None) => {}
+            Err(error) => self.status = error.to_string(),
         }
     }
 
@@ -187,6 +220,11 @@ impl Editor {
         }
         if ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
             return;
+        }
+        if ctx.input_mut(|input| input.consume_shortcut(&REDO)) {
+            self.step_history(HistoryDirection::Redo);
+        } else if ctx.input_mut(|input| input.consume_shortcut(&UNDO)) {
+            self.step_history(HistoryDirection::Undo);
         }
         let plain = |key| ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
         if plain(Key::Escape) {
@@ -254,13 +292,19 @@ impl Editor {
                 egui::Frame::popup(ui.style())
                     .inner_margin(egui::Margin::same(5))
                     .show(ui, |ui| {
-                        if theme::describe(ui.add(theme::icon(theme::FIT)), "Fit frame", None)
-                            .clicked()
-                        {
-                            self.cancel_gesture(NativePointerCancellation::Cancelled);
-                            self.fit_requested = true;
-                            ctx.request_repaint();
-                        }
+                        ui.horizontal(|ui| {
+                            if self.document.has_history() {
+                                self.history_button(ui, HistoryDirection::Undo);
+                                self.history_button(ui, HistoryDirection::Redo);
+                            }
+                            if theme::describe(ui.add(theme::icon(theme::FIT)), "Fit frame", None)
+                                .clicked()
+                            {
+                                self.cancel_gesture(NativePointerCancellation::Cancelled);
+                                self.fit_requested = true;
+                                ctx.request_repaint();
+                            }
+                        });
                     });
             });
         if !self.status.is_empty() {
@@ -275,6 +319,38 @@ impl Editor {
         }
     }
 
+    fn history_button(&mut self, ui: &mut egui::Ui, direction: HistoryDirection) {
+        let (glyph, verb, shortcut) = match direction {
+            HistoryDirection::Undo => (theme::UNDO, "Undo", UNDO),
+            HistoryDirection::Redo => (theme::REDO, "Redo", REDO),
+        };
+        let edit = self.document.history_kind(direction);
+        let label = edit.map_or_else(
+            || verb.to_owned(),
+            |kind| format!("{verb} {}", kind.label()),
+        );
+        let response = ui.add_enabled(
+            edit.is_some(),
+            theme::icon(glyph).shortcut_text(ui.ctx().format_shortcut(&shortcut)),
+        );
+        let modifier = if ui.ctx().os().is_mac() {
+            "Meta"
+        } else {
+            "Control"
+        };
+        let shift = if shortcut.modifiers.shift {
+            "+Shift"
+        } else {
+            ""
+        };
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_keyboard_shortcut(format!("{modifier}{shift}+Z"));
+        });
+        if theme::describe(response, &label, None).clicked() {
+            self.step_history(direction);
+        }
+    }
+
     fn scene_panel(&mut self, ui: &mut egui::Ui) {
         let can_edit = self.gesture.is_none();
         if ui
@@ -285,7 +361,13 @@ impl Editor {
         }
         ui.separator();
         let mut selected = None;
-        let objects = self.document.rectangles();
+        let objects = match self.document.rectangles() {
+            Ok(objects) => objects,
+            Err(error) => {
+                ui.label(error.to_string());
+                return;
+            }
+        };
         if objects.is_empty() {
             ui.label("No objects yet");
         } else {
@@ -335,7 +417,9 @@ impl Editor {
                         [color.red, color.green, color.blue].map(|v| (255.0 * v).round() as u8);
                     let swatch = egui::RichText::new(format!("●  {name}"))
                         .color(Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
-                    ui.selectable_value(&mut self.fill, index, swatch);
+                    if ui.selectable_value(&mut self.fill, index, swatch).clicked() {
+                        ui.close();
+                    }
                 }
             })
             .response
@@ -343,8 +427,10 @@ impl Editor {
         if self.fill != previous {
             if let Some(object) = &self.selected {
                 match self.document.set_fill(object, PALETTE[self.fill].1) {
-                    Ok(()) => {
-                        self.python = None;
+                    Ok(changed) => {
+                        if changed {
+                            self.python = None;
+                        }
                         self.status.clear();
                     }
                     Err(error) => {

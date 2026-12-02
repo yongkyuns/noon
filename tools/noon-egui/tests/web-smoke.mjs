@@ -208,7 +208,42 @@ async function accessibilitySmoke() {
     assert.equal(await control("Rectangle fill").count(), 1, "a static label appeared as a second control");
     await activate("Rectangle fill");
     await activate("● Mint");
-    await control("Rectangle fill").and(page.locator('[aria-description="Mint"]')).waitFor({ state: "attached" });
+    await control("● Mint").waitFor({ state: "detached" });
+    const fill = (name) => control("Rectangle fill").and(page.locator(`[aria-description="${name}"]`));
+    await fill("Mint").waitFor({ state: "attached" });
+    await activate("Undo change fill");
+    await fill("Iris").waitFor({ state: "attached" });
+    await activate("Redo change fill");
+    await fill("Mint").waitFor({ state: "attached" });
+
+    const clip = { x: 300, y: 240, width: 360, height: 220 };
+    const original = (frame) => pixel(frame, 118, 75);
+    const destination = (frame) => pixel(frame, 292, 92);
+    const beforeMove = await capture(page, clip);
+    const mint = original(beforeMove);
+    await page.mouse.move(440, 330);
+    await page.mouse.down();
+    await page.mouse.move(568, 355, { steps: 4 });
+    await expectFrame(page, clip, (frame) => destination(frame) === mint, "move preview did not reach the destination");
+    await control("Undo change fill").waitFor({ state: "attached" });
+    await page.mouse.up();
+    await control("Undo move rectangle").waitFor({ state: "attached" });
+
+    const command = process.platform === "darwin" ? "Meta" : "Control";
+    assert.equal(await control("Undo move rectangle").getAttribute("aria-keyshortcuts"), `${command}+Z`);
+    await page.keyboard.press(`${command}+z`);
+    await control("Redo move rectangle").waitFor({ state: "attached", timeout: 5_000 });
+    await expectFrame(page, clip, (frame) => frame.data.equals(beforeMove.data), "one undo did not reverse the whole drag");
+    await control("Redo move rectangle").focus();
+    assert.equal(await page.locator(":focus").textContent(), "Redo move rectangle");
+    await page.keyboard.press(`${command}+Shift+z`);
+    await expectFrame(page, clip, (frame) => destination(frame) === mint, "redo did not restore the moved rectangle");
+
+    await page.keyboard.press("Delete");
+    await control("Undo delete rectangle").waitFor({ state: "attached" });
+    await expectFrame(page, clip, (frame) => destination(frame) !== mint, "the deleted rectangle still appears");
+    await page.keyboard.press(`${command}+z`);
+    await expectFrame(page, clip, (frame) => destination(frame) === mint, "undo did not restore the deleted rectangle");
 
     await activate("View");
     await control("Source").waitFor({ state: "attached" });
@@ -248,7 +283,7 @@ try {
   await panelSmoke();
   await accessibilitySmoke();
   assert.deepEqual(browserErrors, []);
-  console.log("Noon Sketch WebGPU touch, Space-drag, floating-panel, resize, and accessibility checks passed.");
+  console.log("Noon Sketch WebGPU touch, Space-drag, floating-panel, resize, accessibility, and history checks passed.");
 } finally {
   await browser?.close();
   await server.close();

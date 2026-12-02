@@ -24,7 +24,7 @@ Open [Noon Sketch](http://127.0.0.1:8080) in a WebGPU browser.
 ## Draw and inspect
 
 - **R** draws a rectangle. **V** selects and moves rectangles. **H**, middle drag, or Space+drag pans the view. Scroll or pinch over the canvas to zoom. **Fit frame** returns to the authored output frame.
-- **Escape** cancels the active gesture. **Delete** removes the selected rectangle.
+- **Escape** cancels the active gesture. **Delete** removes the selected rectangle. Use the undo and redo icons, **Ctrl+Z** and **Ctrl+Shift+Z** on Windows/Linux, or **⌘Z** and **⌘⇧Z** on macOS to reverse drawing edits.
 - **View** opens the scene list, properties, or source. **Focus canvas** hides the panels and restores the same arrangement when unchecked.
 - **Properties** offers fill colors and chooses straight or hand-drawn outlines for new rectangles.
 - **Source** generates ordinary Noon Python from the committed scene for copy, native save, or browser download.
