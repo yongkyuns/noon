@@ -93,6 +93,16 @@ delivery. Playback uses bounded scratch and can fall back to sharp pictures
 for HDR or oversized views. Offline export samples scene time for more precise
 blur where moving edges uncover the background.
 
+### Code focus
+
+`code.highlight_lines(start, stop)` attaches a highlight below the text.
+`code.get_highlighted_lines(start, stop)` returns a detached rectangle for
+ordinary callouts or animation targets. Ranges are zero-based and half-open,
+and omitting `stop` selects one row. Blank rows use their allocated height.
+Pass `include_line_numbers=True` to extend the rectangle over the gutter.
+
+See the [animated prefix-sum example](examples/code_line_highlight.py).
+
 ### Native video objects
 
 Build the extension with `--video --audio` to import and preview local H.264

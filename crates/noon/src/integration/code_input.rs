@@ -94,3 +94,40 @@ pub fn paragraph(
         font_face,
     })
 }
+
+pub fn line_range(
+    start: f64,
+    stop: Option<f64>,
+) -> Result<std::ops::Range<usize>, AuthoringFailure> {
+    let index = |name, value: f64| {
+        if value.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&value) {
+            return Err(invalid_option(name, value));
+        }
+        Ok(value as usize)
+    };
+    Ok(index("highlight start", start)?..index("highlight stop", stop.unwrap_or(start + 1.0))?)
+}
+
+pub fn highlight_options(
+    include_line_numbers: bool,
+    padding: Option<f64>,
+    fill_opacity: Option<f64>,
+    rgba: Option<&[f64]>,
+) -> Result<crate::CodeHighlightOptions, AuthoringFailure> {
+    let mut options = crate::CodeHighlightOptions {
+        include_line_numbers,
+        ..Default::default()
+    };
+    options.padding = padding.unwrap_or(options.padding);
+    options.fill_opacity = fill_opacity.unwrap_or(options.fill_opacity);
+    if let Some(rgba) = rgba {
+        let [red, green, blue, alpha] = *rgba else {
+            return Err(invalid_option(
+                "highlight color component count",
+                rgba.len() as f64,
+            ));
+        };
+        options.color = color(red, green, blue, alpha)?;
+    }
+    Ok(options)
+}

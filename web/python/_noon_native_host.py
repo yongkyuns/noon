@@ -127,9 +127,13 @@ if hasattr(_native, "FontFace"):
 
 if hasattr(_native, "CodeOptions"):
     noonCodeOptions = _native.CodeOptions
+    noonCodeHighlightOptions = _native.CodeHighlightOptions
     noonCodeFromFamily = _native.code_from_family
     noonCodeStylesList = _native.code_styles_list
     noonCodeLanguagesList = _native.code_languages_list
+
+    def noonCreateCodeLineRegion(code, start, stop, options, attached, context):
+        return code.lineRegion(start, stop, options, attached, context)
 
     def noonCreateAuthoringCodeHandle(source, options, context):
         return _native.create_code(_arena(), source, options, context)

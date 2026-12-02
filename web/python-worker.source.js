@@ -35,6 +35,7 @@ import initNoonWeb, {
   WasmCompositeRows,
   WasmTableOptions,
   WasmCodeOptions,
+  WasmCodeHighlightOptions,
   noonCodeStylesList,
   noonCodeLanguagesList,
   noonLinearTransformationPathArc,
@@ -476,6 +477,10 @@ async function initializePyodide() {
   };
   self.noonTableOptions = (...args) => new WasmTableOptions(...args);
   self.noonCodeOptions = (...args) => new WasmCodeOptions(...args);
+  self.noonCodeHighlightOptions = (...args) => new WasmCodeHighlightOptions(...args);
+  self.noonCreateCodeLineRegion = (code, start, stop, options, attached, context) =>
+    context == null ? code.lineRegion(start, stop, options, attached)
+      : context.codeLineRegion(code, start, stop, options, attached);
   self.noonCodeFromFamily = (family) => family.asCode();
   self.noonCodeStylesList = () => noonCodeStylesList();
   self.noonCodeLanguagesList = () => noonCodeLanguagesList();

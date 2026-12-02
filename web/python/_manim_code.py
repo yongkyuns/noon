@@ -1,12 +1,14 @@
 """Manim-shaped Code authoring over Noon’s shared Rust code and text pipeline."""
+from array import array
 from collections.abc import Mapping
+from numbers import Real
 from operator import index as _index
 from pathlib import Path
 
 from _noon_errors import engine_call
 import noon as _base
 import _manim_compat as _compat
-from _manim_semantic_handles import _attach_shared_family, _path_authoring_context
+from _manim_semantic_handles import _attach_shared_family, _attach_shared_handle, _path_authoring_context
 from _manim_typst import NativeFontFace, Text
 
 try:
@@ -138,6 +140,7 @@ class Code(_compat.VGroup):
         _attach_shared_family(self, engine_call(handle.family), context)
         known = self._semantic_member_wrappers
         self.background = known[_handle_key(engine_call(handle.background))]
+        self.highlights = known[_handle_key(engine_call(handle.highlights))]
         self.code_lines = known[_handle_key(engine_call(handle.codeLines))]
         numbers = engine_call(handle.lineNumbers)
         if numbers is not None:
@@ -176,6 +179,58 @@ class Code(_compat.VGroup):
     def code_string(self):
         """The current normalized source as observed from retained Rust rows."""
         return "\n".join(str(source) for source in engine_call(self._code_handle.lineSources))
+
+    def get_highlighted_lines(
+        self, start, stop=None, *, include_line_numbers=False,
+        padding=None, color=None, fill_opacity=None,
+    ):
+        """Create a detached rectangle for a zero-based half-open row range.
+
+        Omit stop to select one row. Blank lines keep their allocated height.
+        The rectangle inherits the current Code pose and can be animated.
+        """
+        return self._line_region(start, stop, include_line_numbers, padding,
+                                 color, fill_opacity, attached=False)
+
+    def highlight_lines(
+        self, start, stop=None, *, include_line_numbers=False,
+        padding=None, color=None, fill_opacity=None,
+    ):
+        """Attach a row highlight below the text so it follows the Code object."""
+        return self._line_region(start, stop, include_line_numbers, padding,
+                                 color, fill_opacity, attached=True)
+
+    def _line_region(self, start, stop, include_line_numbers, padding, color, fill_opacity, *, attached):
+        from _noon_host import array_value, noonCodeHighlightOptions, noonCreateCodeLineRegion
+
+        start = _integer("start", start)
+        stop = None if stop is None else _integer("stop", stop)
+        if not isinstance(include_line_numbers, bool):
+            raise TypeError("include_line_numbers must be a bool")
+        for name, value in (("padding", padding), ("fill_opacity", fill_opacity)):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, Real)):
+                raise TypeError(f"{name} must be a number")
+        padding = None if padding is None else float(padding)
+        fill_opacity = None if fill_opacity is None else float(fill_opacity)
+        rgba = None
+        if color is not None:
+            color = _compat._as_color("color", color)
+            rgba = array_value(memoryview(array("d", (color.red, color.green, color.blue, color.alpha))))
+        context = _path_authoring_context(self)
+        options = engine_call(noonCodeHighlightOptions, include_line_numbers, padding, fill_opacity, rgba)
+        try:
+            handle = engine_call(noonCreateCodeLineRegion, self._code_handle, start, stop, options, attached, context)
+        finally:
+            free = getattr(options, "free", None)
+            if free is not None:
+                free()
+        rectangle = object.__new__(_compat.Rectangle)
+        _attach_shared_handle(rectangle, handle)
+        if context is not None:
+            rectangle._canonical_live_target_context = context
+        if attached:
+            self.highlights._semantic_member_wrappers[_handle_key(handle)] = rectangle
+        return rectangle
 
     @staticmethod
     def get_styles_list():

@@ -28,10 +28,11 @@ class CodeHandle:
     def __init__(self, numbers=True):
         self.lines = Family(2, [types.SimpleNamespace(_semantic_handle=Handle(10 + i)) for i in range(3)])
         self.panel = Family(3)
+        self.focus = Family(30)
         self.numbers = Family(4, [types.SimpleNamespace(_semantic_handle=Handle(20 + i)) for i in range(3)]) if numbers else None
         self.root = Handle(1)
         self.root.members = {code._handle_key(family): family
-                            for family in (self.panel, self.lines, self.numbers) if family is not None}
+                            for family in (self.panel, self.focus, self.lines, self.numbers) if family is not None}
         self.source_reads, self.number_reads = 0, 0
 
     def family(self):
@@ -42,6 +43,9 @@ class CodeHandle:
 
     def background(self):
         return self.panel
+
+    def highlights(self):
+        return self.focus
 
     def lineNumbers(self):
         return self.numbers

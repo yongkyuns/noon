@@ -102,8 +102,26 @@ impl WasmCodeOptions {
 }
 
 #[wasm_bindgen]
+pub struct WasmCodeHighlightOptions(pub(crate) noon::CodeHighlightOptions);
+
+#[wasm_bindgen]
+impl WasmCodeHighlightOptions {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        include_line_numbers: bool,
+        padding: Option<f64>,
+        fill_opacity: Option<f64>,
+        rgba: Option<Vec<f64>>,
+    ) -> Result<Self, JsValue> {
+        code_input::highlight_options(include_line_numbers, padding, fill_opacity, rgba.as_deref())
+            .map(Self)
+            .map_err(js_error)
+    }
+}
+
+#[wasm_bindgen]
 pub struct WasmCodeHandle {
-    code: noon::Code,
+    pub(crate) code: noon::Code,
 }
 
 impl WasmCodeHandle {
@@ -145,6 +163,29 @@ impl WasmCodeHandle {
     #[wasm_bindgen(js_name = codeLines)]
     pub fn code_lines(&self) -> WasmAuthoringFamilyHandle {
         WasmAuthoringFamilyHandle::from_semantic_family(self.code.code_lines().clone())
+    }
+
+    pub fn highlights(&self) -> WasmAuthoringFamilyHandle {
+        WasmAuthoringFamilyHandle::from_semantic_family(self.code.highlights().clone())
+    }
+
+    #[wasm_bindgen(js_name = lineRegion)]
+    pub fn line_region(
+        &self,
+        start: f64,
+        stop: Option<f64>,
+        options: &WasmCodeHighlightOptions,
+        attached: bool,
+    ) -> Result<WasmAuthoringMobjectHandle, JsValue> {
+        let range = code_input::line_range(start, stop).map_err(js_error)?;
+        let result = if attached {
+            self.code.highlight_lines(range, options.0)
+        } else {
+            self.code.get_highlighted_lines(range, options.0)
+        };
+        result
+            .map(WasmAuthoringMobjectHandle::from_semantic_mobject)
+            .map_err(js_error)
     }
 
     #[wasm_bindgen(js_name = lineNumbers)]
