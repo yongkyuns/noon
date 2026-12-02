@@ -7,7 +7,9 @@ use noon_core::{
     NativeInputModifiers, NativePointerCancellation, NativePointerId, NativePointerInput,
     NativePointerInputKind, NativePointerPosition, SemanticNodeId, Vec2,
 };
-use noon_render_wgpu::{Camera2D, FramePreparer, GpuRenderer};
+use noon_render_wgpu::{
+    text::TextDeviceMetrics, Camera2D, GpuRenderer, RetainedFramePreparer, RetainedTextGpuState,
+};
 
 use crate::document::{Document, EditKind};
 
@@ -16,7 +18,8 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub struct Canvas {
     gpu: egui_wgpu::RenderState,
     renderer: GpuRenderer,
-    preparer: FramePreparer,
+    preparer: RetainedFramePreparer,
+    text: RetainedTextGpuState,
     target: Option<(wgpu::Texture, egui::TextureId)>,
     displayed: Option<PointerFrameSnapshot>,
     surface: Option<(egui::Rect, f32)>,
@@ -26,10 +29,13 @@ pub struct Canvas {
 
 impl Canvas {
     pub fn new(gpu: egui_wgpu::RenderState) -> Self {
+        let renderer = GpuRenderer::new(&gpu.device, &gpu.queue, FORMAT);
+        let text = renderer.create_retained_text_state(&gpu.device, &gpu.queue);
         Self {
-            renderer: GpuRenderer::new(&gpu.device, &gpu.queue, FORMAT),
+            renderer,
+            text,
             gpu,
-            preparer: FramePreparer::new(),
+            preparer: RetainedFramePreparer::new(),
             target: None,
             displayed: None,
             surface: None,
@@ -82,15 +88,11 @@ impl Canvas {
 
         let mapping = session.capture_pointer_frame(view)?;
         let camera = view.camera();
+        let world_size = Vec2::new(camera.height * size.x / size.y, camera.height);
         if resize || view_changed {
             self.renderer.set_viewport(device, queue, width, height);
-            self.renderer.set_camera(
-                queue,
-                Camera2D::new(
-                    camera.center,
-                    Vec2::new(camera.height * size.x / size.y, camera.height),
-                )?,
-            );
+            self.renderer
+                .set_camera(queue, Camera2D::new(camera.center, world_size)?);
         }
         if resize {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -125,20 +127,30 @@ impl Canvas {
         }
         let (texture, id) = self.target.as_ref().expect("canvas texture is initialized");
         let publication = session.take_renderer_publication();
-        let prepared = self.preparer.prepare_publication(&publication)?;
-        self.renderer.upload(device, queue, &prepared);
+        let density = Vec2::new(width as f32 / world_size.x, height as f32 / world_size.y);
+        let metrics = TextDeviceMetrics::new(density)?.with_world_origin_pixels(Vec2::new(
+            width as f32 * 0.5 - camera.center.x * density.x,
+            height as f32 * 0.5 + camera.center.y * density.y,
+        ))?;
+        let prepared = self
+            .preparer
+            .prepare_publication(device, &publication, metrics)?;
+        self.renderer
+            .upload_retained(device, queue, &prepared, &mut self.text);
         let mut encoder = device.create_command_encoder(&Default::default());
-        self.renderer.encode(
+        self.renderer.encode_retained(
             &mut encoder,
             &texture.create_view(&Default::default()),
             &prepared,
+            &self.text,
             wgpu::Color {
                 r: f64::from(fill.r()) / 255.0,
                 g: f64::from(fill.g()) / 255.0,
                 b: f64::from(fill.b()) / 255.0,
                 a: 1.0,
             },
-        );
+            None,
+        )?;
         queue.submit([encoder.finish()]);
         self.rendered_fill = fill;
         self.displayed = Some(mapping);
@@ -152,8 +164,10 @@ impl Canvas {
 
     pub fn reset_document(&mut self) {
         self.displayed = None;
-        self.preparer = FramePreparer::new();
+        self.preparer = RetainedFramePreparer::new();
         self.renderer.reset_retained_source_state(&self.gpu.device);
+        self.text
+            .reset_retained_source_state(&self.gpu.device, &self.gpu.queue);
         self.sequence = 0;
     }
 

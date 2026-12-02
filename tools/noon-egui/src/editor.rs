@@ -669,19 +669,48 @@ impl Editor {
             self.select(selected);
         }
         if can_edit && self.motion.endpoint.is_none() && ui.is_enabled() {
-            self.rename_controls(ui);
+            self.scene_object_controls(ui);
         }
     }
 
-    fn rename_controls(&mut self, ui: &mut egui::Ui) {
+    fn scene_object_controls(&mut self, ui: &mut egui::Ui) {
         let Some(object) = self.selected.clone() else {
             return;
         };
         ui.separator();
         let opening = self.rename.is_none();
         if opening {
-            let edit = ui.add(theme::icon(theme::EDIT));
-            if !theme::describe(edit, "Rename object", None).clicked() {
+            let [earlier, later] = self.document.adjacent_placements(&object);
+            let (rename, placement) = ui
+                .horizontal(|ui| {
+                    let edit = ui.add(theme::icon(theme::EDIT));
+                    let rename = theme::describe(edit, "Rename object", None).clicked();
+                    let mut placement = None;
+                    for (target, glyph, label) in [
+                        (earlier, theme::UP, "Move earlier in scene order"),
+                        (later, theme::DOWN, "Move later in scene order"),
+                    ] {
+                        let button = ui.add_enabled(target.is_some(), theme::icon(glyph));
+                        if theme::describe(button, label, None).clicked() {
+                            placement = target;
+                        }
+                    }
+                    (rename, placement)
+                })
+                .inner;
+            if let Some(placement) = placement {
+                match self.document.reorder(&object, placement) {
+                    Ok(changed) => {
+                        if changed {
+                            self.python = None;
+                        }
+                        self.status.clear();
+                    }
+                    Err(error) => self.status = error.to_string(),
+                }
+                return;
+            }
+            if !rename {
                 return;
             }
             match self

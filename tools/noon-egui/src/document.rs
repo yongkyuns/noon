@@ -1,8 +1,8 @@
 use std::error::Error;
 
 use noon::{
-    DeclaredAnimation, ManimGeometryOptions, Mobject, MobjectFamily, PlanarAnimation, Scene,
-    SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError,
+    AuthoringError, DeclaredAnimation, ManimGeometryOptions, Mobject, MobjectFamily, MobjectTarget,
+    PlanarAnimation, Scene, SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError,
 };
 use noon_core::{Color, SemanticNodeId, TrackTiming, Vec2};
 
@@ -28,11 +28,39 @@ impl Shape {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScenePlacement {
+    Before(SemanticNodeId),
+    Last,
+}
+
+enum Member {
+    Object(Mobject),
+    Family(MobjectFamily),
+}
+
+impl Member {
+    fn from_node(scene: &Scene, node: SemanticNodeId) -> Result<Self, AuthoringError> {
+        let store = scene.integration_store();
+        Mobject::from_node(store.clone(), node)
+            .map(Self::Object)
+            .or_else(|_| MobjectFamily::from_node(store.clone(), node).map(Self::Family))
+    }
+
+    fn target(&self) -> MobjectTarget<'_> {
+        match self {
+            Self::Object(object) => object.into(),
+            Self::Family(family) => family.into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditKind {
     Create(Shape),
     Move,
     Fill,
     Rename,
+    Reorder,
     Delete,
     Animate,
     EditAnimation,
@@ -46,6 +74,7 @@ impl EditKind {
             Self::Move => "move object",
             Self::Fill => "change fill",
             Self::Rename => "rename object",
+            Self::Reorder => "reorder object",
             Self::Delete => "delete object",
             Self::Animate => "add animation",
             Self::EditAnimation => "edit animation",
@@ -221,6 +250,39 @@ impl Document {
         Ok(self.record_edit(EditKind::Rename, receipt))
     }
 
+    pub fn adjacent_placements(&self, object: &Mobject) -> [Option<ScenePlacement>; 2] {
+        let scene = self.execution.scene();
+        let store = scene.integration_store().borrow();
+        let Some(root) = store.node(scene.root()) else {
+            return [None, None];
+        };
+        let node = object.node_id();
+        let earlier = root.previous_member(node).map(ScenePlacement::Before);
+        let later = root.next_member(node).map(|next| {
+            root.next_member(next)
+                .map_or(ScenePlacement::Last, ScenePlacement::Before)
+        });
+        [earlier, later]
+    }
+
+    pub fn reorder(
+        &mut self,
+        object: &Mobject,
+        placement: ScenePlacement,
+    ) -> Result<bool, SceneEditError> {
+        let scene = self.execution.scene_mut();
+        if !scene.contains_direct(object)? {
+            return Ok(false);
+        }
+        let before = match placement {
+            ScenePlacement::Before(node) => Some(Member::from_node(scene, node)?),
+            ScenePlacement::Last => None,
+        };
+        let receipt =
+            scene.place_root_member(object.into(), before.as_ref().map(Member::target))?;
+        Ok(self.record_edit(EditKind::Reorder, receipt))
+    }
+
     pub fn remove(&mut self, object: &Mobject) -> Result<bool, SceneEditError> {
         let receipt = self
             .execution
@@ -270,11 +332,8 @@ impl Document {
         // Retire newer dependents first. Ownership checks keep shared members alive.
         for discarded in self.history.drain(self.history_position..).rev() {
             if let Some(node) = discarded.receipt.detached_member() {
-                let store = scene.integration_store().clone();
-                if let Ok(object) = Mobject::from_node(store.clone(), node) {
-                    let _ = scene.release_detached_member((&object).into());
-                } else if let Ok(family) = MobjectFamily::from_node(store, node) {
-                    let _ = scene.release_detached_member((&family).into());
+                if let Ok(member) = Member::from_node(scene, node) {
+                    let _ = scene.release_detached_member(member.target());
                 }
             } else {
                 let _ = discarded.receipt.release_detached_animation(scene);
@@ -325,6 +384,67 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reorder_crosses_a_family_and_keeps_the_selected_objects_track() {
+        let mut document = Document::new().unwrap();
+        let object = document
+            .add_shape(
+                Shape::Rectangle,
+                Vec2::ZERO,
+                Vec2::new(2.0, 1.0),
+                Color::BLUE,
+                false,
+            )
+            .unwrap()
+            .unwrap();
+        let scene = document.execution.scene_mut();
+        let child = scene.circle(0.5).unwrap();
+        let group = scene.family(&[(&child).into()]).unwrap();
+        scene.place_root_member((&group).into(), None).unwrap();
+        document
+            .add_animation(
+                &object,
+                PlanarAnimation::Reveal,
+                TrackTiming::new(0.0, 1.0, noon_core::RateFunction::Linear),
+            )
+            .unwrap();
+        let track = document.execution.scene().planar_tracks(&object).unwrap()[0].node_id();
+        let original = [object.node_id(), group.node_id()];
+        let reversed = [group.node_id(), object.node_id()];
+        let root_order =
+            |document: &Document| document.execution.scene().root_member_ids().unwrap();
+        let painter_order = document.execution.session().painter_order().to_vec();
+
+        assert_eq!(
+            document.adjacent_placements(&object),
+            [None, Some(ScenePlacement::Last)]
+        );
+        assert!(document.reorder(&object, ScenePlacement::Last).unwrap());
+        assert_eq!(root_order(&document), reversed);
+        assert_ne!(document.execution.session().painter_order(), painter_order);
+        let first = ScenePlacement::Before(group.node_id());
+        assert_eq!(document.adjacent_placements(&object), [Some(first), None]);
+        assert!(document.reorder(&object, first).unwrap());
+        assert_eq!(root_order(&document), original);
+        assert_eq!(
+            document.execution.scene().planar_tracks(&object).unwrap()[0].node_id(),
+            track
+        );
+        assert_eq!(
+            document.step_history(HistoryDirection::Undo).unwrap(),
+            Some(EditKind::Reorder)
+        );
+        assert_eq!(root_order(&document), reversed);
+        let bytes = document.project_bytes().unwrap();
+        assert_eq!(
+            Document::open_project(&bytes)
+                .unwrap()
+                .project_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
 
     #[test]
     fn replacing_redo_branch_releases_its_detached_member_and_animation() {

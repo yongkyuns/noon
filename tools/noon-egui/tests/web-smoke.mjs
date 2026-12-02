@@ -586,6 +586,32 @@ async function circleSmoke() {
     await activate("Redo rename object");
     await control("Orbit α").waitFor({ state: "attached" });
 
+    await activate("Rectangle");
+    await control("Rectangle").and(page.locator('[aria-pressed="true"]')).waitFor({ state: "attached" });
+    await page.mouse.move(722, 322);
+    await page.mouse.down();
+    await page.mouse.move(813, 398, { steps: 4 });
+    await page.screenshot();
+    await page.mouse.up();
+    await control("Rectangle 2").waitFor({ state: "attached" });
+    await activate("View");
+    await activate("Properties");
+    await activate("Rectangle fill");
+    await activate("Mint");
+    await control("Rectangle fill").and(page.locator('[aria-description="Mint"]'))
+      .waitFor({ state: "attached" });
+    const inFront = await expectFrame(page, clip, frame => center(frame) !== center(drawn),
+      "the front rectangle did not render over the circle");
+    await activate("Move earlier in scene order");
+    const behind = await expectFrame(page, clip, frame => center(frame) !== center(inFront),
+      "reordering did not change the paint order of overlapping shapes");
+    await control("Move earlier in scene order").and(page.locator(":disabled"))
+      .waitFor({ state: "attached" });
+    await activate("Undo reorder object");
+    await expectFrame(page, clip, frame => center(frame) === center(inFront), "undo did not restore paint order");
+    await activate("Redo reorder object");
+    await expectFrame(page, clip, frame => center(frame) === center(behind), "redo did not restore the new order");
+
     await activate("View");
     await activate("Source");
     await control("Download .py").waitFor({ state: "attached" });
@@ -593,7 +619,10 @@ async function circleSmoke() {
     await activate("Download .py");
     const python = await readFile(await (await pending).path(), "utf8");
     assert.match(python, /Circle\(radius=/);
+    assert.match(python, /= Rectangle\(/);
     assert.match(python, /# "Orbit α"/);
+    assert.ok(python.indexOf("= Rectangle(") < python.indexOf("= Circle("),
+      "generated Python did not preserve scene order");
   } finally {
     await page.close();
   }
