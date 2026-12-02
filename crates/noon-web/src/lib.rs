@@ -97,7 +97,7 @@ mod canonical_authoring_scene;
     any(debug_assertions, feature = "renderer-smoke")
 ))]
 mod click_glow_pulse_smoke;
-mod clock;
+use noon::integration::playback_clock as clock;
 mod video_asset;
 #[cfg(any(target_arch = "wasm32", test))]
 mod worker_audio;

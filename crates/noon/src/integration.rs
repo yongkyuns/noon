@@ -37,6 +37,8 @@ mod latex_input;
 #[cfg(feature = "latex")]
 pub use latex_input::{latex_member_colors, LatexInput};
 mod pixel_readback;
+#[doc(hidden)]
+pub mod playback_clock;
 pub mod spatial_input;
 
 #[cfg(feature = "prepared-prefix")]

@@ -364,6 +364,8 @@ The idiomatic Rust API calls shared semantic operations directly and must suppor
 
 `Scene` owns ordinary construction, persistent edits, and current queries before and after execution starts. For example, a Rust continuation edits the current `Scene` directly and borrows `LiveSession` to schedule or drive a segment. `SceneExecution` retains the same owner for native and browser hosts. Path snapshots, point arrays, counts, and boundary reductions use the same Scene operations during setup and playback. The execution boundary handles scheduling, callback phases, input, and renderer publication receipts. For edits that require external shader preparation, `Scene` stages the authored transaction and execution publishes it after host acknowledgment. Native input routes, derived signal expressions, and property bindings are declared before bootstrap. The running Scene can still update values on enrolled trackers.
 
+The authoring Preview transport consumes monotonic host timestamps through the shared `PlaybackClock` also used by the browser host. `SceneExecution` owns Play, Pause, seek, and replay for the admitted Preview. It exposes the sampled time, the finite endpoint from the runtime, and the wake request. Layout releases the preview tracks and restores the authored display. The host schedules the next wake and presents the resulting publication.
+
 A native Rust application must be able to build and render a Noon scene without initializing any language host or serialization subsystem.
 
 A Rust application compiled to WASM must be able to build and render the same Noon scene semantics to a browser canvas without serializing between in-process engine layers. Browser bootstrap code is platform integration, not an authoring or engine dependency.

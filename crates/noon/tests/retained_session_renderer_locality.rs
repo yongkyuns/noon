@@ -127,8 +127,11 @@ fn one_typed_session_edit_stays_local_through_retained_upload() {
         .declare_move(mover, (start.x, start.y), (3.0, 0.0), timing)
         .unwrap();
     assert_eq!(session.begin_drawing_preview().unwrap(), Some(1.0));
-    session.seek_authoring_preview(0.75).unwrap();
+    session.play_authoring_preview().unwrap();
+    session.tick_authoring_preview(10_000.0).unwrap();
+    assert_eq!(session.tick_authoring_preview(10_750.0).unwrap().time, 0.75);
     verify_local_upload(session.session_mut().take_renderer_publication());
+    session.pause_authoring_preview(10_750.0).unwrap();
 
     let finish = session
         .scene_mut()

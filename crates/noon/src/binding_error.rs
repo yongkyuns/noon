@@ -1261,3 +1261,18 @@ impl From<crate::SvgAuthoringError> for AuthoringFailure {
         }
     }
 }
+
+impl From<crate::integration::playback_clock::ClockError> for AuthoringFailure {
+    fn from(error: crate::integration::playback_clock::ClockError) -> Self {
+        // Keep the language-facing codes for playback clock errors.
+        match error {
+            crate::integration::playback_clock::ClockError::InvalidSceneTime(_) => {
+                Self::new("invalid_input", "clock.invalid_scene_time", error)
+            }
+            crate::integration::playback_clock::ClockError::SceneTimeOutsideLoop { .. } => {
+                Self::new("invalid_input", "clock.time_outside_loop", error)
+            }
+            other => Self::unclassified("clock.unclassified", &other),
+        }
+    }
+}

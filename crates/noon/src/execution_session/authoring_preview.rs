@@ -1,5 +1,11 @@
 //! Noncommitting preview of exact authored Reveal and Move tracks.
 
+mod transport;
+
+use crate::integration::playback_clock::ClockError;
+pub(super) use transport::AuthoringPreviewState;
+pub use transport::AuthoringPreviewStatus;
+
 use super::{
     publication::SemanticPublicationPurpose, ExecutionSession, ExecutionSessionPublicationError,
 };
@@ -28,6 +34,7 @@ pub enum AuthoringPreviewError {
     Lowering(SemanticInitialAnimationError),
     Runtime(AuthoredPublicationError),
     Evaluation(EvaluationError),
+    Clock(ClockError),
 }
 
 impl std::fmt::Display for AuthoringPreviewError {
@@ -48,6 +55,7 @@ impl std::fmt::Display for AuthoringPreviewError {
             Self::Lowering(error) => error.fmt(f),
             Self::Runtime(error) => error.fmt(f),
             Self::Evaluation(error) => error.fmt(f),
+            Self::Clock(error) => error.fmt(f),
         }
     }
 }
@@ -59,6 +67,7 @@ impl std::error::Error for AuthoringPreviewError {
             Self::Lowering(error) => Some(error),
             Self::Runtime(error) => Some(error),
             Self::Evaluation(error) => Some(error),
+            Self::Clock(error) => Some(error),
             _ => None,
         }
     }
@@ -110,13 +119,11 @@ impl SceneExecution {
                 })
                 .map(|(id, _)| id)
                 .collect::<Vec<_>>();
-            let has_tracks = !animations.is_empty();
             session.begin_authoring_preview(store, animations)?;
-            Ok(has_tracks.then(|| {
-                session
-                    .finite_timeline_end_time()
-                    .expect("admitted drawing has a finite preview duration")
-            }))
+            Ok(session
+                .authoring_preview
+                .as_ref()
+                .map(|preview| preview.duration))
         })
     }
 
@@ -130,14 +137,7 @@ impl SceneExecution {
             session
                 .require_published_store(store)
                 .map_err(AuthoringPreviewError::Publication)?;
-            if !session.authoring_preview_active() {
-                return Err(AuthoringPreviewError::UnsupportedExecution);
-            }
-            session
-                .runtime
-                .seek_authoring_timeline(time)
-                .map_err(AuthoringPreviewError::Evaluation)?;
-            Ok(())
+            session.sample_authoring_preview(time)
         })?;
         Ok(self.session().frame())
     }
@@ -148,16 +148,16 @@ impl SceneExecution {
             session
                 .require_published_store(store)
                 .map_err(AuthoringPreviewError::Publication)?;
-            if !session.authoring_preview_active() {
+            let Some(preview) = &session.authoring_preview else {
                 return Ok(());
-            }
-            let patches = session
-                .authoring_preview_tracks
+            };
+            let patches = preview
+                .tracks
                 .values()
                 .copied()
                 .map(ExecutionPatch::RemoveTrack);
             session.publish_preview_tracks(patches.collect())?;
-            session.authoring_preview_tracks.clear();
+            session.authoring_preview = None;
             Ok(())
         })
     }
@@ -191,8 +191,9 @@ impl Scene {
         }
         self.with_running_execution(|store, _, session| {
             let id = session
-                .authoring_preview_tracks
-                .get(&animation)
+                .authoring_preview
+                .as_ref()
+                .and_then(|preview| preview.tracks.get(&animation))
                 .copied()
                 .ok_or(AuthoringError::InvalidAnimationDeclaration(
                     "return to Layout to edit a track outside the current preview",
@@ -206,7 +207,7 @@ impl Scene {
                 property,
                 values,
                 time_map,
-                ..
+                timing: previous_timing,
             } = state.intent()
             else {
                 unreachable!("preview scope retains exact tracks")
@@ -228,6 +229,8 @@ impl Scene {
                     )
                 })?;
             }
+            let duration_changed = previous_timing.start_time + previous_timing.duration
+                != timing.start_time + timing.duration;
             let patch = ExecutionPatch::ReplaceTrack(TrackDefinition {
                 id,
                 object,
@@ -243,6 +246,9 @@ impl Scene {
                 None,
                 SemanticPublicationPurpose::AuthoringTrackEdit,
             )?;
+            if duration_changed {
+                session.refresh_authoring_preview_duration();
+            }
             Ok(())
         })
     }
@@ -267,7 +273,7 @@ pub(crate) fn supported_timing(timing: TrackTiming) -> bool {
 impl ExecutionSession {
     /// Whether the shared timeline is presenting noncommitting authoring preview.
     pub fn authoring_preview_active(&self) -> bool {
-        !self.authoring_preview_tracks.is_empty()
+        self.authoring_preview.is_some()
     }
 
     fn begin_authoring_preview(
@@ -366,13 +372,16 @@ impl ExecutionSession {
             ));
         }
         self.publish_preview_tracks(patches)?;
-        self.authoring_preview_tracks = tracks;
         self.next_activation_track_id = next;
         if self.frame().time != 0.0 {
             self.runtime
                 .seek_authoring_timeline(0.0)
                 .expect("authoring preview was validated before installation");
         }
+        let duration = self
+            .finite_timeline_end_time()
+            .expect("admitted drawing has a finite preview duration");
+        self.authoring_preview = Some(AuthoringPreviewState::new(tracks, duration));
         Ok(())
     }
 
@@ -422,6 +431,88 @@ mod tests {
     }
 
     #[test]
+    fn preview_transport_pauses_during_a_gap_and_reanchors_after_scrubbing() {
+        use noon_runtime::TimelineWakeState::{Continuous, Deadline, Quiescent};
+
+        let (mut scene, _, [reveal, _]) = drawing();
+        scene
+            .edit_planar_track(
+                &reveal,
+                TrackTiming::new(0.5, 0.5, RateFunction::Linear),
+                None,
+            )
+            .unwrap();
+        let mut execution = scene.into_execution().unwrap();
+        let revision = execution.scene().revision();
+        assert_eq!(execution.begin_drawing_preview().unwrap(), Some(3.0));
+        assert_eq!(
+            execution
+                .authoring_preview_status()
+                .unwrap()
+                .wake
+                .timeline(),
+            Quiescent
+        );
+
+        assert_eq!(
+            execution.play_authoring_preview().unwrap().wake.timeline(),
+            Continuous
+        );
+        let start = execution.tick_authoring_preview(10_000.0).unwrap();
+        assert_eq!(start.time, 0.0);
+        assert_eq!(start.wake.timeline(), Deadline(0.5));
+
+        let paused = execution.pause_authoring_preview(10_250.0).unwrap();
+        assert!(!paused.playing);
+        assert_eq!(paused.time, 0.25);
+        assert_eq!(paused.wake.timeline(), Quiescent);
+        assert_eq!(
+            execution.tick_authoring_preview(13_000.0).unwrap().time,
+            0.25
+        );
+
+        assert_eq!(
+            execution.seek_authoring_preview(0.75).unwrap().reveals[0],
+            0.5
+        );
+        execution.play_authoring_preview().unwrap();
+        assert_eq!(
+            execution.tick_authoring_preview(15_000.0).unwrap().time,
+            0.75
+        );
+        assert_eq!(
+            execution.tick_authoring_preview(15_250.0).unwrap().time,
+            1.0
+        );
+        let before = execution.session().publication_context();
+        let status = execution.authoring_preview_status();
+        assert!(matches!(
+            execution.tick_authoring_preview(15_000.0),
+            Err(AuthoringPreviewError::Clock(
+                ClockError::TimestampWentBackwards { .. }
+            ))
+        ));
+        assert_eq!(execution.authoring_preview_status(), status);
+        assert_eq!(execution.session().publication_context(), before);
+
+        execution.seek_authoring_preview(0.75).unwrap();
+        let reanchored = execution.tick_authoring_preview(16_500.0).unwrap();
+        assert_eq!(reanchored.time, 0.75);
+        assert!(reanchored.playing);
+
+        let end = execution.tick_authoring_preview(19_000.0).unwrap();
+        assert_eq!(end.time, 3.0);
+        assert!(!end.playing);
+        assert_eq!(end.wake.timeline(), Quiescent);
+        let restarted = execution.play_authoring_preview().unwrap();
+        assert_eq!(restarted.time, 0.0);
+        assert!(restarted.playing);
+        execution.show_authoring_layout().unwrap();
+        assert_eq!(execution.authoring_preview_status(), None);
+        assert_eq!(execution.scene().revision(), revision);
+    }
+
+    #[test]
     fn preview_edits_replace_one_active_channel_and_can_be_reversed_in_place() {
         let (scene, card, [reveal, movement]) = drawing();
         let mut execution = scene.into_execution().unwrap();
@@ -446,6 +537,7 @@ mod tests {
             revision.checked_next().unwrap()
         );
         assert_eq!(movement.node_id(), track_id);
+        assert_eq!(execution.authoring_preview_status().unwrap().duration, 2.0);
         assert_eq!(
             execution
                 .scene()
@@ -475,6 +567,7 @@ mod tests {
             .is_err());
         assert_eq!(execution.session().publication_context(), context);
         edit.reverse(execution.scene_mut()).unwrap();
+        assert_eq!(execution.authoring_preview_status().unwrap().duration, 3.0);
         assert_eq!(
             execution
                 .scene()

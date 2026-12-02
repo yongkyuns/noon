@@ -6,7 +6,7 @@ RATCHET="$ROOT/scripts/architecture-ratchet.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-mkdir -p "$TMP/scripts" "$TMP/src" "$TMP/web" "$TMP/crates/noon-core/src" "$TMP/crates/noon-runtime/src" "$TMP/crates/noon-web/src"
+mkdir -p "$TMP/scripts" "$TMP/src" "$TMP/web" "$TMP/crates/noon-core/src" "$TMP/crates/noon-runtime/src" "$TMP/crates/noon-web/src" "$TMP/crates/noon/src/integration"
 cp "$RATCHET" "$TMP/scripts/architecture-ratchet.sh"
 cp "$ROOT/scripts/architecture_retired_models.py" "$TMP/scripts/"
 
@@ -55,10 +55,10 @@ printf 'pub fn semantic_snapshot() {}\n' > crates/noon-web/src/semantic_snapshot
 # The legacy player is retired; transport code has no scene-player authority.
 printf 'pub fn execution_transport() {}\n' > crates/noon-web/src/execution_transport.rs
 
-# Model the canonical playback clock left after #1005 removed its legacy duplicate.
-printf 'pub struct PlaybackClock;\n' > crates/noon-web/src/clock.rs
+# Model the shared playback clock used by Preview and the browser host.
+printf 'pub struct PlaybackClock;\n' > crates/noon/src/integration/playback_clock.rs
 
-git add scripts src crates/noon-core/src/semantic_store.rs crates/noon-runtime/src crates/noon-web/src web
+git add scripts src crates/noon-core/src/semantic_store.rs crates/noon-runtime/src crates/noon-web/src crates/noon/src web
 git commit -qm "baseline with semantic authority, known A5 debt, and normalized islands"
 BASE="$(git rev-parse HEAD)"
 

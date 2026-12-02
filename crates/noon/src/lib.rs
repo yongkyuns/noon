@@ -193,7 +193,7 @@ mod elbow_authoring;
 pub mod example_scenes;
 mod execution_segment;
 mod execution_session;
-pub use execution_session::AuthoringPreviewError;
+pub use execution_session::{AuthoringPreviewError, AuthoringPreviewStatus};
 mod family_affine;
 mod family_arrangement;
 mod family_authoring;

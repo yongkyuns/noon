@@ -236,7 +236,7 @@ impl ExecutionSession {
         &self,
         purpose: SemanticPublicationPurpose,
     ) -> Result<(), ExecutionSessionPublicationError> {
-        if !self.authoring_preview_tracks.is_empty()
+        if self.authoring_preview_active()
             && purpose != SemanticPublicationPurpose::AuthoringTrackEdit
         {
             return Err(ExecutionSessionPublicationError::AuthoringPreviewActive);

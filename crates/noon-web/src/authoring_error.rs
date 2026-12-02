@@ -6,22 +6,6 @@ use noon::{AuthoringError, ExecutionSessionPublicationError, LiveSessionError};
 use noon_core::{SemanticMutationTransactionError, SemanticSceneOperationError};
 #[cfg(test)]
 use std::error::Error;
-impl From<crate::ClockError> for AuthoringFailure {
-    fn from(error: crate::ClockError) -> Self {
-        // These are the existing presentation-clock guards used by liveEvaluate.
-        // Other browser-control entrypoints are outside this slice.
-        match error {
-            crate::ClockError::InvalidSceneTime(_) => {
-                Self::new("invalid_input", "clock.invalid_scene_time", error)
-            }
-            crate::ClockError::SceneTimeOutsideLoop { .. } => {
-                Self::new("invalid_input", "clock.time_outside_loop", error)
-            }
-            other => Self::unclassified("clock.unclassified", &other),
-        }
-    }
-}
-
 #[cfg(any(target_arch = "wasm32", test))]
 impl From<crate::canonical_authoring_scene::PlayerReturnError> for AuthoringFailure {
     fn from(error: crate::canonical_authoring_scene::PlayerReturnError) -> Self {
