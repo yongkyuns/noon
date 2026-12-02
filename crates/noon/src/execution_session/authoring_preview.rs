@@ -145,7 +145,7 @@ impl Scene {
     ) -> Result<(), AuthoringError> {
         if !supported_timing(timing) {
             return Err(AuthoringError::InvalidAnimationDeclaration(
-                "authoring preview uses finite nonnegative timing and a linear or smooth rate",
+                "authoring preview requires finite nonnegative start time, positive duration, and linear, smooth, or sine easing",
             ));
         }
         let Some(session) = self.running_execution() else {

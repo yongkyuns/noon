@@ -254,6 +254,17 @@ impl SceneEditReceipt {
         })
     }
 
+    /// Member this edit left detached and eligible for release once its history is pruned.
+    /// Use [`Scene::release_detached_member`] to validate its current ownership.
+    pub fn detached_member(&self) -> Option<SemanticNodeId> {
+        match &self.after {
+            EditValue::Member(MemberPosition::Detached) | EditValue::Group(_, false) => {
+                Some(self.node)
+            }
+            _ => None,
+        }
+    }
+
     /// Apply this receipt's inverse through the ordinary scene transaction.
     /// A failed inverse leaves the receipt reusable.
     pub fn reverse(&self, scene: &mut Scene) -> Result<Self, SceneEditError> {
@@ -1278,6 +1289,10 @@ mod tests {
                 .unwrap();
             assert!(scene.release_detached_member((&curve).into()).is_err());
             let undo = scene.detach_root_member((&curve).into()).unwrap().unwrap();
+            assert_eq!(undo.detached_member(), Some(curve.node_id()));
+            let redo = undo.reverse(scene).unwrap();
+            assert_eq!(redo.detached_member(), None);
+            let undo = redo.reverse(scene).unwrap();
             scene.release_detached_member((&curve).into()).unwrap();
             assert_eq!(undo.reverse(scene), Err(SceneEditError::Stale));
             let store = scene.integration_store().borrow();
