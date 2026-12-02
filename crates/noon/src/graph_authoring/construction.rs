@@ -399,6 +399,122 @@ pub(super) fn arrow_options(
     Ok(arrow)
 }
 
+/// Identify a constructor-owned edge that can be rebuilt from anchors alone.
+#[cfg(feature = "authoring-files")]
+pub(crate) fn portable_anchored_edge(
+    store: &noon_core::SemanticStore,
+    binding: noon_core::SemanticGraphEdgeBinding,
+) -> Option<ConnectionKind> {
+    use noon_core::{SemanticGraphEdgeDependency, StoredGeometry};
+
+    let leaf = |id| {
+        let node = store.node(id)?;
+        (node.parents() == [binding.family()]
+            && node.member_count() == 0
+            && node.effect_ids().is_empty()
+            && node.host_updaters().is_empty()
+            && node.scoped_signals().is_empty()
+            && !node.has_scoped_audio_clips()
+            && !node.updating_suspended()
+            && store.authored_name(id).is_none()
+            && node.source_identity().is_none())
+        .then_some(node.semantic_object_state()?)
+    };
+    let shaft = leaf(binding.line())?;
+    let StoredGeometry::Line { start, end } = shaft.content.geometry()? else {
+        return None;
+    };
+    if start == end {
+        return None;
+    }
+    let family = store.node(binding.family())?;
+    let mut scratch = noon_core::SemanticStore::new();
+    let point = |p: noon_core::Vec2| (f64::from(p.x), f64::from(p.y));
+    let options = GraphOptions {
+        directed_edge_buff: Some(0.0),
+        ..GraphOptions::default()
+    };
+    match binding.dependency() {
+        SemanticGraphEdgeDependency::Line => {
+            let expected = line_options(point(start), point(end), &options)
+                .ok()?
+                .into_state(&mut scratch)
+                .ok()?;
+            (family.members_iter().eq([binding.line()])
+                && shaft.matches_authored_state_of(&expected))
+            .then_some(ConnectionKind::Line)
+        }
+        SemanticGraphEdgeDependency::Arrow {
+            end_tip,
+            start_tip: None,
+            policy,
+        } => {
+            let tip = leaf(end_tip)?;
+            let handle = tip.content.geometry()?.resource_handle()?;
+            let noon_core::GeometryResource::VectorPath(path) =
+                store.geometry_resources().get(handle)?
+            else {
+                return None;
+            };
+            let noon_core::PathCommand::MoveTo { to: apex } = *path.commands().first()? else {
+                return None;
+            };
+            let mut expected = arrow_options(point(start), point(apex), &options)
+                .ok()?
+                .prepare(&mut scratch)
+                .ok()?;
+            let expected_tip = crate::arrow_authoring::tip_state(
+                &expected,
+                handle,
+                noon_core::SemanticObjectRole::ArrowEndTip,
+            );
+            expected.shaft.content = shaft.content;
+            // The original constructor capped the width before lowering its
+            // basis to f32. Allow that rounding when checking the stored style.
+            if (expected.shaft.style.stroke_width - shaft.style.stroke_width).abs() > 1e-7 {
+                return None;
+            }
+            expected.shaft.style.stroke_width = shaft.style.stroke_width;
+            (family.members_iter().eq([binding.line(), end_tip])
+                && policy == expected.endpoint_policy
+                && shaft.matches_authored_state_of(&expected.shaft)
+                && tip.matches_authored_state_of(&expected_tip)
+                && same_tip_basis(path, &expected.end_tip))
+            .then_some(ConnectionKind::Arrow)
+        }
+        SemanticGraphEdgeDependency::Arrow { .. } => None,
+    }
+}
+
+#[cfg(feature = "authoring-files")]
+fn same_tip_basis(path: &VectorPath, expected: &VectorPath) -> bool {
+    use noon_core::PathCommand;
+
+    let basis = |path: &VectorPath| {
+        let [PathCommand::MoveTo { to: apex }, PathCommand::LineTo { to: first }, PathCommand::LineTo { to: second }, PathCommand::Close] =
+            path.commands()
+        else {
+            return None;
+        };
+        if path.manim_points().is_some() || path.morph_target().is_some() {
+            return None;
+        }
+        let edge = *second - *first;
+        let axis = (*apex - *first) - edge * 0.5;
+        let length_squared = axis.x * axis.x + axis.y * axis.y;
+        if length_squared <= 0.0 {
+            return None;
+        }
+        Some((
+            (axis.x * edge.x + axis.y * edge.y) / length_squared,
+            (axis.x * edge.y - axis.y * edge.x) / length_squared,
+        ))
+    };
+    basis(path)
+        .zip(basis(expected))
+        .is_some_and(|(a, b)| (a.0 - b.0).abs() <= 1e-4 && (a.1 - b.1).abs() <= 1e-4)
+}
+
 impl Scene {
     /// Construct a detached family containing a line or arrow and two
     /// existing endpoint objects. Adding the family enrolls the relationship.

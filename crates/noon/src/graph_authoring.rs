@@ -17,6 +17,8 @@ use crate::{
     ManimArrow, Mobject, MobjectFamily, Scene,
 };
 use construction::build_graph;
+#[cfg(feature = "authoring-files")]
+pub(crate) use construction::portable_anchored_edge;
 pub use mutation::{GraphLayout, GraphLayoutOptions, GraphMutationResult};
 use noon_core::{Color, SemanticGraphDeclaration, SemanticNodeId, SemanticStoreError, WHITE};
 use std::{cell::Ref, collections::HashMap, hash::Hash};
