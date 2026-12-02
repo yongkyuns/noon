@@ -393,63 +393,110 @@ impl Editor {
             return;
         };
         let action = if endpoint.is_some() { "Move" } else { "Reveal" };
-        ui.label(format!("{action} · {:.2} s", timing.start_time));
-        ui.horizontal(|ui| {
-            let name = ui.label("Duration (s)");
-            let id = ui.scope_id().with("duration");
-            let mut text = ui
-                .ctx()
-                .data_mut(|data| data.get_temp::<String>(id))
-                .unwrap_or_else(|| timing.duration.to_string());
-            let field = ui
-                .add(
-                    egui::TextEdit::singleline(&mut text)
-                        .id(id)
-                        .desired_width(42.0),
-                )
-                .labelled_by(name.id);
-            if field.lost_focus() {
-                ui.ctx().data_mut(|data| data.remove::<String>(id));
-                match text.parse::<f64>() {
-                    Ok(duration) => self.update_track(&track, TrackTiming { duration, ..timing }),
-                    Err(_) => self.status = "Enter a duration in seconds.".to_owned(),
-                }
-            } else if field.changed() {
-                ui.ctx().data_mut(|data| data.insert_temp(id, text));
-            }
-        });
-        const EASING: [(RateFunction, &str); 5] = [
-            (RateFunction::Linear, "Linear"),
-            (RateFunction::Smooth, "Smooth"),
-            (RateFunction::EaseInSine, "Sine in"),
-            (RateFunction::EaseOutSine, "Sine out"),
-            (RateFunction::EaseInOutSine, "Sine in/out"),
-        ];
-        if let Some((_, name)) = EASING.iter().find(|(rate, _)| *rate == timing.easing) {
-            let label = ui.label("Rate function");
-            egui::ComboBox::from_id_salt("easing")
-                .selected_text(*name)
-                .show_ui(ui, |ui| {
-                    for (easing, name) in EASING {
-                        if ui.selectable_label(easing == timing.easing, name).clicked() {
-                            ui.close();
-                            self.update_track(&track, TrackTiming { easing, ..timing });
+        let remove = ui
+            .horizontal(|ui| {
+                ui.strong(action);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let response = ui.add(theme::icon(theme::DELETE));
+                    theme::describe(response, &format!("Remove {action}"), None).clicked()
+                })
+                .inner
+            })
+            .inner;
+        let mut updated = timing;
+        egui::Grid::new("action timing")
+            .num_columns(2)
+            .spacing(egui::vec2(12.0, 7.0))
+            .show(ui, |ui| {
+                for (label, value) in [
+                    ("Start", &mut updated.start_time),
+                    ("Duration", &mut updated.duration),
+                ] {
+                    match time_field(ui, action, label, *value) {
+                        Ok(Some(seconds)) => *value = seconds,
+                        Ok(None) => {}
+                        Err(_) => {
+                            self.status =
+                                format!("Enter {action} {} in seconds.", label.to_lowercase())
                         }
                     }
-                })
-                .response
-                .labelled_by(label.id);
+                    ui.end_row();
+                }
+                const EASING: [(RateFunction, &str); 5] = [
+                    (RateFunction::Linear, "Linear"),
+                    (RateFunction::Smooth, "Smooth"),
+                    (RateFunction::EaseInSine, "Sine in"),
+                    (RateFunction::EaseOutSine, "Sine out"),
+                    (RateFunction::EaseInOutSine, "Sine in/out"),
+                ];
+                if let Some((_, name)) = EASING.iter().find(|(rate, _)| *rate == timing.easing) {
+                    let label = ui.label("Timing curve");
+                    let response = egui::ComboBox::from_id_salt("easing")
+                        .width(98.0)
+                        .selected_text(*name)
+                        .show_ui(ui, |ui| {
+                            for (easing, name) in EASING {
+                                if ui.selectable_label(easing == timing.easing, name).clicked() {
+                                    ui.close();
+                                    updated.easing = easing;
+                                }
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id);
+                    ui.ctx().accesskit_node_builder(response.id, |node| {
+                        node.set_label(format!("{action} easing"))
+                    });
+                    ui.end_row();
+                }
+            });
+        if updated != timing {
+            let result = self.document.edit_animation(&track, updated, None);
+            self.animation_result(result);
         }
-        if endpoint.is_some() && ui.button("Change destination").clicked() {
+        if remove {
+            let result = self.document.remove_animation(&track);
+            self.animation_result(result);
+        } else if endpoint.is_some() && ui.button("Change destination").clicked() {
             self.start_endpoint(Endpoint::Existing(track));
         }
         ui.separator();
     }
+}
 
-    fn update_track(&mut self, track: &DeclaredAnimation, timing: TrackTiming) {
-        let result = self.document.edit_animation(track, timing, None);
-        self.animation_result(result);
+fn time_field(
+    ui: &mut egui::Ui,
+    action: &str,
+    label: &str,
+    seconds: f64,
+) -> Result<Option<f64>, std::num::ParseFloatError> {
+    let name = ui.label(format!("{label} (s)"));
+    let id = ui.scope_id().with(label);
+    let mut text = ui
+        .data_mut(|data| data.get_temp::<String>(id))
+        .unwrap_or_else(|| seconds.to_string());
+    let cancelled = ui.memory(|memory| memory.has_focus(id))
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let edit = egui::TextEdit::singleline(&mut text)
+        .id(id)
+        .desired_width(98.0);
+    let mut filter = edit.get_event_filter();
+    filter.escape = true;
+    let field = ui.add(edit.event_filter(filter)).labelled_by(name.id);
+    ui.ctx().accesskit_node_builder(field.id, |node| {
+        node.set_label(format!("{action} {} (s)", label.to_lowercase()))
+    });
+    if cancelled {
+        field.surrender_focus();
+        ui.data_mut(|data| data.remove::<String>(id));
+        ui.ctx().request_repaint();
+    } else if field.lost_focus() {
+        ui.data_mut(|data| data.remove::<String>(id));
+        return text.trim().parse().map(Some);
+    } else if field.changed() {
+        ui.data_mut(|data| data.insert_temp(id, text));
     }
+    Ok(None)
 }
 
 fn host_timestamp(ctx: &egui::Context) -> f64 {

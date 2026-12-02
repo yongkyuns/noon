@@ -97,6 +97,7 @@ pub enum EditKind {
     Delete,
     Animate,
     EditAnimation,
+    RemoveAnimation,
 }
 
 impl EditKind {
@@ -117,6 +118,7 @@ impl EditKind {
             Self::Delete => "delete object",
             Self::Animate => "add animation",
             Self::EditAnimation => "edit animation",
+            Self::RemoveAnimation => "remove animation",
         }
     }
 
@@ -516,6 +518,14 @@ impl Document {
             .scene_mut()
             .edit_planar_track(animation, timing, endpoint)?;
         Ok(self.record_edit(EditKind::EditAnimation, receipt))
+    }
+
+    pub fn remove_animation(
+        &mut self,
+        animation: &DeclaredAnimation,
+    ) -> Result<bool, SceneEditError> {
+        let receipt = self.execution.scene_mut().detach_planar_track(animation)?;
+        Ok(self.record_edit(EditKind::RemoveAnimation, receipt))
     }
 
     pub fn record_edit(&mut self, kind: EditKind, receipt: Option<SceneEditReceipt>) -> bool {
