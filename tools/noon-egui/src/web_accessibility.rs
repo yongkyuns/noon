@@ -1,0 +1,345 @@
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+use eframe::egui::{
+    self,
+    accesskit::{Action, ActionRequest, NodeId, Role, Toggled, TreeId, TreeUpdate},
+};
+use wasm_bindgen::prelude::*;
+use web_sys::{Document, Event, HtmlButtonElement, HtmlCanvasElement, HtmlElement, KeyboardEvent};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Control {
+    id: NodeId,
+    name: String,
+    shortcut: Option<String>,
+    description: Option<String>,
+    checked: Option<Toggled>,
+    role: Role,
+    disabled: bool,
+}
+
+impl Control {
+    fn action(&self) -> Action {
+        if self.role == Role::TextInput {
+            Action::Focus
+        } else {
+            Action::Click
+        }
+    }
+
+    fn publish(&self, button: &HtmlButtonElement) -> Result<(), JsValue> {
+        button.set_text_content(Some(&self.name));
+        button.set_disabled(self.disabled);
+        let role = match self.role {
+            Role::CheckBox => Some("checkbox"),
+            Role::RadioButton => Some("radio"),
+            _ => None,
+        };
+        set_attribute(button, "role", role)?;
+        let checked = self.checked.map(|checked| match checked {
+            Toggled::True => "true",
+            Toggled::False => "false",
+            Toggled::Mixed => "mixed",
+        });
+        set_attribute(button, "aria-checked", role.and(checked))?;
+        set_attribute(
+            button,
+            "aria-pressed",
+            if role.is_none() { checked } else { None },
+        )?;
+        set_attribute(button, "aria-keyshortcuts", self.shortcut.as_deref())?;
+        set_attribute(button, "aria-description", self.description.as_deref())?;
+        set_attribute(
+            button,
+            "data-edit",
+            (self.action() == Action::Focus).then_some(""),
+        )?;
+        Ok(())
+    }
+}
+
+fn set_attribute(
+    element: &HtmlButtonElement,
+    name: &str,
+    value: Option<&str>,
+) -> Result<(), JsValue> {
+    if let Some(value) = value {
+        element.set_attribute(name, value)
+    } else {
+        element.remove_attribute(name)
+    }
+}
+
+fn controls(update: &TreeUpdate) -> Vec<Control> {
+    let Some(tree) = &update.tree else {
+        return vec![];
+    };
+    let nodes: HashMap<_, _> = update.nodes.iter().map(|(id, node)| (*id, node)).collect();
+    let mut pending = vec![tree.root];
+    let mut result = vec![];
+    while let Some(id) = pending.pop() {
+        let Some(node) = nodes.get(&id).filter(|node| !node.is_hidden()) else {
+            continue;
+        };
+        pending.extend(node.children().iter().rev().copied());
+        // Labels remain available through labelled_by without becoming tab stops.
+        let actionable = match node.role() {
+            Role::Button | Role::CheckBox | Role::ComboBox | Role::RadioButton => {
+                node.supports_action(Action::Click)
+            }
+            Role::TextInput => !node.is_read_only() && node.supports_action(Action::Focus),
+            _ => false,
+        };
+        if !actionable {
+            continue;
+        }
+        let label = node
+            .label()
+            .or_else(|| {
+                node.labelled_by()
+                    .iter()
+                    .find_map(|label| nodes.get(label).and_then(|node| node.value()))
+            })
+            .or_else(|| node.placeholder())
+            .or_else(|| node.value());
+        let Some(name) = label.filter(|label| !label.is_empty()) else {
+            continue;
+        };
+        result.push(Control {
+            id,
+            name: if node.role() == Role::TextInput {
+                format!("Edit {name}")
+            } else {
+                name.to_owned()
+            },
+            shortcut: node.keyboard_shortcut().map(str::to_owned),
+            description: if matches!(node.role(), Role::TextInput | Role::ComboBox) {
+                node.value().map(str::to_owned)
+            } else {
+                None
+            },
+            checked: node.toggled(),
+            role: node.role(),
+            disabled: node.is_disabled(),
+        });
+    }
+    result
+}
+
+const INPUT_EVENTS: [&str; 4] = ["focusin", "click", "keydown", "keyup"];
+
+fn action_request(id: NodeId, action: Action) -> egui::Event {
+    egui::Event::AccessKitActionRequest(ActionRequest {
+        action,
+        target_tree: TreeId::ROOT,
+        target_node: id,
+        data: None,
+    })
+}
+
+fn focus_controls(region: &HtmlElement, from: Option<&HtmlButtonElement>, key: &KeyboardEvent) {
+    if key.key() != "Tab" || key.alt_key() || key.ctrl_key() || key.meta_key() {
+        return;
+    }
+    let reverse = key.shift_key();
+    let mut next = match (from, reverse) {
+        (Some(button), true) => button.previous_element_sibling(),
+        (Some(button), false) => button.next_element_sibling(),
+        (None, true) => region.last_element_child(),
+        (None, false) => region.first_element_child(),
+    };
+    while let Some(element) = next {
+        if let Some(button) = element.dyn_ref::<HtmlButtonElement>() {
+            if !button.disabled() && button.focus().is_ok() {
+                key.prevent_default();
+                key.stop_propagation();
+                return;
+            }
+        }
+        next = if reverse {
+            element.previous_element_sibling()
+        } else {
+            element.next_element_sibling()
+        };
+    }
+}
+
+pub(crate) struct CanvasAccessibility {
+    canvas: HtmlCanvasElement,
+    document: Document,
+    region: HtmlElement,
+    rendered: Vec<(Control, HtmlButtonElement)>,
+    events: Rc<RefCell<Vec<egui::Event>>>,
+    listener: Closure<dyn Fn(Event)>,
+}
+
+impl CanvasAccessibility {
+    pub(crate) fn new(canvas: HtmlCanvasElement, ctx: egui::Context) -> Result<Self, JsValue> {
+        let document = canvas
+            .owner_document()
+            .ok_or("Sketch canvas has no owner document")?;
+        // Canvas fallback children are exposed to assistive technology while
+        // the same editor continues to paint the visible controls on the canvas.
+        let region: HtmlElement = document.create_element("div")?.dyn_into()?;
+        region.set_attribute("role", "group")?;
+        region.set_attribute("aria-label", "Noon Sketch controls")?;
+        canvas.append_child(&region)?;
+
+        ctx.enable_accesskit();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let listener = {
+            let canvas = canvas.clone();
+            let region = region.clone();
+            let events = events.clone();
+            Closure::<dyn Fn(Event)>::new(move |event: Event| {
+                let Some(target) = event.target() else {
+                    return;
+                };
+                if target.dyn_ref::<HtmlCanvasElement>() == Some(&canvas) {
+                    if event.type_() == "keydown" {
+                        if let Some(key) = event.dyn_ref::<KeyboardEvent>() {
+                            focus_controls(&region, None, key);
+                        }
+                    }
+                    return;
+                }
+                let Some(button) = target.dyn_ref::<HtmlButtonElement>() else {
+                    return;
+                };
+                let Some(id) = button
+                    .get_attribute("data-node")
+                    .and_then(|id| id.parse::<u64>().ok())
+                else {
+                    return;
+                };
+                let input = match event.type_().as_str() {
+                    "focusin" => action_request(NodeId(id), Action::Focus),
+                    "click" if button.has_attribute("data-edit") => {
+                        // Give the existing eframe text agent browser focus
+                        // for typing, composition and clipboard input.
+                        let _ = canvas.focus();
+                        action_request(NodeId(id), Action::Focus)
+                    }
+                    "click" => action_request(NodeId(id), Action::Click),
+                    kind => {
+                        let Some(key) = event.dyn_ref::<KeyboardEvent>() else {
+                            return;
+                        };
+                        if key.key() == "Tab" && kind == "keydown" {
+                            focus_controls(&region, Some(button), key);
+                        }
+                        if key.key() != "Escape"
+                            || key.alt_key()
+                            || key.ctrl_key()
+                            || key.meta_key()
+                            || key.shift_key()
+                        {
+                            return;
+                        }
+                        event.prevent_default();
+                        event.stop_propagation();
+                        egui::Event::Key {
+                            key: egui::Key::Escape,
+                            physical_key: Some(egui::Key::Escape),
+                            pressed: kind == "keydown",
+                            repeat: key.repeat(),
+                            modifiers: egui::Modifiers::NONE,
+                        }
+                    }
+                };
+                events.borrow_mut().push(input);
+                ctx.request_repaint();
+            })
+        };
+        for event in INPUT_EVENTS {
+            canvas.add_event_listener_with_callback_and_bool(
+                event,
+                listener.as_ref().unchecked_ref(),
+                true,
+            )?;
+        }
+        Ok(Self {
+            canvas,
+            document,
+            region,
+            rendered: Vec::new(),
+            events,
+            listener,
+        })
+    }
+
+    fn active_button(&self) -> Option<HtmlButtonElement> {
+        self.document
+            .active_element()
+            .filter(|element| self.region.contains(Some(element)))
+            .and_then(|element| element.dyn_into().ok())
+    }
+
+    pub(crate) fn receive(&self, input: &mut egui::RawInput) {
+        input.focused |= self.active_button().is_some();
+        input.events.append(&mut self.events.borrow_mut());
+    }
+
+    pub(crate) fn update(&mut self, update: &TreeUpdate) -> Result<(), JsValue> {
+        // egui supplies a complete snapshot on each pass. Stay out of the DOM
+        // when pointer movement leaves the named controls unchanged.
+        let next = controls(update);
+        if self.rendered.iter().map(|(control, _)| control).eq(&next) {
+            return Ok(());
+        }
+        let focused = self.active_button();
+        let mut previous: HashMap<_, _> = self
+            .rendered
+            .drain(..)
+            .map(|(control, button)| (control.id, (control, button)))
+            .collect();
+        let mut sibling = self.region.first_element_child();
+        for control in next {
+            let button = if let Some((old, button)) = previous.remove(&control.id) {
+                if old != control {
+                    control.publish(&button)?;
+                }
+                button
+            } else {
+                let button: HtmlButtonElement =
+                    self.document.create_element("button")?.dyn_into()?;
+                button.set_type("button");
+                button.set_attribute("data-node", &control.id.0.to_string())?;
+                control.publish(&button)?;
+                button
+            };
+            if sibling.as_ref() != Some(button.as_ref()) {
+                self.region
+                    .insert_before(&button, sibling.as_ref().map(AsRef::as_ref))?;
+            }
+            sibling = button.next_element_sibling();
+            self.rendered.push((control, button));
+        }
+        for (_, button) in previous.into_values() {
+            button.remove();
+        }
+        if let Some(focused) = focused {
+            if self.region.contains(Some(&focused)) && !focused.disabled() {
+                if self.active_button().as_ref() != Some(&focused) {
+                    focused.focus()?;
+                }
+            } else {
+                self.canvas.focus()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for CanvasAccessibility {
+    fn drop(&mut self) {
+        for event in INPUT_EVENTS {
+            let _ = self.canvas.remove_event_listener_with_callback_and_bool(
+                event,
+                self.listener.as_ref().unchecked_ref(),
+                true,
+            );
+        }
+        self.region.remove();
+    }
+}
