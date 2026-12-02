@@ -2,7 +2,7 @@ use std::error::Error;
 
 use eframe::{egui, egui_wgpu, wgpu};
 use noon::integration::{NativePointerInputToken, PointerFillOutcome, PointerFrameSnapshot};
-use noon::SpatialInspectionMotion;
+use noon::{PlanarPickCache, PlanarPickFrame, SpatialInspectionMotion};
 use noon_core::{
     NativeInputModifiers, NativePointerCancellation, NativePointerId, NativePointerInput,
     NativePointerInputKind, NativePointerPosition, SemanticNodeId, Vec2,
@@ -11,9 +11,14 @@ use noon_render_wgpu::{
     text::TextDeviceMetrics, Camera2D, GpuRenderer, RetainedFramePreparer, RetainedTextGpuState,
 };
 
-use crate::document::{is_shape_pick_target, Document, EditKind};
+use crate::document::{is_canvas_editable, is_shape_pick_target, Document, EditKind};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+struct DisplayedCanvas {
+    pointer: PointerFrameSnapshot,
+    pick: Option<PlanarPickFrame>,
+}
 
 pub struct Canvas {
     gpu: egui_wgpu::RenderState,
@@ -21,7 +26,8 @@ pub struct Canvas {
     preparer: RetainedFramePreparer,
     text: RetainedTextGpuState,
     target: Option<(wgpu::Texture, egui::TextureId)>,
-    displayed: Option<PointerFrameSnapshot>,
+    displayed: Option<DisplayedCanvas>,
+    picker: PlanarPickCache,
     surface: Option<(egui::Rect, f32)>,
     sequence: u64,
     rendered_fill: egui::Color32,
@@ -38,6 +44,7 @@ impl Canvas {
             preparer: RetainedFramePreparer::new(),
             target: None,
             displayed: None,
+            picker: PlanarPickCache::default(),
             surface: None,
             sequence: 0,
             rendered_fill: egui::Color32::TRANSPARENT,
@@ -60,6 +67,7 @@ impl Canvas {
             [size.x, size.y].map(|dimension| (dimension * scale).round().max(1.0) as u32);
         let logical = Vec2::new(size.x, size.y);
         let session = document.execution.session_mut();
+        let picking = !session.authoring_preview_active();
         let resize = self
             .target
             .as_ref()
@@ -69,18 +77,19 @@ impl Canvas {
         let revision = self
             .displayed
             .as_ref()
-            .map_or(0, |frame| frame.view().revision());
+            .map_or(0, |frame| frame.pointer.view().revision());
         let view =
             session.inspection_pointer_view(revision + u64::from(surface_changed), logical)?;
         let view_changed = self.displayed.as_ref().is_none_or(|frame| {
-            frame.view() != view
-                || frame.inspection_revision() != session.inspection_view_revision()
+            frame.pointer.view() != view
+                || frame.pointer.inspection_revision() != session.inspection_view_revision()
         });
         if let (Some((_, id)), Some(frame)) = (&self.target, &self.displayed) {
             if !resize
                 && !view_changed
                 && self.rendered_fill == fill
-                && frame.publication() == session.publication_context()
+                && frame.pick.is_some() == picking
+                && frame.pointer.publication() == session.publication_context()
             {
                 return Ok(*id);
             }
@@ -151,9 +160,21 @@ impl Canvas {
             },
             None,
         )?;
+        let pick = picking.then(|| {
+            let snapshot = self
+                .displayed
+                .as_ref()
+                .is_none_or(|frame| frame.pick.is_none());
+            let world_units_per_pixel = f64::from(camera.height) / f64::from(logical.y);
+            self.picker
+                .capture(&publication, snapshot, world_units_per_pixel)
+        });
         queue.submit([encoder.finish()]);
         self.rendered_fill = fill;
-        self.displayed = Some(mapping);
+        self.displayed = Some(DisplayedCanvas {
+            pointer: mapping,
+            pick,
+        });
         self.surface = Some(surface);
         Ok(*id)
     }
@@ -164,6 +185,7 @@ impl Canvas {
 
     pub fn reset_document(&mut self) {
         self.displayed = None;
+        self.picker = PlanarPickCache::default();
         self.preparer = RetainedFramePreparer::new();
         self.renderer.reset_retained_source_state(&self.gpu.device);
         self.text
@@ -174,7 +196,7 @@ impl Canvas {
     fn pointer_position(&self, position: egui::Pos2) -> Option<NativePointerPosition> {
         let frame = self.displayed.as_ref()?;
         let local = position - self.surface?.0.min;
-        frame.position(Vec2::new(local.x, local.y)).ok()
+        frame.pointer.position(Vec2::new(local.x, local.y)).ok()
     }
 
     pub fn point(&self, position: egui::Pos2) -> Option<Vec2> {
@@ -183,7 +205,7 @@ impl Canvas {
 
     pub fn project(&self, rect: egui::Rect, point: Vec2) -> Option<egui::Pos2> {
         let frame = self.displayed.as_ref()?;
-        let camera = frame.view().camera();
+        let camera = frame.pointer.view().camera();
         let scale = rect.height() / camera.height;
         Some(
             rect.center()
@@ -216,7 +238,7 @@ impl Canvas {
         position: egui::Pos2,
         factor: f64,
     ) -> Result<bool, noon::InspectionNavigationError> {
-        let frame = self.displayed.as_ref().expect("canvas is rendered");
+        let frame = &self.displayed.as_ref().expect("canvas is rendered").pointer;
         let local = position - self.surface.expect("canvas is rendered").0.min;
         document.execution.session_mut().zoom_inspection_view(
             frame,
@@ -226,6 +248,25 @@ impl Canvas {
         )
     }
 
+    pub fn pick(
+        &self,
+        document: &Document,
+        point: egui::Pos2,
+    ) -> Result<Option<SemanticNodeId>, Box<dyn Error>> {
+        let frame = self.displayed.as_ref().expect("canvas is rendered");
+        let session = document.execution.session();
+        frame
+            .pointer
+            .validate_current(session, frame.pointer.view())?;
+        let store = document.execution.scene().integration_store().borrow();
+        Ok(self
+            .point(point)
+            .and_then(|point| frame.pick.as_ref()?.pick_object(point))
+            .and_then(|object| session.inspect_scene_object(&frame.pointer, object, &store, None))
+            .map(|target| target.object)
+            .filter(|&target| is_canvas_editable(&store, target)))
+    }
+
     pub fn press(
         &mut self,
         document: &mut Document,
@@ -233,13 +274,19 @@ impl Canvas {
         modifiers: egui::Modifiers,
         drag: bool,
     ) -> Result<Option<SemanticNodeId>, Box<dyn Error>> {
-        let frame = self.displayed.as_ref().expect("canvas is rendered");
+        let selected = self.pick(document, origin)?;
+        let Some(target) = selected.filter(|_| drag) else {
+            return Ok(selected);
+        };
+        let store = document.execution.scene().integration_store().clone();
+        if !is_shape_pick_target(&store.borrow(), target) {
+            return Ok(selected);
+        }
+        let frame = &self.displayed.as_ref().expect("canvas is rendered").pointer;
         let position = self
             .pointer_position(origin)
             .ok_or("Invalid pointer position")?;
-        let store = document.execution.scene().integration_store().clone();
         let session = document.execution.session_mut();
-        frame.validate_current(session, frame.view())?;
         session.configure_native_pointer_input(
             NativePointerId {
                 source: 1,
@@ -264,15 +311,12 @@ impl Canvas {
                 .pick_native_pointer_fill(&token, input, |node| is_shape_pick_target(&store, node))?
                 .outcome()
         };
-        if drag && matches!(hit, PointerFillOutcome::Hit(_)) {
+        if hit == PointerFillOutcome::Hit(target) {
             document
                 .execution
                 .submit_translation_drag_input(&token, input)?;
         }
-        Ok(match hit {
-            PointerFillOutcome::Hit(node) => Some(node),
-            _ => None,
-        })
+        Ok(selected)
     }
 
     pub fn drag(
@@ -282,7 +326,7 @@ impl Canvas {
         modifiers: egui::Modifiers,
         release: bool,
     ) -> Result<bool, Box<dyn Error>> {
-        let frame = self.displayed.as_ref().expect("canvas is rendered");
+        let frame = &self.displayed.as_ref().expect("canvas is rendered").pointer;
         let position = self
             .pointer_position(position)
             .ok_or("Invalid pointer position")?;

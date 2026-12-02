@@ -746,7 +746,15 @@ async function labelsSmoke() {
   };
   const command = process.platform === "darwin" ? "Meta" : "Control";
   try {
-    const blank = await capture(page, clip);
+    const empty = await capture(page, clip);
+    await page.mouse.move(430, 196);
+    await page.mouse.down();
+    await page.mouse.move(610, 286, { steps: 4 });
+    await page.screenshot();
+    await page.mouse.up();
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    const blank = await expectFrame(page, clip, frame => !frame.data.equals(empty.data),
+      "the background card did not render");
     await activate("Text");
     assert.equal(await control("Text").getAttribute("aria-keyshortcuts"), "T");
     await page.mouse.click(520, 255);
@@ -793,10 +801,23 @@ async function labelsSmoke() {
     await (await chooser).setFiles({ name: "label.noon", mimeType: "application/json", buffer: project });
     await activate("Discard changes and open");
     await control("Undo add label").waitFor({ state: "detached" });
-    await activate("View");
-    await activate("Insert / Scene");
-    await activate("Label 1");
-    await activate("Edit label");
+    await page.mouse.click(520, 255);
+    await control("Edit label").waitFor({ state: "attached" });
+    await page.mouse.move(520, 255);
+    await page.mouse.down();
+    await page.mouse.move(592, 330, { steps: 4 });
+    await page.screenshot();
+    await page.mouse.up();
+    await page.screenshot();
+    assert.equal(await control("Undo move object").count(), 0,
+      "dragging over the text moved the card underneath it");
+
+    await page.mouse.dblclick(520, 255);
+    await fieldValue("Café\nStep two");
+    await activate("Cancel label");
+    await field.waitFor({ state: "detached" });
+    await activate("Text");
+    await page.mouse.click(520, 255);
     await fieldValue("Café\nStep two");
     await activate("Cancel label");
     await activate("View");

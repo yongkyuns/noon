@@ -17,7 +17,7 @@ const STROKE: Color = Color::from_hex(0xA9BAFF);
 const FILL_OPACITY: f64 = 0.38;
 const STROKE_WIDTH: f64 = 0.05;
 
-fn is_canvas_editable(store: &SemanticStore, id: SemanticNodeId) -> bool {
+pub fn is_canvas_editable(store: &SemanticStore, id: SemanticNodeId) -> bool {
     store
         .node(id)
         .and_then(|node| node.semantic_object_state())

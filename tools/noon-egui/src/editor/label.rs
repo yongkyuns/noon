@@ -27,6 +27,23 @@ impl Editor {
         self.begin_label(None, anchor, String::new());
     }
 
+    pub(super) fn label_at(&mut self, pointer: egui::Pos2) {
+        match self.canvas.pick(&self.document, pointer) {
+            Ok(target) => {
+                if let Some(object) = target
+                    .and_then(|id| self.document.drawing_object(id))
+                    .filter(is_label)
+                {
+                    self.select(Some(object.clone()));
+                    self.start_label_edit(&object);
+                } else if let Some(anchor) = self.canvas.point(pointer) {
+                    self.start_label(anchor);
+                }
+            }
+            Err(error) => self.status = error.to_string(),
+        }
+    }
+
     pub(super) fn start_label_edit(&mut self, object: &Mobject) {
         let Some(text) = self.document.editable_label(object) else {
             self.status = "This label is not editable in the current view.".to_owned();

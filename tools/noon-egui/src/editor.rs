@@ -1004,7 +1004,7 @@ impl Editor {
         });
     }
 
-    fn select_at(&mut self, pointer: Pos2, modifiers: egui::Modifiers, drag: bool) {
+    fn select_at(&mut self, pointer: Pos2, modifiers: egui::Modifiers, drag: bool) -> bool {
         match self
             .canvas
             .press(&mut self.document, pointer, modifiers, drag)
@@ -1015,14 +1015,18 @@ impl Editor {
                     if let Some(object) = object {
                         self.toggle_group_member(object);
                     }
-                    return;
+                    return true;
                 }
                 self.select(object);
                 if self.document.execution.session().translation_drag_active() {
                     self.gesture = Some(Gesture::Move { previous: pointer });
                 }
+                true
             }
-            Err(error) => self.status = error.to_string(),
+            Err(error) => {
+                self.status = error.to_string();
+                false
+            }
         }
     }
 
@@ -1089,12 +1093,16 @@ impl Editor {
         let Some(gesture) = self.gesture.take() else {
             if !self.preview_open() && !pan_mode && response.clicked_by(primary) {
                 match self.tool {
-                    Tool::Select => self.select_at(pointer, modifiers, false),
-                    Tool::Text => {
-                        if let Some(anchor) = self.canvas.point(pointer) {
-                            self.start_label(anchor);
+                    Tool::Select => {
+                        if self.select_at(pointer, modifiers, false)
+                            && response.double_clicked_by(primary)
+                        {
+                            if let Some(label) = self.selected.clone().filter(label::is_label) {
+                                self.start_label_edit(&label);
+                            }
                         }
                     }
+                    Tool::Text => self.label_at(pointer),
                     _ => {}
                 }
             }
