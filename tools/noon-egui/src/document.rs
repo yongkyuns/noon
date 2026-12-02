@@ -316,6 +316,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn replacing_redo_branch_releases_its_detached_member_and_animation() {
+        let mut document = Document::new().unwrap();
+        let retained = document
+            .add_shape(
+                Shape::Rectangle,
+                Vec2::ZERO,
+                Vec2::new(2.0, 1.0),
+                Color::BLUE,
+                false,
+            )
+            .unwrap()
+            .unwrap();
+        let abandoned = document
+            .add_shape(
+                Shape::Circle,
+                Vec2::ZERO,
+                Vec2::new(1.0, 1.0),
+                Color::BLUE,
+                false,
+            )
+            .unwrap()
+            .unwrap();
+        document
+            .add_animation(
+                &retained,
+                PlanarAnimation::Reveal,
+                TrackTiming::new(0.0, 1.0, noon_core::RateFunction::Linear),
+            )
+            .unwrap();
+        let scene = document.execution.scene();
+        let abandoned_track = scene.planar_tracks(&retained).unwrap()[0].node_id();
+        let store = scene.integration_store().clone();
+        document.step_history(HistoryDirection::Undo).unwrap();
+        document.step_history(HistoryDirection::Undo).unwrap();
+        assert!(store.borrow().node(abandoned.node_id()).is_some());
+        assert!(store.borrow().node(abandoned_track).is_some());
+
+        assert!(document.set_fill(&retained, Color::TEAL).unwrap());
+        assert!(store.borrow().node(abandoned.node_id()).is_none());
+        assert!(store.borrow().node(abandoned_track).is_none());
+        assert_eq!(document.history_kind(HistoryDirection::Redo), None);
+        assert_eq!(
+            document.step_history(HistoryDirection::Undo).unwrap(),
+            Some(EditKind::Fill)
+        );
+        assert_eq!(
+            document.root_objects().unwrap(),
+            std::slice::from_ref(&retained)
+        );
+    }
+
+    #[test]
     fn animation_preview_and_layout_preserve_the_committed_project_and_history() {
         use noon_core::RateFunction;
 
@@ -505,30 +557,6 @@ mod tests {
             .to_authoring_python()
             .unwrap()
             .contains("self.add"));
-    }
-
-    #[test]
-    fn replacing_redo_history_releases_the_abandoned_object() {
-        let mut document = Document::new().unwrap();
-        let abandoned = document
-            .add_rectangle(Vec2::ZERO, Vec2::new(1.0, 1.0), Color::BLUE, false)
-            .unwrap()
-            .unwrap();
-        let store = document.execution.scene().integration_store().clone();
-
-        document.step_history(HistoryDirection::Undo).unwrap();
-        assert!(store.borrow().node(abandoned.node_id()).is_some());
-        assert_eq!(
-            document.history_kind(HistoryDirection::Redo),
-            Some(EditKind::Create)
-        );
-
-        document
-            .add_rectangle(Vec2::ZERO, Vec2::new(2.0, 1.0), Color::TEAL, false)
-            .unwrap()
-            .unwrap();
-        assert!(store.borrow().node(abandoned.node_id()).is_none());
-        assert_eq!(document.history_kind(HistoryDirection::Redo), None);
     }
 
     #[test]
