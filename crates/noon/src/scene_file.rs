@@ -153,19 +153,6 @@ impl FileMember {
                 let family = scene
                     .connect(start, end, a, b, kind)
                     .map_err(SceneFileError::Connection)?;
-                {
-                    let store = scene.integration_store().borrow();
-                    let graph = store
-                        .node(family.node_id())
-                        .and_then(noon_core::SemanticNode::graph_declaration)
-                        .expect("the shared constructor sets the connector declaration");
-                    let (_, edge) = graph.edges().next().expect("the connector owns one edge");
-                    if crate::graph_authoring::portable_anchored_edge(&store, edge) != Some(kind) {
-                        return Err(SceneFileError::Unsupported(
-                            "the file's connection cannot resolve to a nondegenerate edge",
-                        ));
-                    }
-                }
                 restore_family_name(scene, &family, name)?;
                 Ok(RestoredMember::Group(family))
             }
@@ -606,17 +593,6 @@ fn capture_member(
                     "a connection endpoint must be a shape",
                 ));
             };
-            let a = objects[start]
-                .transform
-                .transform_xy(anchors[0].0, anchors[0].1);
-            let b = objects[end]
-                .transform
-                .transform_xy(anchors[1].0, anchors[1].1);
-            if (a.0 as f32, a.1 as f32) == (b.0 as f32, b.1 as f32) {
-                return Err(SceneFileError::Unsupported(
-                    "connection anchors must resolve to distinct points",
-                ));
-            }
             return Ok(FileMember::Connection {
                 endpoints: [start, end],
                 anchors,
@@ -1178,6 +1154,61 @@ mod tests {
         assert!(python.contains(r#"# "Reply card""#));
         assert!(python.contains(r#"# "Diagram""#));
         assert_eq!(reopened.scene().to_authoring_python().unwrap(), python);
+    }
+
+    #[test]
+    fn collapsed_arrow_grows_its_tip_after_reopening() {
+        let mut scene = Scene::new();
+        let left = scene.rectangle(1.0, 1.0).unwrap();
+        let right = scene.rectangle(1.0, 1.0).unwrap();
+        scene.set_translation(&right, 3.0, 0.0).unwrap();
+        let arrow = scene
+            .connect(&left, &right, (0.0, 0.0), (0.0, 0.0), ConnectionKind::Arrow)
+            .unwrap();
+        scene.add_many(&[(&arrow).into()]).unwrap();
+        scene.set_translation(&right, 0.0, 0.0).unwrap();
+        scene
+            .declare_move(
+                &right,
+                (0.0, 0.0),
+                (3.0, 0.0),
+                TrackTiming::new(0.0, 1.0, crate::RateFunction::Linear),
+            )
+            .unwrap();
+        let bytes = scene.encode_authoring_file().unwrap();
+        let mut reopened = Scene::decode_authoring_file(&bytes).unwrap();
+        assert_eq!(reopened.scene().encode_authoring_file().unwrap(), bytes);
+
+        let (tip, movement) = {
+            let scene = reopened.scene();
+            let root = scene.root_member_ids().unwrap()[0];
+            let store = scene.integration_store().borrow();
+            let graph = store.semantic_graph_declaration(root).unwrap().unwrap();
+            let (_, edge) = graph.edges().next().unwrap();
+            let noon_core::SemanticGraphEdgeDependency::Arrow { end_tip, .. } = edge.dependency()
+            else {
+                panic!("expected the saved arrow")
+            };
+            let node = store.animation_declarations().next().unwrap().0;
+            (
+                end_tip,
+                DeclaredAnimation::new(scene.integration_store().clone(), node),
+            )
+        };
+        let tip_id = reopened.session().execution_object_id(tip).unwrap();
+        let index = reopened
+            .session()
+            .frame()
+            .objects
+            .iter()
+            .position(|object| object.id == tip_id)
+            .unwrap();
+        reopened.begin_authoring_preview(&[&movement]).unwrap();
+        let scale =
+            |frame: &noon_runtime::FrameState| frame.render_transforms[index].unwrap().scale.x;
+        assert_eq!(scale(reopened.seek_authoring_preview(0.0).unwrap()), 0.0);
+        assert!(scale(reopened.seek_authoring_preview(1.0).unwrap()) > 0.0);
+        assert_eq!(scale(reopened.seek_authoring_preview(0.0).unwrap()), 0.0);
     }
 
     #[test]

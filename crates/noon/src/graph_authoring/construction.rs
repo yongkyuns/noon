@@ -424,9 +424,6 @@ pub(crate) fn portable_anchored_edge(
     let StoredGeometry::Line { start, end } = shaft.content.geometry()? else {
         return None;
     };
-    if start == end {
-        return None;
-    }
     let family = store.node(binding.family())?;
     let mut scratch = noon_core::SemanticStore::new();
     let point = |p: noon_core::Vec2| (f64::from(p.x), f64::from(p.y));
@@ -573,10 +570,18 @@ impl Scene {
                     .ok_or(GraphAuthoringError::InvalidConnection(
                         "endpoints must have planar transforms",
                     ))?;
-            Ok(pose.transform_xy(checked("anchor x", x)?, checked("anchor y", y)?))
+            let (x, y) = pose.transform_xy(checked("anchor x", x)?, checked("anchor y", y)?);
+            Ok((checked("world anchor x", x)?, checked("world anchor y", y)?))
         };
-        let start_point = initial_point(start, start_anchor)?;
-        let end_point = initial_point(end, end_anchor)?;
+        let mut start_point = initial_point(start, start_anchor)?;
+        let mut end_point = initial_point(end, end_anchor)?;
+        let lowered = |(x, y): (f64, f64)| (x as f32, y as f32);
+        if kind == ConnectionKind::Arrow && lowered(start_point) == lowered(end_point) {
+            // The runtime fits the source tip to effective anchors. Keep a
+            // usable tip basis when the anchors coincide in Layout.
+            start_point = (0.0, 0.0);
+            end_point = (1.0, 0.0);
+        }
         let options = GraphOptions {
             directed_edge_buff: Some(0.0),
             ..GraphOptions::default()
