@@ -156,9 +156,11 @@ try {
       "    def construct(self):",
       '        label = Text("A moving label", font_size=54)',
       '        anchor = Text("Anchor", font_size=26, color=YELLOW).move_to((5.7, 0, 0))',
+      '        cover = Rectangle(width=2, height=0.85, stroke_width=0).set_fill(BLUE, opacity=1).move_to((-4.6, 0, 0))',
       "        self.add(anchor)",
-      "        self.add(label)",
-      "        self.play(label.animate.shift(12 * RIGHT), run_time=2, rate_func=linear)",
+      "        self.add(label, cover)",
+      "        self.play(label.animate.shift(12 * RIGHT), cover.animate.shift(10.3 * RIGHT), run_time=2, rate_func=linear)",
+      "        self.wait(0.2)",
     ].join("\n");
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
   });
@@ -195,12 +197,11 @@ try {
 
   const anchorLine = inspector.getByRole("button", { name: "Line 5", exact: true });
   const smallText = inspector.getByText(/CSS px in this preview\. May be hard to read/);
-  async function selectAnchor() {
+  async function selectAt(x) {
     const current = await inspectTarget.boundingBox();
-    await inspectTarget.click({ position: { x: current.width * 0.9, y: current.height / 2 } });
-    await anchorLine.waitFor();
+    await inspectTarget.click({ position: { x: current.width * x, y: current.height / 2 } });
   }
-  await selectAnchor();
+  await selectAt(0.9);
   await smallText.waitFor();
   await page.screenshot({ path: path.join(output, "small-text.png") });
   const viewRevision = await page.evaluate(async () =>
@@ -209,11 +210,31 @@ try {
   await page.waitForFunction(async revision => document.fullscreenElement === document.querySelector(".preview-pane") &&
     (await window.__noonExampleGallery.executionState()).presentationReceipt?.viewRevision > revision, viewRevision);
   await smallText.waitFor({ state: "hidden" });
-  await selectAnchor();
+  await selectAt(0.9);
+  await anchorLine.waitFor();
   assert.equal(await smallText.count(), 0);
   await page.screenshot({ path: path.join(output, "small-text-fullscreen.png") });
-  assert.deepEqual(errors, []);
   console.log("The same paused label was flagged in the smaller preview and passed in fullscreen.");
+
+  const coverage = inspector.locator("dd").filter({ hasText: /covers the visible bounds|may cover part/ });
+  await seek(1.8);
+  await selectAt(0.93);
+  await anchorLine.waitFor();
+  await coverage.getByRole("button", { name: "Line 6", exact: true }).waitFor();
+  assert.match(await coverage.innerText(), /may cover part of this label/);
+  await page.screenshot({ path: path.join(output, "text-partly-covered.png") });
+  await seek(2.1);
+  await selectAt(0.9);
+  await coverage.getByRole("button", { name: "Line 5", exact: true }).waitFor();
+  assert.match(await coverage.innerText(), /covers the visible bounds of a label/);
+  await page.screenshot({ path: path.join(output, "text-fully-covered.png") });
+  await seek(0);
+  await coverage.waitFor({ state: "hidden" });
+  await selectAt(0.9);
+  await anchorLine.waitFor();
+  assert.equal(await coverage.count(), 0);
+  assert.deepEqual(errors, []);
+  console.log("The inspector linked the foreground cover and the hidden label, then cleared the warning after scrubbing back.");
 } finally {
   await browser?.close();
   await server.close();

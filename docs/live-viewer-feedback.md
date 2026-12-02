@@ -42,6 +42,11 @@ inside the frame and links to its source when available. The inspector searches
 a bounded set of nearby objects. Check the picture to see whether the overlap
 affects readability or is intentional.
 
+**Text coverage** checks text against the fill of a solid, opaque, unrotated
+rectangle drawn in front of it. Select the uncovered part of a label or select
+the rectangle to find a fully hidden label. The inspector links to the other
+object's source when available. Partial coverage is estimated from bounds.
+
 The panel uses the existing viewer pickers. Planar coverage follows their
 shape and bounds rules. The 3D picker follows filled mesh triangles. An object
 with no recorded Python site can still be inspected.

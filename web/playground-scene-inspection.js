@@ -66,10 +66,16 @@ export function installSceneInspection({ button, panel, target, editor, getConte
     };
     if (data.group) path.append(entry("Group", data.group));
     path.append(entry(data.kind, data.object));
+    const coverage = data.textOcclusion;
+    const subject = coverage?.rectangleSelected ? "This rectangle" : "A foreground rectangle";
+    const label = coverage?.rectangleSelected ? "a label" : "this label";
     const readouts = [
       ["Position", tuple(data.position)],
       ["Bounds", data.bounds ? data.bounds.map(tuple).join(" to ") : "Unavailable"],
       ["Visibility", data.visible ? "Visible" : "Hidden"],
+      ...(coverage ? [["Text coverage", coverage.fullyCovered
+        ? `${subject} covers the visible bounds of ${label}.`
+        : `${subject} may cover part of ${label}.`, coverage.other]] : []),
       ...(Number.isFinite(data.smallTextPx)
         ? [["Text size", `About ${data.smallTextPx.toFixed(1)} CSS px in this preview. May be hard to read.`]]
         : []),

@@ -441,6 +441,11 @@ mod wasm {
                         "smallTextPx": object.small_text_px,
                         "textCrossesFrame": object.text_crosses_frame,
                         "overlappingText": object.overlapping_text.map(|(id, site)| node(id, site)),
+                        "textOcclusion": object.text_occlusion.map(|coverage| serde_json::json!({
+                            "other": node(coverage.other, coverage.source),
+                            "rectangleSelected": coverage.rectangle_selected,
+                            "fullyCovered": coverage.fully_covered,
+                        })),
                         "opacity": object.opacity,
                         "strokeWidth": object.stroke_width,
                         "reveal": object.reveal,
