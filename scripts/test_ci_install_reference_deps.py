@@ -160,10 +160,10 @@ class PlaywrightDependencyInstallTests(unittest.TestCase):
                               "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n")
             for name in ["ci-install-reference-deps.sh", "ci_reference_apt_sources.py"]:
                 content = Path(__file__).with_name(name).read_text()
-                content = content.replace("/etc/apt/sources.list.d/ubuntu.sources", str(source))
-                # The production path has no spaces; quote the fixture path.
                 if name.endswith(".sh"):
-                    content = content.replace(str(source) + " >", shlex.quote(str(source)) + " >")
+                    content = content.replace("/etc/apt/sources.list.d/ubuntu.sources",
+                                              shlex.quote(str(source)) + " --architecture amd64")
+                    content = content.replace(" --select-reachable-mirrors", "")
                     if hang:
                         content = content.replace("--kill-after=15s 780s", "--kill-after=1s 0.5s")
                 (scripts / name).write_text(content)
@@ -352,6 +352,17 @@ class OfficialUbuntuSourcesTests(unittest.TestCase):
         expected = expected.replace("mirror+file:/etc/apt/apt-security-mirrors.txt", "https://security.ubuntu.com/ubuntu/")
         self.assertEqual(result, expected)
         self.assertEqual(self.module.official_sources(result, "amd64"), result)
+
+    def test_mirror_selection_falls_back_only_for_unreachable_endpoints(self):
+        original = self.source()
+        preferred = self.module.official_sources(original, "amd64")
+        archive = "https://archive.ubuntu.com/ubuntu/"
+        security = "https://security.ubuntu.com/ubuntu/"
+        for failed in (None, archive, security):
+            with self.subTest(failed=failed):
+                result = self.module.official_sources(original, "amd64", reachable=lambda uri: uri != failed)
+                expected = preferred.replace(failed, "https://azure.archive.ubuntu.com/ubuntu/") if failed else preferred
+                self.assertEqual(result, expected)
 
     def test_azure_and_duplicate_mirror_uris_use_one_official_endpoint(self):
         source = self.source("http://azure.archive.ubuntu.com/ubuntu/ https://archive.ubuntu.com/ubuntu/")
