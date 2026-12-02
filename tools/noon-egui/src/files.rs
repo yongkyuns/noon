@@ -132,7 +132,7 @@ pub fn save_project(name: &str, bytes: &[u8]) -> Result<Option<String>, String> 
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write_project(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_project(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::{io::Write as _, path::Path};
 
     let parent = path

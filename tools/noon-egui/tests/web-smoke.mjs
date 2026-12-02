@@ -322,6 +322,55 @@ async function accessibilitySmoke() {
   }
 }
 
+async function recoverySmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const clip = { x: 300, y: 240, width: 360, height: 220 };
+  const original = (frame) => pixel(frame, 118, 75);
+  const destination = (frame) => pixel(frame, 292, 92);
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).focus();
+    await page.keyboard.press("Enter");
+  };
+  const recoveryKey = "noon-sketch-recovery";
+  const backup = () => page.evaluate((key) => sessionStorage.getItem(key), recoveryKey);
+  try {
+    const empty = await capture(page, clip);
+    const blank = original(empty);
+    await page.mouse.move(360, 280);
+    await page.mouse.down();
+    await page.mouse.move(535, 388, { steps: 4 });
+    await expectFrame(page, clip, frame => !frame.data.equals(empty.data), "the drawing preview did not paint");
+    await page.mouse.up();
+    const drawing = await expectFrame(page, clip, frame => original(frame) !== blank, "the drawing was never committed");
+    const fill = original(drawing);
+    await page.waitForFunction((key) => sessionStorage.getItem(key), recoveryKey);
+    const committedBackup = await backup();
+
+    await page.mouse.move(440, 330);
+    await page.mouse.down();
+    await page.mouse.move(568, 355, { steps: 4 });
+    await expectFrame(page, clip, frame => destination(frame) === fill, "move did not preview");
+    await page.waitForTimeout(900);
+    assert.equal(await backup(), committedBackup, "an uncommitted preview changed the recovery copy");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+
+    await page.reload();
+    await control("Restore drawing").waitFor({ state: "attached" });
+    await activate("Restore drawing");
+    await expectFrame(page, clip, frame => original(frame) === fill && destination(frame) === blank,
+      "recovery did not reopen the last committed drawing");
+    await activate("Drawing files");
+    const download = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    assert.equal((await download).suggestedFilename(), "recovered.noon");
+    await page.waitForFunction((key) => sessionStorage.getItem(key) === null, recoveryKey);
+  } finally {
+    await page.close();
+  }
+}
+
 try {
   browser = await chromium.launch({
     args: [...browserArgs("webgpu"), "--force-device-scale-factor=2"],
@@ -329,8 +378,9 @@ try {
   await touchSmoke();
   await panelSmoke();
   await accessibilitySmoke();
+  await recoverySmoke();
   assert.deepEqual(browserErrors, []);
-  console.log("Noon Sketch WebGPU touch, navigation, accessibility, history, and project round-trip checks passed.");
+  console.log("Noon Sketch WebGPU touch, navigation, accessibility, history, project round-trip, and recovery checks passed.");
 } finally {
   await browser?.close();
   await server.close();

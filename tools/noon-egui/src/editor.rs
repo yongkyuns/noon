@@ -11,6 +11,7 @@ use crate::{
     canvas::Canvas,
     document::{Document, HistoryDirection},
     files::{pick_project, save_project, save_python, ProjectPicker},
+    recovery::Recovery,
     theme,
 };
 
@@ -64,6 +65,11 @@ enum Gesture {
     },
 }
 
+enum PendingDrawing {
+    Open(Document, String),
+    Recover(Document),
+}
+
 pub(crate) struct Editor {
     document: Document,
     canvas: Canvas,
@@ -81,7 +87,8 @@ pub(crate) struct Editor {
     output: String,
     project_name: String,
     project_picker: Option<ProjectPicker>,
-    replacement: Option<(Document, String)>,
+    replacement: Option<PendingDrawing>,
+    recovery: Recovery,
     status: String,
 }
 
@@ -94,7 +101,7 @@ impl Editor {
             .clone()
             .ok_or("Noon Sketch requires a WGPU device")?;
         theme::configure(&cc.egui_ctx);
-        Ok(Self {
+        let mut editor = Self {
             document: Document::new()?,
             canvas: Canvas::new(gpu),
             tool: Tool::Rectangle,
@@ -112,8 +119,22 @@ impl Editor {
             project_name: "drawing.noon".into(),
             project_picker: None,
             replacement: None,
+            recovery: Recovery::new(),
             status: String::new(),
-        })
+        };
+        match editor
+            .recovery
+            .load()
+            .and_then(|bytes| bytes.as_deref().map(prepare_project).transpose())
+        {
+            Ok(Some(mut project)) => {
+                project.mark_recovered();
+                editor.replacement = Some(PendingDrawing::Recover(project));
+            }
+            Ok(None) => {}
+            Err(error) => editor.status = format!("Could not read the recovery copy. {error}"),
+        }
+        Ok(editor)
     }
 
     fn cancel_gesture(&mut self, reason: NativePointerCancellation) {
@@ -201,21 +222,13 @@ impl Editor {
             return;
         };
         self.project_picker = None;
-        let opened = result.and_then(|result| {
-            result
-                .map(|file| {
-                    let mut document =
-                        Document::open_project(&file.bytes).map_err(|error| error.to_string())?;
-                    document
-                        .refresh_drag_targets()
-                        .map_err(|error| error.to_string())?;
-                    Ok((document, file.name))
-                })
+        let opened = result.and_then(|file| {
+            file.map(|file| prepare_project(&file.bytes).map(|document| (document, file.name)))
                 .transpose()
         });
         match opened {
-            Ok(Some(replacement)) if self.document.is_dirty() => {
-                self.replacement = Some(replacement)
+            Ok(Some((document, name))) if self.document.is_dirty() => {
+                self.replacement = Some(PendingDrawing::Open(document, name))
             }
             Ok(Some((document, name))) => self.replace_document(document, name),
             Ok(None) => {}
@@ -231,7 +244,15 @@ impl Editor {
         self.document = document;
         self.fit_requested = true;
         self.tool = Tool::Select;
-        self.status = format!("Opened {name}.");
+        self.status = if self.document.is_dirty() {
+            "Restored the recovery copy.".to_owned()
+        } else {
+            match self.recovery.clear() {
+                Ok(()) => format!("Opened {name}."),
+                Err(error) => format!("Opened {name}. Could not remove the recovery copy. {error}"),
+            }
+        };
+        self.recovery.follow(&self.document);
         self.project_name = name;
     }
 
@@ -258,27 +279,48 @@ impl Editor {
     }
 
     fn replace_dialog(&mut self, ctx: &egui::Context) {
-        if self.replacement.is_none() {
+        let Some(pending) = &self.replacement else {
             return;
-        }
+        };
+        let recovering = matches!(pending, PendingDrawing::Recover(_));
+        let (heading, message, cancel, accept) = if recovering {
+            (
+                "Recover your drawing?",
+                "Sketch saved a copy of your unsaved edits.",
+                "Discard recovery copy",
+                "Restore drawing",
+            )
+        } else {
+            (
+                "Open another drawing?",
+                "The current drawing has unsaved changes.",
+                "Keep editing",
+                "Discard changes and open",
+            )
+        };
         let dialog = egui::Modal::new(egui::Id::unique("replace drawing")).show(ctx, |ui| {
-            ui.heading("Open another drawing?");
-            ui.label("The current drawing has unsaved changes.");
-            ui.horizontal(|ui| {
-                if ui.button("Keep editing").clicked() {
-                    ui.close();
-                }
-                ui.button("Discard changes and open").clicked()
-            })
-            .inner
+            ui.heading(heading);
+            ui.label(message);
+            ui.horizontal(|ui| (ui.button(cancel).clicked(), ui.button(accept).clicked()))
+                .inner
         });
-        if dialog.inner {
-            if let Some((document, name)) = self.replacement.take() {
-                self.replace_document(document, name);
-                ctx.request_repaint();
+        let (cancelled, accepted) = dialog.inner;
+        if accepted {
+            match self.replacement.take() {
+                Some(PendingDrawing::Open(document, name)) => self.replace_document(document, name),
+                Some(PendingDrawing::Recover(document)) => {
+                    self.replace_document(document, "recovered.noon".to_owned())
+                }
+                None => {}
             }
-        } else if dialog.should_close() {
+            ctx.request_repaint();
+        } else if cancelled || dialog.should_close() {
             self.replacement = None;
+            if recovering && cancelled {
+                if let Err(error) = self.recovery.clear() {
+                    self.status = format!("Could not remove the recovery copy. {error}");
+                }
+            }
         }
     }
 
@@ -912,7 +954,26 @@ impl eframe::App for Editor {
         }
         self.floating_controls(&ctx);
         self.replace_dialog(&ctx);
+        if let Err(error) = self.recovery.tick(&ctx, &self.document) {
+            self.status = format!("Could not update the recovery copy. {error}");
+            ctx.request_repaint();
+        }
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn on_exit(&mut self) {
+        if let Err(error) = self.recovery.flush(&self.document) {
+            eprintln!("Noon Sketch could not save its recovery copy. {error}");
+        }
+    }
+}
+
+fn prepare_project(bytes: &[u8]) -> Result<Document, String> {
+    let mut document = Document::open_project(bytes).map_err(|error| error.to_string())?;
+    document
+        .refresh_drag_targets()
+        .map_err(|error| error.to_string())?;
+    Ok(document)
 }
 
 fn object_kind(object: &Mobject) -> &'static str {

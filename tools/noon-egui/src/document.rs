@@ -49,6 +49,7 @@ pub struct Document {
     history: Vec<HistoryEntry>,
     history_position: usize,
     saved_position: Option<usize>,
+    edit_sequence: u64,
 }
 
 impl Document {
@@ -65,6 +66,7 @@ impl Document {
             history: Vec::new(),
             history_position: 0,
             saved_position: Some(0),
+            edit_sequence: 0,
         }
     }
 
@@ -82,6 +84,14 @@ impl Document {
 
     pub fn mark_saved(&mut self) {
         self.saved_position = Some(self.history_position);
+    }
+
+    pub fn mark_recovered(&mut self) {
+        self.saved_position = None;
+    }
+
+    pub fn recovery_checkpoint(&self) -> (u64, bool) {
+        (self.edit_sequence, self.is_dirty())
     }
 
     pub fn add_rectangle(
@@ -197,6 +207,7 @@ impl Document {
         }
         self.history.push(HistoryEntry { kind, receipt });
         self.history_position = self.history.len();
+        self.edit_sequence += 1;
         true
     }
 
@@ -232,6 +243,7 @@ impl Document {
             HistoryDirection::Undo => index,
             HistoryDirection::Redo => index + 1,
         };
+        self.edit_sequence += 1;
         Ok(Some(entry.kind))
     }
 }

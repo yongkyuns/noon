@@ -2,6 +2,7 @@ mod canvas;
 mod document;
 mod editor;
 mod files;
+mod recovery;
 mod theme;
 #[cfg(target_arch = "wasm32")]
 mod web_accessibility;
