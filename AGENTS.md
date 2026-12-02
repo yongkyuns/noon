@@ -250,6 +250,13 @@ Do not add a permanent compatibility layer to make a PR easier to merge.
 
 Do not add new permanent roadmap/architecture documents. Update `docs/architecture.md` only when the architecture itself changes. Put implementation checklists and remaining work in GitHub issues.
 
+For changes to public APIs, supported behavior, installation, examples or user
+workflows, review the affected documentation using
+[noon-documentation](.agents/skills/noon-documentation/SKILL.md). Use that skill for README and
+documentation-site work; use [noon-authoring](skills/noon-authoring/SKILL.md)
+for authoring or qualifying scenes. Neither skill overrides this contract or
+`docs/architecture.md`.
+
 ## 15. Before finishing a task
 
 Before declaring work complete:

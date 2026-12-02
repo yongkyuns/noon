@@ -1,0 +1,4 @@
+interface:
+  display_name: "Noon Documentation"
+  short_description: "Write and review Noon developer docs, README, and site"
+  default_prompt: "Use $noon-documentation to improve Noon's developer documentation, verify current APIs, and inspect real visual examples when relevant."
