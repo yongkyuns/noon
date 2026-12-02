@@ -150,7 +150,9 @@ impl Editor {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if !ctx.input(|input| input.focused) {
+        if ctx.input(|input| {
+            !input.focused || input.events.contains(&egui::Event::WindowFocused(false))
+        }) {
             self.cancel_gesture(NativePointerCancellation::FocusLost);
             return;
         }
@@ -218,8 +220,12 @@ impl Editor {
                                 let button = theme::icon(glyph)
                                     .shortcut_text(key.name())
                                     .selected(selected);
-                                if theme::describe(ui.add(button), label, Some(selected)).clicked()
-                                {
+                                let control =
+                                    theme::describe(ui.add(button), label, Some(selected));
+                                ctx.accesskit_node_builder(control.id, |node| {
+                                    node.set_keyboard_shortcut(key.name())
+                                });
+                                if control.clicked() {
                                     self.change_tool(tool);
                                 }
                             }
@@ -315,7 +321,7 @@ impl Editor {
 
     fn properties(&mut self, ui: &mut egui::Ui) {
         let previous = self.fill;
-        ui.label(if self.selected.is_some() {
+        let label = ui.label(if self.selected.is_some() {
             "Rectangle fill"
         } else {
             "New rectangle fill"
@@ -331,7 +337,9 @@ impl Editor {
                         .color(Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
                     ui.selectable_value(&mut self.fill, index, swatch);
                 }
-            });
+            })
+            .response
+            .labelled_by(label.id);
         if self.fill != previous {
             if let Some(object) = &self.selected {
                 match self.document.set_fill(object, PALETTE[self.fill].1) {

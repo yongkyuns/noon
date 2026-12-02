@@ -3,6 +3,8 @@ mod document;
 mod editor;
 mod files;
 mod theme;
+#[cfg(target_arch = "wasm32")]
+mod web_accessibility;
 
 use editor::Editor;
 
@@ -26,15 +28,36 @@ mod web {
     use wasm_bindgen::prelude::*;
     use web_sys::HtmlCanvasElement;
 
-    use super::Editor;
+    use super::{web_accessibility::CanvasAccessibility, Editor};
 
     struct WebEditor {
         editor: Editor,
+        accessibility: CanvasAccessibility,
         canvas: HtmlCanvasElement,
         wake_touch_cancel: Closure<dyn FnMut()>,
     }
 
     impl eframe::App for WebEditor {
+        fn raw_input_hook(
+            &mut self,
+            _: &eframe::egui::Context,
+            input: &mut eframe::egui::RawInput,
+        ) {
+            self.accessibility.receive(input);
+        }
+
+        fn output_hook(
+            &mut self,
+            _: &eframe::egui::Context,
+            output: &mut eframe::egui::FullOutput,
+        ) {
+            if let Some(update) = &output.platform_output.accesskit_update {
+                if let Err(error) = self.accessibility.update(update) {
+                    web_sys::console::error_1(&error);
+                }
+            }
+        }
+
         fn ui(&mut self, ui: &mut eframe::egui::Ui, frame: &mut eframe::Frame) {
             self.editor.ui(ui, frame);
         }
@@ -58,6 +81,10 @@ mod web {
                 eframe::WebOptions::default(),
                 Box::new(move |cc| {
                     let editor = Editor::new(cc)?;
+                    let accessibility =
+                        CanvasAccessibility::new(canvas.clone(), cc.egui_ctx.clone()).map_err(
+                            |error| format!("Could not expose Sketch controls: {error:?}"),
+                        )?;
                     // eframe records Touch::Cancel without waking the event loop.
                     // Capture the occurrence and let the editor consume it that frame.
                     let ctx = cc.egui_ctx.clone();
@@ -73,6 +100,7 @@ mod web {
                         })?;
                     Ok(Box::new(WebEditor {
                         editor,
+                        accessibility,
                         canvas,
                         wake_touch_cancel,
                     }))

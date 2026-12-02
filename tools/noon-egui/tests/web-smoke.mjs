@@ -164,14 +164,70 @@ async function panelSmoke() {
   }
 }
 
+async function accessibilitySmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const input = await page.context().newCDPSession(page);
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).focus();
+    await page.keyboard.press("Enter");
+  };
+
+  try {
+    await control("Rectangle").waitFor({ state: "attached" });
+    const { nodes } = await input.send("Accessibility.getFullAXTree");
+    for (const name of ["Select", "Rectangle", "Pan view", "View", "Fit frame"]) {
+      assert.ok(nodes.some((node) => !node.ignored && node.role?.value === "button" && node.name?.value === name),
+        `${name} is missing from Chromium's accessibility tree`);
+    }
+    assert.equal(await control("Rectangle").getAttribute("aria-keyshortcuts"), "R");
+    assert.equal(await control("Rectangle").getAttribute("aria-pressed"), "true");
+    await page.locator("#sketch").focus();
+    for (const name of ["Select", "Rectangle", "Pan view"]) {
+      await page.keyboard.press("Tab");
+      assert.equal(await page.locator(":focus").textContent(), name, "Tab did not follow the canvas controls");
+    }
+    await page.keyboard.press("Space");
+    await page.locator('#sketch button[aria-pressed="true"]').filter({ hasText: "Pan view" })
+      .waitFor({ state: "attached" });
+    assert.equal(await control("Rectangle").getAttribute("aria-pressed"), "false");
+
+    await activate("View");
+    await control("Source").waitFor({ state: "attached" });
+    const menu = await input.send("Accessibility.getFullAXTree");
+    assert.ok(menu.nodes.some((node) => !node.ignored && node.role?.value === "checkbox" && node.name?.value === "Source"),
+      "Source is missing from Chromium's accessibility tree");
+    await control("Source").focus();
+    await page.keyboard.press("Escape");
+    await control("Source").waitFor({ state: "detached" });
+    await activate("View");
+    await activate("Source");
+    await control("Edit File name").waitFor({ state: "attached" });
+    await activate("Edit File name");
+    await page.locator("input:focus").waitFor({ state: "attached" });
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a");
+    await input.send("Input.imeSetComposition", { text: "練", selectionStart: 1, selectionEnd: 1 });
+    await input.send("Input.insertText", { text: "練習.py" });
+    await page.locator('#sketch button[aria-description="練習.py"]').waitFor({ state: "attached" });
+
+    const download = page.waitForEvent("download", { timeout: 5_000 });
+    await activate("Download .py");
+    const file = await download;
+    assert.equal(file.suggestedFilename(), "練習.py", "the accessible form did not reach the editor's real IME field");
+  } finally {
+    await page.close();
+  }
+}
+
 try {
   browser = await chromium.launch({
     args: [...browserArgs("webgpu"), "--force-device-scale-factor=2"],
   });
   await touchSmoke();
   await panelSmoke();
+  await accessibilitySmoke();
   assert.deepEqual(browserErrors, []);
-  console.log("Noon Sketch WebGPU touch, Space-drag, floating-panel, and resize checks passed.");
+  console.log("Noon Sketch WebGPU touch, Space-drag, floating-panel, resize, and accessibility checks passed.");
 } finally {
   await browser?.close();
   await server.close();
