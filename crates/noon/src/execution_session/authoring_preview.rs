@@ -102,10 +102,11 @@ impl SceneExecution {
             let animations = store
                 .animation_declarations()
                 .filter(|(_, state)| {
-                    state
-                        .intent()
-                        .target()
-                        .is_none_or(|target| session.reachability.is_reachable(target))
+                    state.in_drawing()
+                        && state
+                            .intent()
+                            .target()
+                            .is_none_or(|target| session.reachability.is_reachable(target))
                 })
                 .map(|(id, _)| id)
                 .collect::<Vec<_>>();
@@ -308,7 +309,8 @@ impl ExecutionSession {
             else {
                 return Err(AuthoringPreviewError::UnsupportedTrack);
             };
-            if !time_map.is_identity()
+            if !state.in_drawing()
+                || !time_map.is_identity()
                 || !supported_timing(*timing)
                 || state.options() != AnimationOptions::new()
             {

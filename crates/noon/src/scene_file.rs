@@ -12,7 +12,7 @@ use noon_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     fmt::Write,
 };
 
@@ -468,10 +468,12 @@ impl SceneFile {
         let mut tracks = Vec::new();
         let mut channels = BTreeSet::new();
         for (_, state) in store.animation_declarations() {
-            if state.intent().target().is_some_and(|target| {
-                !object_indices.contains_key(&target)
-                    && !attached_member(&store, scene.root(), target)
-            }) {
+            if !state.in_drawing()
+                || state.intent().target().is_some_and(|target| {
+                    !object_indices.contains_key(&target)
+                        && !crate::scene_edit::drawing_contains_member(&store, scene.root(), target)
+                })
+            {
                 continue;
             }
             let track = FileTrack::capture(state, &object_indices)?;
@@ -489,24 +491,6 @@ impl SceneFile {
             tracks,
         })
     }
-}
-
-// Edits can keep detached members for undo. Follow their parents only when a
-// declaration's target was absent from the already captured object indices.
-fn attached_member(store: &SemanticStore, root: SemanticNodeId, target: SemanticNodeId) -> bool {
-    let mut pending = vec![target];
-    let mut seen = HashSet::new();
-    while let Some(node) = pending.pop() {
-        if node == root {
-            return true;
-        }
-        if seen.insert(node) {
-            if let Some(node) = store.node(node) {
-                pending.extend_from_slice(node.parents());
-            }
-        }
-    }
-    false
 }
 
 fn capture_member(
@@ -1258,6 +1242,80 @@ mod tests {
         removal.reverse(reopened.scene_mut()).unwrap();
         assert_eq!(reopened.scene().encode_authoring_file().unwrap(), bytes);
         assert_eq!(reopened.begin_drawing_preview().unwrap(), Some(2.0));
+    }
+
+    #[test]
+    fn animation_history_replays_creation_and_endpoint_edit_on_one_identity() {
+        let mut scene = Scene::new();
+        let circle = scene.circle(1.0).unwrap();
+        scene.add(&circle).unwrap();
+        let mut editing = scene.into_execution().unwrap();
+        let baseline = editing.scene().encode_authoring_file().unwrap();
+        let timing = TrackTiming::new(0.0, 1.0, crate::RateFunction::Linear);
+        let move_action = crate::PlanarAnimation::Move {
+            from: (0.0, 0.0),
+            to: (2.0, 0.0),
+        };
+        let (movement, creation) = editing
+            .scene_mut()
+            .add_planar_track(&circle, move_action, timing)
+            .unwrap();
+        let context = editing.session().publication_context();
+        assert!(matches!(
+            editing
+                .scene_mut()
+                .add_planar_track(&circle, move_action, timing),
+            Err(crate::SceneEditError::DriverConflict)
+        ));
+        assert_eq!(editing.session().publication_context(), context);
+        let endpoint = editing
+            .scene_mut()
+            .edit_planar_track(&movement, timing, Some((4.0, 0.0)))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            creation.reverse(editing.scene_mut()),
+            Err(crate::SceneEditError::Stale)
+        ));
+
+        let redo_endpoint = endpoint.reverse(editing.scene_mut()).unwrap();
+        let redo_creation = creation.reverse(editing.scene_mut()).unwrap();
+        assert!(editing.scene().planar_tracks(&circle).unwrap().is_empty());
+        assert_eq!(editing.begin_drawing_preview().unwrap(), None);
+        assert!(matches!(
+            editing.begin_authoring_preview(&[&movement]),
+            Err(AuthoringPreviewError::UnsupportedTrack)
+        ));
+        assert_eq!(editing.scene().encode_authoring_file().unwrap(), baseline);
+
+        redo_creation.reverse(editing.scene_mut()).unwrap();
+        redo_endpoint.reverse(editing.scene_mut()).unwrap();
+        assert_eq!(
+            editing.scene().planar_tracks(&circle).unwrap()[0].node_id(),
+            movement.node_id()
+        );
+        assert_eq!(editing.begin_drawing_preview().unwrap(), Some(1.0));
+        assert_eq!(
+            editing.seek_authoring_preview(0.5).unwrap().objects[0]
+                .transform
+                .translation,
+            Vec2::new(2.0, 0.0)
+        );
+        editing.show_authoring_layout().unwrap();
+
+        let removal = editing
+            .scene_mut()
+            .detach_planar_track(&movement)
+            .unwrap()
+            .unwrap();
+        assert!(removal
+            .release_detached_animation(editing.scene_mut())
+            .unwrap());
+        assert!(matches!(
+            removal.reverse(editing.scene_mut()),
+            Err(crate::SceneEditError::Stale)
+        ));
+        assert_eq!(editing.scene().encode_authoring_file().unwrap(), baseline);
     }
 
     #[cfg(all(feature = "native-text", feature = "bundled-fonts"))]

@@ -2086,6 +2086,20 @@ impl<'a> PreparedSemanticMutationTransaction<'a> {
                     written_slots.insert(node);
                     impacts.push(SemanticMutationImpact::AuthoredNameChanged { node });
                 }
+                SemanticMutation::SetPlanarTrackPresence {
+                    animation,
+                    included,
+                } => {
+                    let node = store
+                        .node_mut(animation)
+                        .expect("prepared animation identity");
+                    let SemanticNodeKind::Animation(state) = &mut node.kind else {
+                        unreachable!("prepared planar track presence");
+                    };
+                    state.set_in_drawing(included);
+                    written_slots.insert(animation);
+                    impacts.push(SemanticMutationImpact::AnimationChanged { animation });
+                }
                 SemanticMutation::EditPlanarTrack {
                     animation,
                     timing,

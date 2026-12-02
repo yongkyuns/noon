@@ -119,6 +119,13 @@ impl From<AuthoringError> for SceneEditError {
     }
 }
 
+/// Animation actions admitted by the drawing workflow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PlanarAnimation {
+    Reveal,
+    Move { from: (f64, f64), to: (f64, f64) },
+}
+
 /// Inverse of one authored edit, scoped to the originating scene.
 ///
 /// Applying an inverse checks the affected authored values or edges. Intervening
@@ -139,12 +146,31 @@ enum EditValue {
     Fill(Option<SemanticPaint>, f64),
     Member(MemberPosition),
     Animation(TrackTiming, Option<SemanticVec3>),
+    AnimationPresence(TrackPresence),
     Group(std::sync::Arc<GroupMembers>, bool),
     Path(std::sync::Arc<crate::VectorPath>),
     Anchors(ConnectionAnchors),
     #[cfg(any(feature = "native-text", feature = "typst"))]
     Text(TextSourceEdit),
     Name(Option<std::sync::Arc<str>>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TrackPresence {
+    included: bool,
+    timing: TrackTiming,
+    endpoint: Option<SemanticVec3>,
+}
+
+impl TrackPresence {
+    fn read(state: &noon_core::SemanticAnimationState) -> Option<Self> {
+        let (timing, endpoint) = state.planar_edit_values()?;
+        Some(Self {
+            included: state.in_drawing(),
+            timing,
+            endpoint,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -265,13 +291,45 @@ impl SceneEditReceipt {
         }
     }
 
-    /// Apply this receipt's inverse through the ordinary scene transaction.
-    /// A failed inverse leaves the receipt reusable.
-    pub fn reverse(&self, scene: &mut Scene) -> Result<Self, SceneEditError> {
+    fn require_scene(&self, scene: &Scene) -> Result<(), SceneEditError> {
         if scene.root() != self.root || scene.integration_store().borrow().identity() != self.store
         {
             return Err(AuthoringError::ForeignStore.into());
         }
+        Ok(())
+    }
+
+    /// Release a detached animation after the application prunes its history.
+    /// Returns whether this receipt left an animation detached.
+    pub fn release_detached_animation(&self, scene: &mut Scene) -> Result<bool, SceneEditError> {
+        let EditValue::AnimationPresence(expected) = self.after else {
+            return Ok(false);
+        };
+        if expected.included {
+            return Ok(false);
+        }
+        self.require_scene(scene)?;
+        {
+            let store = scene.integration_store().borrow();
+            let state = store
+                .semantic_animation_state(self.node)
+                .ok()
+                .and_then(TrackPresence::read)
+                .ok_or(SceneEditError::Stale)?;
+            if state != expected || store.semantic_referring_nodes(self.node).next().is_some() {
+                return Err(SceneEditError::Stale);
+            }
+        }
+        let mut transaction = SemanticMutationTransaction::new();
+        transaction.remove_animation(self.node);
+        scene.apply_semantic_transaction(transaction)?;
+        Ok(true)
+    }
+
+    /// Apply this receipt's inverse through the ordinary scene transaction.
+    /// A failed inverse leaves the receipt reusable.
+    pub fn reverse(&self, scene: &mut Scene) -> Result<Self, SceneEditError> {
+        self.require_scene(scene)?;
         self.publish(scene, &self.after, &self.before)?;
         Ok(Self {
             before: self.after.clone(),
@@ -383,12 +441,38 @@ impl SceneEditReceipt {
                     let current = store
                         .semantic_animation_state(node)
                         .ok()
+                        .filter(|state| state.in_drawing())
                         .and_then(|state| state.planar_edit_values())
                         .ok_or(SceneEditError::Stale)?;
                     if current != (*expected_timing, *expected_endpoint) {
                         return Err(SceneEditError::Stale);
                     }
                     transaction.edit_planar_track(node, *timing, *endpoint);
+                }
+                (
+                    EditValue::AnimationPresence(expected),
+                    EditValue::AnimationPresence(replacement),
+                ) => {
+                    let state = store
+                        .semantic_animation_state(node)
+                        .map_err(|_| SceneEditError::Stale)?;
+                    if TrackPresence::read(state) != Some(*expected) {
+                        return Err(SceneEditError::Stale);
+                    }
+                    if replacement.included {
+                        let target = state
+                            .intent()
+                            .target()
+                            .expect("planar tracks have a target");
+                        check_drawing_track_target(
+                            &store,
+                            self.root,
+                            target,
+                            Some(node),
+                            replacement.endpoint.is_some(),
+                        )?;
+                    }
+                    transaction.set_planar_track_presence(node, replacement.included);
                 }
                 (EditValue::Anchors(expected), EditValue::Anchors(anchors)) => {
                     let (declaration, binding, current) =
@@ -502,6 +586,83 @@ impl Scene {
             .transpose()
     }
 
+    /// Add one exact Reveal or Move and return its reciprocal creation receipt.
+    pub fn add_planar_track(
+        &mut self,
+        target: &Mobject,
+        action: PlanarAnimation,
+        timing: TrackTiming,
+    ) -> Result<(DeclaredAnimation, SceneEditReceipt), SceneEditError> {
+        self.require_object(target)?;
+        if !crate::execution_session::authoring_preview::supported_timing(timing) {
+            return Err(SceneEditError::Unsupported(
+                "drawing tracks require finite timing and a supported rate",
+            ));
+        }
+        {
+            let store = self.integration_store().borrow();
+            check_drawing_track_target(
+                &store,
+                self.root(),
+                target.node_id(),
+                None,
+                matches!(action, PlanarAnimation::Move { .. }),
+            )?;
+        }
+        let animation = match action {
+            PlanarAnimation::Reveal => self.declare_reveal(target, timing)?,
+            PlanarAnimation::Move { from, to } => self.declare_move(target, from, to, timing)?,
+        };
+        let (_, endpoint) = animation.planar_track().expect("new exact drawing track");
+        let present = TrackPresence {
+            included: true,
+            timing,
+            endpoint,
+        };
+        let receipt = SceneEditReceipt::new(
+            self,
+            animation.node_id(),
+            EditValue::AnimationPresence(TrackPresence {
+                included: false,
+                ..present
+            }),
+            EditValue::AnimationPresence(present),
+        )
+        .expect("creation includes the drawing track");
+        Ok((animation, receipt))
+    }
+
+    /// Detach an independent planar track from the drawing and retain its identity for undo.
+    pub fn detach_planar_track(
+        &mut self,
+        animation: &DeclaredAnimation,
+    ) -> Result<Option<SceneEditReceipt>, SceneEditError> {
+        if !std::rc::Rc::ptr_eq(animation.integration_store(), self.integration_store()) {
+            return Err(AuthoringError::ForeignStore.into());
+        }
+        let node = animation.node_id();
+        let before = {
+            let store = self.integration_store().borrow();
+            let state = store
+                .semantic_animation_state(node)
+                .map_err(|_| SceneEditError::Stale)?;
+            TrackPresence::read(state).ok_or(SceneEditError::Unsupported(
+                "expected an independent planar drawing track",
+            ))?
+        };
+        SceneEditReceipt::new(
+            self,
+            node,
+            EditValue::AnimationPresence(before),
+            EditValue::AnimationPresence(TrackPresence {
+                included: false,
+                ..before
+            }),
+        )
+        .map(|receipt| receipt.commit(self))
+        .transpose()
+    }
+
     /// Edit the timing and optional absolute Move endpoint of a declared
     /// planar track, retaining the same target, channel, and track identity.
     /// A reveal accepts timing only. A selected preview track updates at the current playhead.
@@ -518,11 +679,17 @@ impl Scene {
             .integration_store()
             .borrow()
             .semantic_animation_state(animation.node_id())
-            .map_err(|_| SceneEditError::Stale)?
-            .planar_edit_values()
-            .ok_or(SceneEditError::Unsupported(
-                "edit requires a planar Move or Reveal declaration",
-            ))?;
+            .map_err(|_| SceneEditError::Stale)
+            .and_then(|state| {
+                if !state.in_drawing() {
+                    return Err(SceneEditError::Stale);
+                }
+                state
+                    .planar_edit_values()
+                    .ok_or(SceneEditError::Unsupported(
+                        "edit requires a planar Move or Reveal declaration",
+                    ))
+            })?;
         let updated_endpoint = match (endpoint, previous_endpoint) {
             (None, previous) => previous,
             (Some((x, y)), Some(previous)) => Some(SemanticVec3::new(x, y, previous.z)),
@@ -942,6 +1109,69 @@ fn authored_path(
             "path edit requires an ordinary retained vector path",
         )),
     }
+}
+
+pub(crate) fn drawing_contains_member(
+    store: &SemanticStore,
+    root: SemanticNodeId,
+    target: SemanticNodeId,
+) -> bool {
+    let mut pending = vec![target];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(node) = pending.pop() {
+        if node == root {
+            return true;
+        }
+        if seen.insert(node) {
+            if let Some(node) = store.node(node) {
+                pending.extend_from_slice(node.parents());
+            }
+        }
+    }
+    false
+}
+
+fn check_drawing_track_target(
+    store: &SemanticStore,
+    root: SemanticNodeId,
+    target: SemanticNodeId,
+    except: Option<SemanticNodeId>,
+    is_move: bool,
+) -> Result<(), SceneEditError> {
+    let state = store
+        .semantic_object_state_checked(target)
+        .map_err(|_| SceneEditError::Stale)?;
+    let channel = if is_move {
+        SemanticObjectProperty::Translation
+    } else {
+        SemanticObjectProperty::Reveal
+    };
+    if !drawing_contains_member(store, root, target)
+        || state.transform.as_planar().is_none()
+        || state.spatial_properties().is_some()
+    {
+        return Err(SceneEditError::Unsupported(
+            "a planar drawing track requires an attached planar target",
+        ));
+    }
+    if state
+        .signal_bindings()
+        .iter()
+        .any(|binding| binding.property() == channel)
+        || store
+            .object_animation_declarations(target)
+            .filter(|id| Some(*id) != except)
+            .any(|id| {
+                store
+                    .semantic_animation_state(id)
+                    .ok()
+                    .and_then(TrackPresence::read)
+                    .is_some_and(|track| track.included && track.endpoint.is_some() == is_move)
+            })
+    {
+        return Err(SceneEditError::DriverConflict);
+    }
+    Ok(())
 }
 
 fn root_member_position(

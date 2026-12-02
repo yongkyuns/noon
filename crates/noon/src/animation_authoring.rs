@@ -84,7 +84,7 @@ impl crate::Scene {
             .filter(|node| {
                 borrowed
                     .semantic_animation_state(*node)
-                    .is_ok_and(|state| state.planar_edit_values().is_some())
+                    .is_ok_and(|state| state.in_drawing() && state.planar_edit_values().is_some())
             })
             .map(|node| DeclaredAnimation::new(Rc::clone(store), node))
             .collect())

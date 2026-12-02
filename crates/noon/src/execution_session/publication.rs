@@ -542,11 +542,14 @@ impl ExecutionSession {
         if purpose != SemanticPublicationPurpose::AuthoringTrackEdit
             && self.runtime.has_timeline_tracks()
         {
-            if let Some(index) = prepared
-                .mutations()
-                .iter()
-                .position(|mutation| matches!(mutation, SemanticMutation::EditPlanarTrack { .. }))
-            {
+            if let Some(index) = prepared.mutations().iter().position(|mutation| {
+                matches!(
+                    mutation,
+                    SemanticMutation::EditPlanarTrack { .. }
+                        | SemanticMutation::SetPlanarTrackPresence { .. }
+                        | SemanticMutation::RemoveAnimation { .. }
+                )
+            }) {
                 return Err(ExecutionSessionPublicationError::Lowering(
                     SemanticPublicationLoweringError::UnsupportedMutation { index },
                 ));

@@ -282,6 +282,10 @@ pub enum SemanticMutation {
         node: SemanticTransactionNodeRef,
         name: Option<std::sync::Arc<str>>,
     },
+    SetPlanarTrackPresence {
+        animation: SemanticNodeId,
+        included: bool,
+    },
     EditPlanarTrack {
         animation: SemanticNodeId,
         timing: TrackTiming,
@@ -371,7 +375,8 @@ impl SemanticMutation {
                 ..
             } => vec![*scope],
             Self::SetAuthoredName { node, .. } => vec![*node],
-            Self::EditPlanarTrack { animation, .. } => vec![(*animation).into()],
+            Self::EditPlanarTrack { animation, .. }
+            | Self::SetPlanarTrackPresence { animation, .. } => vec![(*animation).into()],
             Self::ReplaceAudioClip { clip, .. } => vec![(*clip).into()],
             Self::UpdateEffect { effect, .. } => vec![(*effect).into()],
             Self::SetSignal { .. }
@@ -435,9 +440,9 @@ impl SemanticMutation {
             | Self::ReorderMember { family, .. } => family.existing(),
             Self::AddNode { .. } | Self::AddAnimation { .. } => None,
             Self::SetAuthoredName { node, .. } => node.existing(),
-            Self::EditPlanarTrack { animation, .. } | Self::RemoveAnimation { animation } => {
-                Some(*animation)
-            }
+            Self::EditPlanarTrack { animation, .. }
+            | Self::SetPlanarTrackPresence { animation, .. }
+            | Self::RemoveAnimation { animation } => Some(*animation),
             Self::RemoveNode { node } => node.existing(),
         }
     }
@@ -524,7 +529,8 @@ impl SemanticMutation {
             }),
             Self::AddNode { .. } | Self::AddAnimation { .. } => None,
             Self::SetAuthoredName { node, .. } => Some(SemanticMutationKey::AuthoredName(*node)),
-            Self::EditPlanarTrack { animation, .. } => {
+            Self::EditPlanarTrack { animation, .. }
+            | Self::SetPlanarTrackPresence { animation, .. } => {
                 Some(SemanticMutationKey::Animation(*animation))
             }
             Self::RemoveAnimation { animation } => Some(SemanticMutationKey::NodeRemoval(
@@ -2464,6 +2470,20 @@ impl SemanticMutationTransaction {
         self
     }
 
+    /// Attach or detach an independent planar track while retaining its declaration identity.
+    pub fn set_planar_track_presence(
+        &mut self,
+        animation: SemanticNodeId,
+        included: bool,
+    ) -> &mut Self {
+        self.mutations
+            .push(SemanticMutation::SetPlanarTrackPresence {
+                animation,
+                included,
+            });
+        self
+    }
+
     pub fn remove_animation(&mut self, animation: SemanticNodeId) -> &mut Self {
         self.mutations
             .push(SemanticMutation::RemoveAnimation { animation });
@@ -4126,6 +4146,25 @@ impl SemanticMutationTransaction {
                     catalog.ensure_authoring_node(*node, index)?;
                     let previous = node.existing().and_then(|node| store.authored_name(node));
                     changed.push(previous != name.as_ref());
+                }
+                SemanticMutation::SetPlanarTrackPresence {
+                    animation,
+                    included,
+                } => {
+                    let state = store.semantic_animation_state(*animation).map_err(|_| {
+                        SemanticMutationTransactionError::UnknownAnimation {
+                            index,
+                            animation: *animation,
+                        }
+                    })?;
+                    if state.planar_edit_values().is_none()
+                        || store.semantic_referring_nodes(*animation).next().is_some()
+                    {
+                        return Err(
+                            SemanticMutationTransactionError::InvalidObjectPropertyTrack { index },
+                        );
+                    }
+                    changed.push(state.in_drawing() != *included);
                 }
                 SemanticMutation::EditPlanarTrack {
                     animation,

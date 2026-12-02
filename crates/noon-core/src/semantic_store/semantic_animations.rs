@@ -598,6 +598,7 @@ impl SemanticAnimationIntent {
 pub struct SemanticAnimationState {
     intent: SemanticAnimationIntent,
     options: AnimationOptions,
+    detached_from_drawing: bool,
     pub(crate) transform_effects: Option<Box<SemanticTransformEffectSnapshot>>,
     pub(crate) transform_start: Option<Box<crate::SemanticTransform2_5D>>,
 }
@@ -636,9 +637,19 @@ impl SemanticAnimationState {
         Self {
             intent,
             options,
+            detached_from_drawing: false,
             transform_effects: None,
             transform_start: None,
         }
+    }
+
+    /// Whether the declaration participates in the drawing's implicit timeline.
+    pub const fn in_drawing(&self) -> bool {
+        !self.detached_from_drawing
+    }
+
+    pub(super) fn set_in_drawing(&mut self, included: bool) {
+        self.detached_from_drawing = !included;
     }
 
     /// Values editable without changing the declaration's target or channel.

@@ -1,7 +1,8 @@
 //! Engine-owned reference scene for a small editable diagram.
 
 use crate::{
-    Color, ConnectionKind, Mobject, RateFunction, Scene, SceneExecution, Text, TrackTiming,
+    Color, ConnectionKind, Mobject, PlanarAnimation, RateFunction, Scene, SceneExecution, Text,
+    TrackTiming,
 };
 
 /// Two labeled cards connected by an arrow with authored local anchors.
@@ -14,9 +15,14 @@ pub fn preview() -> Result<SceneExecution, Box<dyn std::error::Error>> {
     let (mut scene, [input, output, label]) = diagram()?;
     let intro = TrackTiming::new(0.0, 0.75, RateFunction::Linear);
     let movement = TrackTiming::new(0.75, 1.25, RateFunction::Smooth);
-    scene.declare_reveal(&input, intro)?;
-    scene.declare_move(&output, (2.4, 0.0), (2.4, 1.5), movement)?;
-    scene.declare_move(&label, (2.4, 0.0), (2.4, 1.5), movement)?;
+    scene.add_planar_track(&input, PlanarAnimation::Reveal, intro)?;
+    let action = PlanarAnimation::Move {
+        from: (2.4, 0.0),
+        to: (2.4, 1.5),
+    };
+    for target in [&output, &label] {
+        scene.add_planar_track(target, action, movement)?;
+    }
     let mut execution = scene.into_execution()?;
     execution.begin_drawing_preview()?;
     Ok(execution)
