@@ -339,8 +339,22 @@ impl Scene {
         let mut source = String::from(
             "from noon import Circle, Color, Create, Group, Line, MathTypst, Path, Rectangle, Scene, SketchStroke, Text, Typst, VectorPath, rate_functions\n\n\nclass Drawing(Scene):\n    def construct(self):\n",
         );
+        // Exact Move holds its first source pose before its scheduled interval.
+        let move_starts: HashMap<_, _> = file
+            .tracks
+            .iter()
+            .filter_map(|track| match track.action {
+                FileAction::Move { from, .. } => Some((track.object, from)),
+                FileAction::Reveal => None,
+            })
+            .collect();
         for (index, object) in file.objects.iter().enumerate() {
-            object.write_python(index + 1, &mut source)?;
+            let mut pose = object.transform;
+            if let Some(&(x, y)) = move_starts.get(&index) {
+                pose.translation.x = x;
+                pose.translation.y = y;
+            }
+            object.write_python(index + 1, pose, &mut source)?;
         }
         file.write_python_timeline(&mut source)?;
         Ok(source)
@@ -415,9 +429,10 @@ impl SceneFile {
                         if reveal_times
                             .get(&track.object)
                             .is_some_and(|time| *time > start_time)
-                            || self.objects[track.object].transform.translation.xy() != from
                         {
-                            return Err(SceneFileError::Unsupported("Python Move source requires a visible target and an endpoint starting at its authored position"));
+                            return Err(SceneFileError::Unsupported(
+                                "Python Move source requires the target to be introduced by its start time",
+                            ));
                         }
                         format!(
                             "{name}.animate.shift(({}, {}, 0))",
@@ -821,7 +836,12 @@ impl FileObject {
         Ok(object)
     }
 
-    fn write_python(&self, index: usize, out: &mut String) -> Result<(), SceneFileError> {
+    fn write_python(
+        &self,
+        index: usize,
+        pose: SemanticTransform2_5D,
+        out: &mut String,
+    ) -> Result<(), SceneFileError> {
         if let Some(name) = &self.name {
             writeln!(out, "        # {name:?}").expect("writing to a string");
         }
@@ -870,6 +890,7 @@ impl FileObject {
                         input.line_spacing
                     ),
                     1.0 / 72.0,
+                    pose,
                 );
             }
             FileContent::Typst {
@@ -886,6 +907,7 @@ impl FileObject {
                         python_literal(source)
                     ),
                     f64::from(*font_size) * (1.0 / 960.0),
+                    pose,
                 );
             }
         };
@@ -903,7 +925,6 @@ impl FileObject {
             StrokeJoin::Miter => "miter",
             StrokeJoin::Bevel => "bevel",
         };
-        let pose = self.transform;
         writeln!(
             out,
             concat!(
@@ -946,8 +967,8 @@ impl FileObject {
         name: &str,
         constructor: std::fmt::Arguments<'_>,
         constructor_scale: f64,
+        pose: SemanticTransform2_5D,
     ) -> Result<(), SceneFileError> {
-        let pose = self.transform;
         if self.style.fill.is_none()
             || self.style.fill_opacity != 1.0
             || self.style.stroke.is_some()
@@ -1242,6 +1263,49 @@ mod tests {
         removal.reverse(reopened.scene_mut()).unwrap();
         assert_eq!(reopened.scene().encode_authoring_file().unwrap(), bytes);
         assert_eq!(reopened.begin_drawing_preview().unwrap(), Some(2.0));
+    }
+
+    #[test]
+    fn python_uses_a_delayed_moves_absolute_start_after_layout_is_edited() {
+        let mut scene = Scene::new();
+        let card = scene.rectangle(2.0, 1.0).unwrap();
+        scene.add(&card).unwrap();
+        scene
+            .add_planar_track(
+                &card,
+                crate::PlanarAnimation::Move {
+                    from: (0.0, 0.0),
+                    to: (4.0, 0.0),
+                },
+                TrackTiming::new(0.5, 1.0, crate::RateFunction::Linear),
+            )
+            .unwrap();
+        scene.edit_translation(&card, -2.0, 1.0).unwrap();
+        let mut execution =
+            Scene::decode_authoring_file(&scene.encode_authoring_file().unwrap()).unwrap();
+        execution.begin_drawing_preview().unwrap();
+        for (time, expected) in [
+            (0.25, Vec2::ZERO),
+            (0.5, Vec2::ZERO),
+            (0.75, Vec2::new(1.0, 0.0)),
+            (0.25, Vec2::ZERO),
+        ] {
+            let frame = execution.seek_authoring_preview(time).unwrap();
+            assert_eq!(
+                frame.objects[0].transform.translation, expected,
+                "time {time}"
+            );
+        }
+        let python = execution.scene().to_authoring_python().unwrap();
+        assert!(python.contains("position=(0, 0)"));
+        assert!(
+            python.contains("self.wait(0.5)\n        self.play(object_1.animate.shift((4, 0, 0))")
+        );
+        execution.show_authoring_layout().unwrap();
+        assert_eq!(
+            execution.session().frame().objects[0].transform.translation,
+            Vec2::new(-2.0, 1.0)
+        );
     }
 
     #[test]
