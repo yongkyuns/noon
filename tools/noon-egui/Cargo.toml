@@ -18,13 +18,15 @@ noon-core = { path = "../../crates/noon-core" }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 eframe = { version = "=0.38.0", default-features = false, features = ["accesskit", "clipboard", "x11", "wayland"] }
 noon-render-wgpu = { path = "../../crates/noon-render-wgpu", default-features = false, features = ["native"] }
+rfd = "=0.18.0"
+tempfile = "=3.27.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 noon-render-wgpu = { path = "../../crates/noon-render-wgpu", default-features = false, features = ["web"] }
 js-sys = "=0.3.106"
 wasm-bindgen = "=0.2.129"
 wasm-bindgen-futures = "=0.4.79"
-web-sys = { version = "=0.3.106", features = ["Blob", "BlobPropertyBag", "Document", "Event", "HtmlAnchorElement", "HtmlButtonElement", "HtmlCanvasElement", "KeyboardEvent", "Url", "Window", "console"] }
+web-sys = { version = "=0.3.106", features = ["Blob", "BlobPropertyBag", "Document", "Event", "File", "FileList", "HtmlAnchorElement", "HtmlButtonElement", "HtmlCanvasElement", "HtmlInputElement", "KeyboardEvent", "Url", "Window", "console"] }
 
 [profile.release]
 strip = "symbols"
