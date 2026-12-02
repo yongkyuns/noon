@@ -126,7 +126,7 @@ impl Editor {
                 Panel::Scene => ("Scene", 200.0, 300.0),
                 Panel::Properties => ("Properties", 226.0, 180.0),
                 Panel::Source => ("Generated Python", 360.0, 300.0),
-                Panel::Timeline => ("Timeline", 236.0, 240.0),
+                Panel::Timeline => ("Timeline", 236.0, 360.0),
             };
             let mut open = true;
             egui::Window::new(title)

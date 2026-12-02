@@ -1,18 +1,21 @@
-use eframe::egui::{self, Align2, Pos2, Rect, StrokeKind};
+use eframe::egui::{self, Align2, Pos2, Rect, Sense, StrokeKind};
 use noon::{
     AuthoringPreviewStatus, DeclaredAnimation, EffectiveMobjectLayout, Mobject, PlanarAnimation,
 };
-use noon_core::{NativePointerCancellation, RateFunction, TrackTiming, Vec2};
+use noon_core::{NativePointerCancellation, RateFunction, SemanticNodeId, TrackTiming, Vec2};
 use noon_runtime::TimelineWakeState;
 
 use super::{Editor, Panel, Tool, DUPLICATE, TWO_ROW_TOOLBAR_WIDTH};
 use crate::theme;
 
 const FIRST_ACTION: TrackTiming = TrackTiming::new(0.0, 1.0, RateFunction::Smooth);
+const AXIS_LEFT: f32 = 58.0;
+const AXIS_RIGHT: f32 = 10.0;
 
 #[derive(Default)]
 pub(super) struct Motion {
     pub(super) endpoint: Option<Endpoint>,
+    inspected_track: Option<SemanticNodeId>,
 }
 
 pub(super) enum Endpoint {
@@ -373,29 +376,62 @@ impl Editor {
         };
         if tracks.is_empty() {
             ui.label("Add a Reveal or Move from Animate.");
+            return;
         }
-        for track in tracks {
+        let lanes = tracks
+            .into_iter()
+            .map(|track| {
+                track
+                    .planar_track()
+                    .map(|(timing, endpoint)| (track, timing, endpoint.is_some()))
+            })
+            .collect::<Result<Vec<_>, _>>();
+        let lanes = match lanes {
+            Ok(lanes) => lanes,
+            Err(error) => {
+                ui.label(error.to_string());
+                return;
+            }
+        };
+        let end = lanes
+            .iter()
+            .map(|(_, timing, _)| timing.start_time + timing.duration)
+            .fold(0.0, f64::max);
+        let active = lanes
+            .iter()
+            .position(|(track, _, _)| Some(track.node_id()) == self.motion.inspected_track)
+            .unwrap_or(0);
+        let mut next = active;
+        timeline_ruler(ui, end);
+        for (index, (track, timing, has_endpoint)) in lanes.iter().enumerate() {
             ui.push_id(egui::IdSalt::new(track.node_id()), |ui| {
-                self.track_row(ui, track)
+                let name = if *has_endpoint { "Move" } else { "Reveal" };
+                if timeline_bar(ui, name, *timing, end, index == active) {
+                    next = index;
+                }
             });
+        }
+        ui.separator();
+        let (track, timing, has_endpoint) = &lanes[active];
+        ui.push_id(egui::IdSalt::new((track.node_id(), "details")), |ui| {
+            self.track_controls(ui, track, *timing, *has_endpoint);
+        });
+        // Draw the outgoing inspector before switching so its field can
+        // commit on focus loss in the same frame.
+        self.motion.inspected_track = Some(lanes[next].0.node_id());
+        if next != active {
+            ui.ctx().request_repaint();
         }
     }
 
-    fn track_row(&mut self, ui: &mut egui::Ui, track: DeclaredAnimation) {
-        let Ok((timing, endpoint)) = track.planar_track() else {
-            return;
-        };
-        let action = if endpoint.is_some() { "Move" } else { "Reveal" };
-        let remove = ui
-            .horizontal(|ui| {
-                ui.strong(action);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let response = ui.add(theme::icon(theme::DELETE));
-                    theme::describe(response, &format!("Remove {action}"), None).clicked()
-                })
-                .inner
-            })
-            .inner;
+    fn track_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        track: &DeclaredAnimation,
+        timing: TrackTiming,
+        has_endpoint: bool,
+    ) {
+        let action = if has_endpoint { "Move" } else { "Reveal" };
         let mut updated = timing;
         egui::Grid::new("action timing")
             .num_columns(2)
@@ -444,17 +480,93 @@ impl Editor {
                 }
             });
         if updated != timing {
-            let result = self.document.edit_animation(&track, updated, None);
+            let result = self.document.edit_animation(track, updated, None);
             self.animation_result(result);
         }
-        if remove {
-            let result = self.document.remove_animation(&track);
-            self.animation_result(result);
-        } else if endpoint.is_some() && ui.button("Change destination").clicked() {
-            self.start_endpoint(ui.ctx(), Endpoint::Existing(track));
-        }
-        ui.separator();
+        ui.horizontal(|ui| {
+            if has_endpoint && ui.button("Change destination").clicked() {
+                self.start_endpoint(ui.ctx(), Endpoint::Existing(track.clone()));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let remove = ui.add(theme::icon(theme::DELETE));
+                if theme::describe(remove, &format!("Remove {action}"), None).clicked() {
+                    let result = self.document.remove_animation(track);
+                    self.animation_result(result);
+                }
+            });
+        });
     }
+}
+
+fn timeline_ruler(ui: &mut egui::Ui, end: f64) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 16.0), Sense::hover());
+    let end_label = if (0.01..1000.0).contains(&end) {
+        format!("{end:.2} s")
+    } else {
+        format!("{end:.2e} s")
+    };
+    let text_color = ui.visuals().weak_text_color();
+    let font = egui::FontId::monospace(11.0);
+    ui.painter().text(
+        Pos2::new(rect.left() + AXIS_LEFT, rect.center().y),
+        Align2::LEFT_CENTER,
+        "0 s",
+        font.clone(),
+        text_color,
+    );
+    ui.painter().text(
+        Pos2::new(rect.right() - AXIS_RIGHT, rect.center().y),
+        Align2::RIGHT_CENTER,
+        end_label,
+        font,
+        text_color,
+    );
+}
+
+fn timeline_bar(
+    ui: &mut egui::Ui,
+    name: &str,
+    timing: TrackTiming,
+    end: f64,
+    active: bool,
+) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), Sense::click());
+    let finish = timing.start_time + timing.duration;
+    let label = format!("{name} action, {} to {finish} seconds", timing.start_time);
+    let response = theme::describe(response, &label, Some(active));
+    let visuals = ui.visuals();
+    let style = ui.style().interact(&response);
+    let fill = if active {
+        visuals.selection.bg_fill
+    } else if response.hovered() {
+        style.weak_bg_fill
+    } else {
+        visuals.window_fill
+    };
+    let focus = if response.has_focus() {
+        visuals.selection.stroke
+    } else {
+        egui::Stroke::NONE
+    };
+    let painter = ui.painter();
+    painter.rect(rect, 10.0, fill, focus, StrokeKind::Inside);
+    painter.text(
+        Pos2::new(rect.left() + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        name,
+        egui::TextStyle::Body.resolve(ui.style()),
+        visuals.text_color(),
+    );
+    let axis = rect.left() + AXIS_LEFT..=rect.right() - AXIS_RIGHT;
+    let y = rect.center().y;
+    painter.hline(axis.clone(), y, visuals.window_stroke);
+    let start = egui::lerp(axis.clone(), (timing.start_time / end) as f32);
+    let start = start.min(axis.end() - 2.0);
+    let finish = egui::lerp(axis, (finish / end) as f32).max(start + 2.0);
+    let bar = Rect::from_min_max(Pos2::new(start, y - 5.0), Pos2::new(finish, y + 5.0));
+    painter.rect_filled(bar, 3.0, visuals.selection.stroke.color);
+    response.clicked()
 }
 
 fn time_field(

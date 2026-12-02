@@ -374,6 +374,7 @@ impl Editor {
 
     fn replace_document(&mut self, document: Document, name: String) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
+        self.motion = Motion::default();
         self.label = None;
         self.select(None);
         self.python = None;
