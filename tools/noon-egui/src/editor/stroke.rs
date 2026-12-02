@@ -1,7 +1,6 @@
-use eframe::egui::{self, Event, Key, PointerButton, Pos2};
+use eframe::egui::{self, Event, PointerButton, Pos2};
 
 use super::{Editor, Gesture, Tool, DEFAULT_INK};
-use crate::theme;
 
 const MAX_POINTS: usize = 512;
 
@@ -45,23 +44,6 @@ impl StrokeSamples {
 }
 
 impl Editor {
-    pub(super) fn stroke_tool(&mut self, ui: &mut egui::Ui, enabled: bool) {
-        let active = self.tool == Tool::Freehand;
-        let button = theme::icon(theme::FREEHAND)
-            .selected(active)
-            .frame_when_inactive(active)
-            .shortcut_text("P");
-        let control = theme::describe_shortcut(
-            ui.add_enabled(enabled, button),
-            "Freehand",
-            Some(active),
-            egui::KeyboardShortcut::new(egui::Modifiers::NONE, Key::P),
-        );
-        if control.clicked() {
-            self.change_tool(Tool::Freehand);
-        }
-    }
-
     pub(super) fn freehand_input(
         &mut self,
         mut stroke: StrokeSamples,

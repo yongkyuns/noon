@@ -68,7 +68,7 @@ async function touchSmoke() {
   const destination = (image) => pixel(image, 193, 127);
 
   try {
-    await page.touchscreen.tap(113, 93);
+    await page.touchscreen.tap(160, 105);
     const openDrawing = page.locator("#sketch").getByText("Open drawing…", { exact: true });
     await openDrawing.waitFor({ state: "attached" });
     await page.keyboard.press("Escape");
@@ -100,6 +100,26 @@ async function touchSmoke() {
     await touch("touchEnd");
     await expectFrame(page, clip, (frame) => destination(frame) === fill && original(frame) === original(empty),
       "the second touch did not commit the move");
+
+    const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+    for (const name of ["Animate", "Reveal"]) {
+      await control(name).focus();
+      await page.keyboard.press("Enter");
+    }
+    await control("Undo add animation").waitFor({ state: "attached" });
+    await page.touchscreen.tap(210, 105);
+    const slider = page.locator('#sketch [role="slider"][aria-label="Preview"]');
+    await slider.waitFor({ state: "attached" });
+    const { nodes } = await input.send("Accessibility.getFullAXTree");
+    assert.ok(nodes.some((node) => !node.ignored && node.role?.value === "slider" && node.name?.value === "Preview"),
+      "the preview scrubber is missing its name in Chromium's accessibility tree");
+    await expectFrame(page, clip, (frame) => destination(frame) !== fill, "narrow preview did not start at zero");
+    await control("Preview end").focus();
+    await page.keyboard.press("Enter");
+    await expectFrame(page, clip, (frame) => destination(frame) === fill, "narrow preview could not seek to the end");
+    await slider.focus();
+    await page.keyboard.press("Home");
+    await expectFrame(page, clip, (frame) => destination(frame) !== fill, "narrow preview could not rewind");
   } finally {
     await page.close();
   }
@@ -184,14 +204,14 @@ async function accessibilitySmoke() {
   try {
     await control("Rectangle").waitFor({ state: "attached" });
     const { nodes } = await input.send("Accessibility.getFullAXTree");
-    for (const name of ["Select", "Rectangle", "Circle", "Text", "Pan view", "View", "Drawing files", "Fit frame"]) {
+    for (const name of ["Select", "Rectangle", "Circle", "Freehand", "Text", "Pan view", "View", "Drawing files", "Preview drawing", "Fit frame"]) {
       assert.ok(nodes.some((node) => !node.ignored && node.role?.value === "button" && node.name?.value === name),
         `${name} is missing from Chromium's accessibility tree`);
     }
     assert.equal(await control("Rectangle").getAttribute("aria-keyshortcuts"), "R");
     assert.equal(await control("Rectangle").getAttribute("aria-pressed"), "true");
     await page.locator("#sketch").focus();
-    for (const name of ["Select", "Rectangle", "Circle", "Text", "Pan view"]) {
+    for (const name of ["Select", "Rectangle", "Circle", "Freehand", "Text", "Pan view"]) {
       await page.keyboard.press("Tab");
       assert.equal(await page.locator(":focus").textContent(), name, "Tab did not follow the canvas controls");
     }
@@ -519,7 +539,8 @@ async function motionSmoke() {
     await (await picker).setFiles({ name: "animated.noon", mimeType: "application/json", buffer: animatedProject });
     await activate("Discard changes and open");
     await control("Undo add animation").waitFor({ state: "detached" });
-    await activate("Preview timeline");
+    assert.equal(await control("Animate").count(), 0, "opening a drawing selected an object");
+    await activate("Preview drawing");
     await activate("Play preview");
     await slider.and(page.locator('[aria-valuenow="1"]')).waitFor({ state: "attached" });
     await expectFrame(page, clip, frame => atFirstEnd(frame) === fill && atStart(frame) === blank,
@@ -563,8 +584,8 @@ async function circleSmoke() {
     await expectFrame(page, clip, frame => center(frame) === center(drawn), "redo did not restore the circle");
 
     await activate("View");
-    await activate("Insert / Scene");
-    await control("Insert / Scene").waitFor({ state: "detached" });
+    await activate("Scene");
+    await control("Scene").waitFor({ state: "detached" });
     await activate("Circle 1");
     const nameField = control("Edit Object name");
     const agent = page.locator("input:focus, textarea:focus");
@@ -781,11 +802,9 @@ async function labelsSmoke() {
     await activate("Edit label");
     await agent.waitFor({ state: "attached" });
     assert.equal(await field.getAttribute("aria-description"), "Café\nStep two");
-    await page.keyboard.press(command + "+a");
-    await page.keyboard.press("Backspace");
-    await fieldValue("");
-    await page.keyboard.insertText("Measure");
-    await fieldValue("Measure");
+    await page.keyboard.press("Control+End");
+    await page.keyboard.insertText(" revised");
+    await fieldValue("Café\nStep two revised");
     await page.keyboard.press(command + "+Enter");
     await control("Undo edit label").waitFor({ state: "attached" });
     await expectFrame(page, clip, frame => !frame.data.equals(written.data), "the label edit did not render");
@@ -849,6 +868,8 @@ async function freehandSmoke() {
     const blank = await capture(page, clip);
     await page.locator("#sketch").focus();
     await page.keyboard.press("p");
+    await control("Freehand").and(page.locator('[aria-pressed="true"][aria-keyshortcuts="P"]'))
+      .waitFor({ state: "attached" });
     await beginStroke();
     await expectFrame(page, clip, frame => !frame.data.equals(blank.data), "the freehand preview did not paint");
     await page.keyboard.press("Escape");

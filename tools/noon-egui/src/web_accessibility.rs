@@ -38,6 +38,12 @@ impl Control {
             _ => None,
         };
         set_attribute(button, "role", role)?;
+        // A slider's descendants are presentational in browser accessibility trees.
+        set_attribute(
+            button,
+            "aria-label",
+            (self.role == Role::Slider).then_some(self.name.as_str()),
+        )?;
         let checked = self.checked.map(|checked| match checked {
             Toggled::True => "true",
             Toggled::False => "false",

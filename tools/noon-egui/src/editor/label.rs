@@ -2,7 +2,7 @@ use eframe::egui;
 use noon::Mobject;
 use noon_core::{NativePointerCancellation, SemanticAuthoredText, Vec2};
 
-use super::{Editor, Tool, DEFAULT_INK, TWO_ROW_TOOLBAR_WIDTH};
+use super::{Editor, Tool, COMPACT_PANEL_TOP, DEFAULT_INK, TWO_ROW_TOOLBAR_WIDTH};
 use crate::theme;
 
 pub(crate) const EDIT_LABEL: &str = "Edit label";
@@ -133,7 +133,7 @@ impl Editor {
         let width = 228.0_f32.min(bounds.width() - 52.0).max(80.0);
         let top = bounds.top()
             + if bounds.width() < TWO_ROW_TOOLBAR_WIDTH {
-                128.0
+                COMPACT_PANEL_TOP
             } else {
                 80.0
             };

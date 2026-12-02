@@ -5,7 +5,7 @@ use noon::{
 use noon_core::{NativePointerCancellation, RateFunction, TrackTiming, Vec2};
 use noon_runtime::TimelineWakeState;
 
-use super::{Editor, Tool, DUPLICATE};
+use super::{Editor, Tool, DUPLICATE, TWO_ROW_TOOLBAR_WIDTH};
 use crate::theme;
 
 const FIRST_ACTION: TrackTiming = TrackTiming::new(0.0, 1.0, RateFunction::Smooth);
@@ -26,7 +26,7 @@ impl Editor {
         self.document.execution.session().authoring_preview_active()
     }
 
-    fn enter_preview(&mut self, ctx: &egui::Context) {
+    pub(super) fn enter_preview(&mut self, ctx: &egui::Context) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         match self.document.execution.begin_drawing_preview() {
             Ok(Some(_)) => self.seek_preview(ctx, 0.0),
@@ -277,13 +277,8 @@ impl Editor {
                 }
             }
         }
-        if !tracks.is_empty() {
-            if theme::describe(ui.add(theme::icon(theme::PREVIEW)), "Preview drawing", None)
-                .clicked()
-            {
-                self.enter_preview(ui.ctx());
-            }
-            if theme::describe(
+        if !tracks.is_empty()
+            && theme::describe(
                 ui.add(
                     theme::icon(theme::TIMELINE)
                         .selected(self.motion.timeline_open)
@@ -293,52 +288,65 @@ impl Editor {
                 Some(self.motion.timeline_open),
             )
             .clicked()
-            {
-                self.motion.timeline_open = !self.motion.timeline_open;
-            }
+        {
+            self.motion.timeline_open = !self.motion.timeline_open;
         }
     }
 
     fn preview_controls(&mut self, ui: &mut egui::Ui, status: AuthoringPreviewStatus) {
-        ui.horizontal(|ui| {
-            if theme::describe(ui.add(theme::icon(theme::EDIT)), "Return to layout", None).clicked()
-            {
-                self.leave_preview(ui.ctx());
-                return;
+        let compact = ui.ctx().content_rect().width() < TWO_ROW_TOOLBAR_WIDTH;
+        if compact {
+            ui.horizontal(|ui| self.preview_buttons(ui, status));
+            if self.preview_open() {
+                ui.horizontal(|ui| self.preview_scrubber(ui, status.duration, 96.0));
             }
-            let (glyph, name) = if status.playing {
-                (theme::PAUSE, "Pause preview")
-            } else {
-                (theme::PLAY, "Play preview")
-            };
-            let play = ui.add(theme::primary_icon(glyph, ui.visuals()));
-            if theme::describe(play, name, None).clicked() {
-                self.toggle_preview_playback(ui.ctx(), status.playing);
-            }
-            let width = ui.ctx().content_rect().width();
-            if width >= 450.0 {
-                if theme::describe(ui.add(theme::icon(theme::START)), "Preview start", None)
-                    .clicked()
-                {
-                    self.seek_preview(ui.ctx(), 0.0);
+        } else {
+            ui.horizontal(|ui| {
+                self.preview_buttons(ui, status);
+                if self.preview_open() {
+                    ui.separator();
+                    self.preview_scrubber(ui, status.duration, 130.0);
                 }
-                if theme::describe(ui.add(theme::icon(theme::END)), "Preview end", None).clicked() {
-                    self.seek_preview(ui.ctx(), status.duration);
-                }
-            }
-            let mut time = self.document.execution.session().frame().time;
-            ui.spacing_mut().slider_width = (width - 240.0).clamp(45.0, 105.0);
-            if ui
-                .add(
-                    egui::Slider::new(&mut time, 0.0..=status.duration)
-                        .suffix(" s")
-                        .text("Preview"),
-                )
-                .changed()
-            {
-                self.seek_preview(ui.ctx(), time);
-            }
-        });
+            });
+        }
+    }
+
+    fn preview_buttons(&mut self, ui: &mut egui::Ui, status: AuthoringPreviewStatus) {
+        if theme::describe(ui.add(theme::icon(theme::CLOSE)), "Return to layout", None).clicked() {
+            self.leave_preview(ui.ctx());
+            return;
+        }
+        ui.separator();
+        let (glyph, name) = if status.playing {
+            (theme::PAUSE, "Pause preview")
+        } else {
+            (theme::PLAY, "Play preview")
+        };
+        let play = ui.add(theme::primary_icon(glyph, ui.visuals()));
+        if theme::describe(play, name, None).clicked() {
+            self.toggle_preview_playback(ui.ctx(), status.playing);
+        }
+        if theme::describe(ui.add(theme::icon(theme::START)), "Preview start", None).clicked() {
+            self.seek_preview(ui.ctx(), 0.0);
+        }
+        if theme::describe(ui.add(theme::icon(theme::END)), "Preview end", None).clicked() {
+            self.seek_preview(ui.ctx(), status.duration);
+        }
+    }
+
+    fn preview_scrubber(&mut self, ui: &mut egui::Ui, duration: f64, width: f32) {
+        let mut time = self.document.execution.session().frame().time;
+        ui.spacing_mut().slider_width = width;
+        if ui
+            .add(
+                egui::Slider::new(&mut time, 0.0..=duration)
+                    .suffix(" s")
+                    .text("Preview"),
+            )
+            .changed()
+        {
+            self.seek_preview(ui.ctx(), time);
+        }
     }
 
     pub(super) fn timeline(&mut self, ctx: &egui::Context) {
@@ -358,12 +366,6 @@ impl Editor {
             .collapsible(false)
             .default_width(224.0)
             .show(ctx, |ui| {
-                if !self.preview_open() {
-                    let preview = ui.add(theme::icon(theme::PREVIEW));
-                    if theme::describe(preview, "Preview timeline", None).clicked() {
-                        self.enter_preview(ui.ctx());
-                    }
-                }
                 let Some(object) = self.selected.as_ref() else {
                     ui.label("Select an object to see its actions.");
                     return;
