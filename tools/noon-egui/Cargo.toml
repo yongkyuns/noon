@@ -1,0 +1,29 @@
+[package]
+name = "noon-egui-prototype"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.1"
+publish = false
+
+# The application is a standalone consumer of the Noon engine.
+[workspace]
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+eframe = { version = "=0.38.0", default-features = false, features = ["default_fonts", "wgpu"] }
+noon = { path = "../../crates/noon", default-features = false }
+noon-core = { path = "../../crates/noon-core" }
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { version = "=0.38.0", default-features = false, features = ["clipboard", "x11", "wayland"] }
+noon-render-wgpu = { path = "../../crates/noon-render-wgpu", default-features = false, features = ["native"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+noon-render-wgpu = { path = "../../crates/noon-render-wgpu", default-features = false, features = ["web"] }
+wasm-bindgen = "=0.2.129"
+wasm-bindgen-futures = "=0.4.79"
+web-sys = { version = "=0.3.106", features = ["HtmlCanvasElement"] }
+
+[profile.release]
+strip = "symbols"

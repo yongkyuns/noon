@@ -1,0 +1,32 @@
+# Noon Sketch
+
+How do you start a diagram? Drag on the canvas to draw a rectangle. The editor selects it when you release so you can move it immediately.
+
+## Run locally
+
+```sh
+cargo run --locked --manifest-path tools/noon-egui/Cargo.toml
+```
+
+In a WebGPU browser, build the same Rust editor with the matching `wasm-bindgen` CLI.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.129 --locked
+cargo build --locked --release --manifest-path tools/noon-egui/Cargo.toml --target wasm32-unknown-unknown --lib
+wasm-bindgen tools/noon-egui/target/wasm32-unknown-unknown/release/noon_egui_prototype.wasm \
+  --target web --out-dir tools/noon-egui/web/pkg
+python3 -m http.server --bind 127.0.0.1 --directory tools/noon-egui/web 8080
+```
+
+Open [Noon Sketch](http://127.0.0.1:8080) in a WebGPU browser.
+
+## Draw and inspect
+
+- **R** draws a rectangle. **V** selects and moves rectangles. **H**, middle drag, or Space+drag pans the view. Scroll or pinch over the canvas to zoom. **Fit frame** returns to the authored output frame.
+- **Escape** cancels the active gesture. **Delete** removes the selected rectangle.
+- **View** opens the scene list, properties, or source. **Focus canvas** hides the panels and restores the same arrangement when unchecked.
+- **Properties** offers fill colors and chooses straight or hand-drawn outlines for new rectangles.
+- **Source** generates ordinary Noon Python from the committed scene for copy or native `.py` export.
+
+The editor currently supports static rectangles. Picking, drag preview and commit, and rendering use the shared Rust engine. The temporary rectangle-only source generator will be removed when the shared source API in #2782 is available.
