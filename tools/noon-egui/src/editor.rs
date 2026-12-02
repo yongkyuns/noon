@@ -604,6 +604,15 @@ impl Editor {
                                     Some(selected),
                                     egui::KeyboardShortcut::new(egui::Modifiers::NONE, key),
                                 );
+                                if control.enabled() {
+                                    ui.painter().text(
+                                        control.rect.right_bottom() - egui::vec2(5.0, 3.0),
+                                        Align2::RIGHT_BOTTOM,
+                                        key.name(),
+                                        egui::FontId::monospace(10.5),
+                                        ui.visuals().weak_text_color(),
+                                    );
+                                }
                                 if control.clicked() {
                                     self.change_tool(tool);
                                 }

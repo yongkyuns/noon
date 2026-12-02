@@ -39,7 +39,7 @@ Open [Noon Sketch](http://127.0.0.1:8080) in a WebGPU browser.
 
 The editor draws rectangles, circles, labels, and freehand paths, and authors Reveal and Move actions. The shared Rust engine handles picking, edits, preview, rendering, and Python generation. Edit the drawing on the canvas or copy the generated code into a Python scene of your own.
 
-The toolbar uses a local subset of [Google Material Symbols Rounded](https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/variablefont) under the [Apache 2.0 license](assets/material-symbols-LICENSE.txt). Hover for control names and shortcuts. Use **Tab** or **Shift+Tab** to move among controls, and **Enter** or **Space** to activate the focused one. **Escape** closes the View menu.
+The toolbar uses a local subset of [Google Material Symbols Rounded](https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/variablefont) under the [Apache 2.0 license](assets/material-symbols-LICENSE.txt). Each drawing tool shows its shortcut. Hover for the control name. Use **Tab** or **Shift+Tab** to move among controls, and **Enter** or **Space** to activate the focused one. **Escape** closes the View menu.
 
 ## Check browser interactions
 
