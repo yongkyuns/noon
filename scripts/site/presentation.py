@@ -59,13 +59,16 @@ def render_shell(builder, key, title, content, headings, source):
             nav.append(f'<a href="{E(item["slug"])}.html"{active}>{E(item["title"])}</a>')
     toc = ''.join(f'<a href="#{E(identifier)}" class="toc-level-{level}">{E(label)}</a>'
                   for level,identifier,label in headings if 1 < level <= 3)
+    inpage = f'<details class="contents-mobile"><summary>On this page</summary><nav aria-label="On this page">{toc}</nav></details>' if toc else ''
     # Keep source heading IDs and content unchanged. Only group the first title
-    # and introductory paragraph into a readable page header.
+    # and introduction above the contents disclosure on small screens.
     match = re.match(r'\s*(<h1\b.*?</h1>)(\s*<p>.*?</p>)?', content, re.S)
     if match:
         intro = (match[2] or '').replace('<p>', '<p class="lead">', 1)
         heading = f'<header class="page-heading"><p class="page-kicker">{E(group)}</p>{match[1]}{intro}</header>'
-        content = heading + content[match.end():]
+        content = heading + inpage + content[match.end():]
+    else:
+        content = inpage + content
     keys = [n['slug'] for n in builder.navigation]
     adjacent = ''
     if key in keys:
@@ -76,7 +79,6 @@ def render_shell(builder, key, title, content, headings, source):
     help_link = '<a href="troubleshooting.html">Get help</a>' if 'troubleshooting' in keys else ''
     source_url = builder.source_link(source) if source else f'https://github.com/yongkyuns/noon/tree/{builder.revision}'
     description = page.get('description') or f'{title} — Noon documentation.'
-    inpage = f'<details class="contents-mobile"><summary>On this page</summary><nav aria-label="On this page">{toc}</nav></details>' if toc else ''
     rail = f'<aside class="page-contents"><details open><summary>On this page</summary><nav aria-label="On this page">{toc}</nav></details></aside>' if toc else '<aside></aside>'
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -91,4 +93,4 @@ def render_shell(builder, key, title, content, headings, source):
 <form action="search.html" role="search"><label for="docs-search">Search topics and APIs</label><div class="search-box"><input id="docs-search" name="q" type="search" placeholder="Scene, export, text…"><button>Search</button></div></form>
 <nav aria-label="Documentation">{''.join(nav)}</nav><p class="sidebar-note"><span class="experimental">Experimental</span><br>APIs and host coverage are evolving.</p></details></aside>
 <main id="main" class="docs-content"><nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../index.html">Noon</a><span aria-hidden="true">/</span><a href="index.html">Docs</a><span aria-hidden="true">/</span><span aria-current="page">{E(title)}</span></nav>
-{inpage}{content}{adjacent}<footer class="source-note"><a href="{E(source_url)}">View page source ↗</a>{help_link}<a href="#main">Back to top ↑</a><span class="revision">Source <code>{builder.revision[:12]}</code></span></footer></main>{rail}</div></body></html>'''
+{content}{adjacent}<footer class="source-note"><a href="{E(source_url)}">View page source ↗</a>{help_link}<a href="#main">Back to top ↑</a><span class="revision">Source <code>{builder.revision[:12]}</code></span></footer></main>{rail}</div></body></html>'''

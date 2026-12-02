@@ -1,34 +1,31 @@
 # Noon documentation
 
-These docs cover writing and running scenes in Python and Rust. The browser
-tutorial shows how to edit an example and how Noon handles source errors.
+Change a running animation in your browser, then decide how you want to keep
+working. The first tutorial uses Python and needs no installation. The native
+walkthroughs use the same scene concepts in Python and Rust.
 
 <!-- noon:paths start -->
 
 ## Tutorials and guides
 
-1. **[Getting started](getting-started.html).** Run a scene and change its
-   appearance and timing.
-2. **[Scenes and animation](guide.html).** Arrange and group objects, then animate
-   them in parallel or in sequence.
-3. **[Installation](installation.html).** Use the browser playground or build
-   native Python and Rust from a source checkout.
-4. **[Export](export.html).** Save a finite scene as frames or video.
+- **[Choose your setup](installation.html)** to build from a checkout or run
+  the paired lesson in a native window.
+- **[Learn scene authoring](guide.html)** to group shapes, sequence animations,
+  and find examples for text, effects, and 3D.
+- **[Export a scene](export.html)** to save frames or video from finite scenes.
 
 ## Reference
 
 <!-- noon:paths reference -->
 
-[Playback and interaction](playback.html) explains the capabilities of live and
-replayable scenes. [Troubleshooting](troubleshooting.html) helps with blank output,
-source errors, native builds, and export failures.
+Already know the name of a class or function? [Search by symbol](search.html)
+or open the [Python symbol index](api.html#python) or [Rust API](rust/noon/index.html).
+For viewer controls, see [Playback and interaction](playback.html). For blank
+output, edit errors, native builds, or export failures, see
+[Troubleshooting](troubleshooting.html).
 
 ## Current status
 
-Noon is experimental. Python runs in the browser and natively. Rust has native
-and WebAssembly paths. Feature coverage differs between hosts. The API reference
-lists the declarations in this source revision.
-
-ManimCE is the reference for supported Python authoring behavior and visuals.
-See the [implementation reference](reference.html) for host coverage. Each page
-links to its source and records the revision it was built from.
+Noon is experimental. The Python interface draws on Manim Community Edition.
+Check the [implementation reference](reference.html) for features and limits
+on your host. Each page links to its source revision.

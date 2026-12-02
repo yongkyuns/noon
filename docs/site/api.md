@@ -1,7 +1,8 @@
 # API reference
 
-Look up a symbol after learning the basic scene model. Python declarations and
-Rustdoc are generated from the same source revision as this website.
+Find a signature, default value, or source declaration for the version shown
+in these docs. Use the Python index for browser and native Python, and
+Rustdoc for Rust types and traits.
 
 ## Choose a reference
 
@@ -28,9 +29,10 @@ page has a link back to this documentation. Host-specific setup is covered in
 
 ## Python
 
-Search below by class, function, constant, or source module. Each callable page
-lists its declared signature, defaults, annotations, documentation and source.
-Class pages identify bases and list declared members.
+Use **Find a symbol** below for classes, functions, constants, or source
+modules. To look up playback, open [`Scene`](python-Scene.html) and select
+`Scene.play` in **On this page**. Callable entries show the signature,
+defaults, and a link to the declaration.
 
 <!-- noon:python-index -->
 

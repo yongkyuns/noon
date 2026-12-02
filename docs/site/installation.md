@@ -37,8 +37,8 @@ python3 scripts/build-native-python.py --profile dev
 PYTHONPATH=build/python python3 -m noon_native web/python/examples/first_lesson.py
 ```
 
-The expected result is a native viewer, not a browser tab. This path uses CPython
-with the Rust engine and does not need Pyodide. See [native Python details](native-python.html)
+Look for an equation above a square and a circle that move right together.
+The native viewer runs CPython with the Rust engine. See [native Python details](native-python.html)
 for interpreter/platform requirements, wheel candidates, headless modes and
 unsupported combinations. Then continue with the [Python walkthrough](python.html).
 
@@ -47,10 +47,10 @@ unsupported combinations. Then continue with the [Python walkthrough](python.htm
 Run the same paired lesson through the Rust host:
 
 ```sh
-cargo run -p noon-native --example first_lesson
+cargo run --locked -p noon-native --example first_lesson
 ```
 
-The expected result is a native window with the lesson. Python is not required.
+The native window shows the same shapes and motion using Rust alone.
 The [Rust walkthrough](rust.html) explains its complete source and synchronous
 control flow. [Rust library details](native-rust.html) covers application setup.
 

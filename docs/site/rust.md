@@ -1,9 +1,8 @@
 # Rust walkthrough
 
-Rust is a first-class authoring path. You can use ordinary synchronous functions
-and loops with `BlockingScene`; async syntax is not required for this lesson.
-The following source is included directly from the repository, so the guide does
-not keep an independent copy of its API calls.
+Move two shapes as a group, open the scene in a native window, and export it as
+video or PNG frames. The constructor uses a synchronous `BlockingScene`,
+ordinary Rust functions, and a loop. This is the [same lesson as in Python](python.html).
 
 ## The complete synchronous lesson
 
@@ -24,13 +23,12 @@ The title, formula and final caption use the same scene resource path.
 ## Run in a native window
 
 ```sh
-cargo run -p noon-native --example first_lesson
+cargo run --locked -p noon-native --example first_lesson
 ```
 
-The host runner accepts the scene constructor and owns the native window and
-event loop. See [Rust library details](native-rust.html) for a complete application
-and current checkout dependency setup. Do not copy a public registry dependency
-name before the package name is finalized.
+Run from the checkout root after [setting up native Rust](installation.html#native-rust).
+The window shows a title, an equation, two steps to the right, and a final caption.
+See [Rust library details](native-rust.html) for using the host runner in your application.
 
 ## Export the unchanged constructor
 
