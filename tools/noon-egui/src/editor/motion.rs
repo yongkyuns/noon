@@ -230,11 +230,12 @@ impl Editor {
     }
 
     fn selected_motion_controls(&mut self, ui: &mut egui::Ui, object: &Mobject) {
-        if super::label::is_label(object)
-            && theme::describe(ui.add(theme::icon(theme::TEXT)), super::EDIT_LABEL, None).clicked()
-        {
-            self.start_label_edit(object);
-            return;
+        if let Some(kind) = self.document.label_kind(object) {
+            let edit = ui.add(theme::icon(theme::TEXT));
+            if theme::describe(edit, kind.edit_action(), None).clicked() {
+                self.start_label_edit(object);
+                return;
+            }
         }
         if let Some(path) = self.document.vector_path(object) {
             let edit = ui.add_enabled(self.gesture.is_none(), theme::icon(theme::PATH));

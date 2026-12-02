@@ -10,6 +10,7 @@ import { browserArgs } from "../../../scripts/manim-raster-support.mjs";
 const webRoot = fileURLToPath(new URL("../web", import.meta.url));
 const server = await serveRepository(webRoot, 0);
 let browser;
+const equations = process.env.NOON_SKETCH_EQUATIONS === "1";
 
 async function openSketch(viewport, { hasTouch = false, colorScheme = "light", acceptDownloads = true } = {}) {
   const page = await browser.newPage({
@@ -822,6 +823,7 @@ async function labelsSmoke() {
     assert.equal(await control("Text").getAttribute("aria-keyshortcuts"), "T");
     await page.mouse.click(520, 255);
     await agent.waitFor({ state: "attached" });
+    assert.equal(await control("Math equation").count(), equations ? 1 : 0, "the test profile must match the browser build");
     await page.keyboard.insertText("Discard this draft");
     await activate("Cancel label");
     await field.waitFor({ state: "detached" });
@@ -967,6 +969,7 @@ async function freehandSmoke() {
     assert.deepEqual(revised.content.path.commands.slice(1), object.content.path.commands.slice(1));
     assert.deepEqual(revised.transform, object.transform);
     assert.deepEqual(revised.style, object.style);
+    await control("Download drawing").waitFor({ state: "detached" });
     await activate("Undo edit path");
     await control("Redo edit path").focus();
     await page.keyboard.press("ArrowRight");
@@ -976,6 +979,77 @@ async function freehandSmoke() {
     const python = page.waitForEvent("download", { timeout: 5000 });
     await activate("Download .py");
     assert.match(await readFile(await (await python).path(), "utf8"), /fill=None, fill_opacity=0,/);
+  } finally {
+    await page.close();
+  }
+}
+
+async function equationSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const clip = { x: 400, y: 226, width: 240, height: 68 };
+  const status = { x: 8, y: 657, width: 380, height: 56 };
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    const button = control(name).and(page.locator(":enabled"));
+    await button.waitFor({ state: "attached" });
+    await button.focus();
+    await page.keyboard.press("Enter");
+  };
+  const field = control("Edit Equation (Typst)");
+  const equation = (value) => field.and(page.locator(`[aria-description="${value}"]`));
+  const command = process.platform === "darwin" ? "Meta" : "Control";
+  const enterFormula = async (source, replace = false) => {
+    await page.locator("input:focus").waitFor({ state: "attached" });
+    if (replace) await page.keyboard.press(command + "+a");
+    await page.keyboard.insertText(source);
+    await equation(source).waitFor({ state: "attached" });
+  };
+  try {
+    const empty = await capture(page, clip);
+    await activate("Text");
+    await page.mouse.click(520, 258);
+    await activate("Math equation");
+    await activate("Edit Equation (Typst)");
+    await enterFormula("frac(x, 2) = 3");
+    await activate("Apply equation");
+    await control("Undo add label").waitFor({ state: "attached" });
+    const initial = await expectFrame(page, clip, frame => !frame.data.equals(empty.data), "the fraction did not render");
+
+    await activate("Drawing files");
+    const download = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const original = await readFile(await (await download).path());
+    await control("Download drawing").waitFor({ state: "detached" });
+    await activate("Drawing files");
+    const picker = page.waitForEvent("filechooser", { timeout: 5000 });
+    await activate("Open drawing…");
+    await (await picker).setFiles({ name: "equation.noon", mimeType: "application/json", buffer: original });
+    await activate("Discard changes and open");
+    await control("Undo add label").waitFor({ state: "detached" });
+    await activate("View");
+    await activate("Scene");
+    await activate("Label 1");
+    await activate("Edit equation");
+    await equation("frac(x, 2) = 3").waitFor({ state: "attached" });
+    await enterFormula("frac(", true);
+    const beforeError = await capture(page, status);
+    await activate("Apply equation");
+    await expectFrame(page, status, frame => !frame.data.equals(beforeError.data), "the invalid equation did not show an error");
+    await equation("frac(").waitFor({ state: "attached" });
+    assert.equal(await control("Undo edit label").count(), 0, "the invalid equation was committed");
+
+    await activate("Edit Equation (Typst)");
+    await enterFormula("sqrt(x) = 4", true);
+    await activate("Apply equation");
+    await control("Undo edit label").waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => !frame.data.equals(initial.data), "the revised equation did not render");
+    await activate("View");
+    await activate("Source");
+    const exported = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download .py");
+    assert.match(await readFile(await (await exported).path(), "utf8"), /MathTypst\("sqrt\(x\) = 4", font_size=36/);
+    await activate("Undo edit label");
+    await expectFrame(page, clip, frame => frame.data.equals(initial.data), "undo did not restore the fraction");
   } finally {
     await page.close();
   }
@@ -1069,6 +1143,7 @@ try {
   await duplicateSmoke();
   await groupingSmoke();
   await labelsSmoke();
+  if (equations) await equationSmoke();
   await freehandSmoke();
   await connectorSmoke();
   assert.deepEqual(browserErrors, []);
