@@ -7,10 +7,24 @@ import shlex
 import subprocess
 
 
-def official_sources(source, architecture):
+def ubuntu_mirror_reachable(uri):
+    try:
+        probe = subprocess.run(["/usr/bin/curl", "--fail", "--silent", "--head",
+                                "--max-time", "7", "--output", "/dev/null", uri + "dists/"],
+                               timeout=8)
+    except subprocess.TimeoutExpired:
+        return False
+    return probe.returncode == 0
+
+
+def official_sources(source, architecture, *, reachable=None):
     if architecture in {"amd64", "i386"}:
         archive = "https://archive.ubuntu.com/ubuntu/"
         security = "https://security.ubuntu.com/ubuntu/"
+        if reachable is not None:
+            azure = "https://azure.archive.ubuntu.com/ubuntu/"
+            archive = archive if reachable(archive) else azure
+            security = security if reachable(security) else azure
     elif architecture in {"arm64", "armhf", "ppc64el", "riscv64", "s390x"}:
         archive = security = "https://ports.ubuntu.com/ubuntu-ports/"
     else:
@@ -103,6 +117,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--architecture")
+    parser.add_argument("--select-reachable-mirrors", action="store_true",
+                        help="use the Azure mirror if an official HTTPS endpoint is unreachable")
     parser.add_argument("--playwright-config", action="store_true",
                         help="emit bounded Playwright APT configuration for this generated source")
     arguments = parser.parse_args()
@@ -111,7 +127,8 @@ def main():
         return
     architecture = arguments.architecture or subprocess.check_output(
         ["/usr/bin/dpkg", "--print-architecture"], text=True).strip()
-    print(official_sources(arguments.source.read_text(), architecture), end="")
+    reachable = ubuntu_mirror_reachable if arguments.select_reachable_mirrors else None
+    print(official_sources(arguments.source.read_text(), architecture, reachable=reachable), end="")
 
 
 if __name__ == "__main__":
