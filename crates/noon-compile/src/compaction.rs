@@ -408,6 +408,7 @@ mod tests {
             end_vertex: ObjectId::new(2),
             line: ObjectId::new(3),
             kind: CompiledGraphDependencyKind::Line,
+            anchors: None,
         }
     }
 

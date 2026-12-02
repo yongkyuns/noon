@@ -4,10 +4,10 @@ mod effect;
 use std::collections::{HashMap, HashSet};
 
 use noon_core::{
-    GraphEdgeId, ObjectId, PreparedSemanticMutationTransaction, SemanticGraphEdgeDependency,
-    SemanticMutation, SemanticMutationTransaction, SemanticNodeCreation, SemanticNodeId,
-    SemanticNodeKind, SemanticObjectContent, SemanticObjectProperty, SemanticObjectRole,
-    SemanticTransactionGraphDeclaration, SemanticTransactionGraphEdgeDependency,
+    ObjectId, PreparedSemanticMutationTransaction, SemanticMutation, SemanticMutationTransaction,
+    SemanticNodeCreation, SemanticNodeId, SemanticNodeKind, SemanticObjectContent,
+    SemanticObjectProperty, SemanticObjectRole, SemanticTransactionGraphDeclaration,
+    SemanticTransactionGraphEdgeBinding, SemanticTransactionGraphEdgeDependency,
     SemanticTransactionNodeRef, SemanticTransactionReadError,
 };
 
@@ -1177,11 +1177,9 @@ fn lower_transaction_graph(
             lower_graph_dependency(
                 prepared,
                 scope,
-                edge.id,
                 vertices[&edge.start],
                 vertices[&edge.end],
-                binding.line(),
-                binding.dependency(),
+                binding,
             )
         })
         .collect()
@@ -1199,22 +1197,9 @@ fn lower_existing_graph(
             let binding = graph
                 .edge_binding(edge.id)
                 .expect("validated graph edge binding");
-            let dependency = match binding.dependency() {
-                SemanticGraphEdgeDependency::Line => SemanticTransactionGraphEdgeDependency::Line,
-                SemanticGraphEdgeDependency::Arrow {
-                    end_tip,
-                    start_tip,
-                    policy,
-                } => SemanticTransactionGraphEdgeDependency::Arrow {
-                    end_tip: end_tip.into(),
-                    start_tip: start_tip.map(Into::into),
-                    policy,
-                },
-            };
             lower_graph_dependency(
                 prepared,
                 scope,
-                edge.id,
                 graph
                     .vertex_node(edge.start)
                     .expect("validated start binding")
@@ -1223,8 +1208,7 @@ fn lower_existing_graph(
                     .vertex_node(edge.end)
                     .expect("validated end binding")
                     .into(),
-                binding.line().into(),
-                dependency,
+                SemanticTransactionGraphEdgeBinding::map_existing(binding, Into::into),
             )
         })
         .collect()
@@ -1233,11 +1217,9 @@ fn lower_existing_graph(
 fn lower_graph_dependency(
     prepared: &PreparedSemanticMutationTransaction<'_>,
     scope: SemanticNodeId,
-    edge: GraphEdgeId,
     start: SemanticTransactionNodeRef,
     end: SemanticTransactionNodeRef,
-    line: SemanticTransactionNodeRef,
-    dependency: SemanticTransactionGraphEdgeDependency,
+    binding: SemanticTransactionGraphEdgeBinding,
 ) -> Result<CompiledGraphDependencyDefinition, SemanticPublicationLoweringError> {
     let resolve = |node| {
         prepared
@@ -1245,16 +1227,18 @@ fn lower_graph_dependency(
             .map(semantic_execution_object_id)
             .expect("validated graph dependency survives the prepared transaction")
     };
-    let kind = match dependency {
+    let line = binding.line();
+    let line_id = prepared
+        .planned_node_id(line)
+        .expect("validated graph line");
+    let edge = binding.id();
+    let kind = match binding.dependency() {
         SemanticTransactionGraphEdgeDependency::Line => CompiledGraphDependencyKind::Line,
         SemanticTransactionGraphEdgeDependency::Arrow {
             end_tip,
             start_tip,
             policy,
         } => {
-            let line_id = prepared
-                .planned_node_id(line)
-                .expect("validated graph line survives preparation");
             let shaft = prepared.proposed_object_state(line)?;
             let SemanticObjectRole::ArrowShaft(shaft_policy) = shaft.role() else {
                 return Err(SemanticLoweringError::InvalidGraphDependency {
@@ -1298,6 +1282,7 @@ fn lower_graph_dependency(
         end_vertex: resolve(end),
         line: resolve(line),
         kind,
+        anchors: super::projection::lower_graph_anchors(binding.anchors(), line_id)?,
     })
 }
 
