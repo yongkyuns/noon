@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { PNG } from "pngjs";
+
+import { serveRepository } from "../../../scripts/browser-test-server.mjs";
+import { browserArgs } from "../../../scripts/manim-raster-support.mjs";
+
+const webRoot = fileURLToPath(new URL("../web", import.meta.url));
+const server = await serveRepository(webRoot, 0);
+let browser;
+
+async function openSketch(viewport, { hasTouch = false } = {}) {
+  const page = await browser.newPage({
+    viewport,
+    deviceScaleFactor: 2,
+    colorScheme: "light",
+    hasTouch,
+  });
+  page.on("pageerror", (error) => browserErrors.push(error.message));
+  await page.goto(`${server.baseUrl}/index.html`);
+  await page.locator("#startup[hidden]").waitFor({ state: "attached" });
+  await expectViewport(page, viewport);
+  return page;
+}
+
+async function expectViewport(page, { width, height }) {
+  await page.waitForFunction(({ width, height }) => {
+    const canvas = document.querySelector("#sketch");
+    return canvas.clientWidth === width && canvas.clientHeight === height
+      && canvas.width === canvas.clientWidth * devicePixelRatio
+      && canvas.height === canvas.clientHeight * devicePixelRatio
+      && devicePixelRatio === 2;
+  }, { width, height });
+}
+
+const browserErrors = [];
+
+async function capture(page, clip) {
+  return PNG.sync.read(await page.screenshot({ scale: "css", clip }));
+}
+
+function pixel(image, x, y) {
+  const i = (y * image.width + x) * 4;
+  return image.data.readUInt32BE(i);
+}
+
+async function expectFrame(page, clip, predicate, label) {
+  const limit = Date.now() + 5_000;
+  do {
+    const frame = await capture(page, clip);
+    if (predicate(frame)) return frame;
+  } while (Date.now() < limit);
+  assert.fail(label);
+}
+
+async function touchSmoke() {
+  const clip = { x: 70, y: 300, width: 250, height: 200 };
+  const page = await openSketch({ width: 390, height: 750 }, { hasTouch: true });
+  const input = await page.context().newCDPSession(page);
+  const touch = (type, point) => input.send("Input.dispatchTouchEvent", {
+    type,
+    touchPoints: point === undefined ? [] : [{ id: 1, x: point[0], y: point[1] }],
+  });
+  const original = (image) => pixel(image, 80, 58);
+  const destination = (image) => pixel(image, 193, 127);
+
+  try {
+    const empty = await capture(page, clip);
+    await touch("touchStart", [108, 326]);
+    await touch("touchMove", [229, 409]);
+    await expectFrame(page, clip, (frame) => !frame.data.equals(empty.data), "drawing outline did not appear");
+    await touch("touchEnd");
+    const drawn = await expectFrame(page, clip, (frame) => original(frame) !== destination(frame)
+      && original(frame) !== original(empty), "the rectangle fill never appeared");
+    const fill = original(drawn);
+    assert.notEqual(destination(drawn), fill, "the destination must start empty");
+
+    await touch("touchStart", [175, 366]);
+    await touch("touchMove", [219, 398]);
+    await expectFrame(page, clip, (frame) => !frame.data.equals(drawn.data), "move preview did not appear");
+    await touch("touchMove", [240, 438]);
+    await expectFrame(page, clip, (frame) => destination(frame) === fill, "touch preview did not reach the destination");
+    await touch("touchCancel");
+    await expectFrame(page, clip, (frame) => frame.data.equals(drawn.data), "touch cancellation did not restore the rectangle");
+
+    await touch("touchStart", [175, 366]);
+    await touch("touchMove", [218, 391]);
+    await expectFrame(page, clip, (frame) => !frame.data.equals(drawn.data), "the next touch could not acquire the rectangle");
+    await touch("touchMove", [240, 426]);
+    await expectFrame(page, clip, (frame) => destination(frame) === fill, "the second touch did not preview at the destination");
+    await touch("touchEnd");
+    await expectFrame(page, clip, (frame) => destination(frame) === fill && original(frame) === original(empty),
+      "the second touch did not commit the move");
+  } finally {
+    await page.close();
+  }
+}
+
+async function panelSmoke() {
+  const clip = { x: 300, y: 240, width: 360, height: 220 };
+  const panel = { x: 860, y: 70, width: 225, height: 185 };
+  const menu = { x: 640, y: 75, width: 95, height: 160 };
+  const page = await openSketch({ width: 1100, height: 720 });
+  const view = { x: 655, y: 44 };
+  const original = (image) => pixel(image, 118, 75);
+  const destination = (image) => pixel(image, 292, 92);
+  const toggleView = async (y) => {
+    const closed = await capture(page, menu);
+    await page.mouse.click(view.x, view.y);
+    await expectFrame(page, menu, (frame) => !frame.data.equals(closed.data), "View did not open");
+    await page.mouse.click(view.x + 12, y);
+    await expectFrame(page, menu, (frame) => frame.data.equals(closed.data), "View did not close");
+  };
+
+  try {
+    const empty = await capture(page, clip);
+    await page.mouse.move(360, 280);
+    await page.mouse.down();
+    await page.mouse.move(535, 388, { steps: 4 });
+    await expectFrame(page, clip, (frame) => !frame.data.equals(empty.data), "mouse drawing outline did not appear");
+    await page.mouse.up();
+    const drawn = await expectFrame(page, clip, (frame) => original(frame) !== original(empty), "mouse draw did not commit");
+    const fill = original(drawn);
+
+    await page.keyboard.down("Space");
+    await page.mouse.move(450, 325);
+    await page.mouse.down();
+    await page.mouse.move(572, 350, { steps: 4 });
+    const panned = await expectFrame(page, clip, (frame) => destination(frame) === fill && original(frame) === original(empty),
+      "Space-drag did not pan the selected object");
+    await page.mouse.up();
+    await page.keyboard.up("Space");
+
+    const panelClosed = await capture(page, panel);
+    await toggleView(140); // Properties
+    const panelOpen = await expectFrame(page, panel, (frame) => !frame.data.equals(panelClosed.data), "Properties did not open");
+    assert.ok((await capture(page, clip)).data.equals(panned.data), "opening Properties changed the canvas");
+    await toggleView(82); // Focus canvas
+    await expectFrame(page, panel, (frame) => frame.data.equals(panelClosed.data), "Focus canvas did not hide Properties");
+    assert.ok((await capture(page, clip)).data.equals(panned.data), "Focus canvas changed the canvas");
+    await toggleView(82);
+    await expectFrame(page, panel, (frame) => frame.data.equals(panelOpen.data), "leaving Focus canvas did not restore Properties");
+
+    await page.mouse.click(1055, 677); // Fit frame
+    await expectFrame(page, clip, (frame) => frame.data.equals(drawn.data),
+      "Fit frame did not restore the selected drawing after Space-drag");
+
+    await page.mouse.move(446, 334);
+    await page.mouse.down();
+    await page.mouse.move(570, 360, { steps: 4 });
+    await expectFrame(page, clip, (frame) => destination(frame) === fill, "mouse drag did not preview at the destination");
+    const resized = { width: 1000, height: 720 };
+    await page.setViewportSize(resized);
+    await expectViewport(page, resized);
+    await page.mouse.up();
+    const restored = { width: 1100, height: 720 };
+    await page.setViewportSize(restored);
+    await expectViewport(page, restored);
+    await expectFrame(page, clip, (frame) => frame.data.equals(drawn.data),
+      "resizing during a move did not restore the original selected drawing");
+  } finally {
+    await page.close();
+  }
+}
+
+try {
+  browser = await chromium.launch({
+    args: [...browserArgs("webgpu"), "--force-device-scale-factor=2"],
+  });
+  await touchSmoke();
+  await panelSmoke();
+  assert.deepEqual(browserErrors, []);
+  console.log("Noon Sketch WebGPU touch, Space-drag, floating-panel, and resize checks passed.");
+} finally {
+  await browser?.close();
+  await server.close();
+}
