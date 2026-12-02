@@ -26,7 +26,7 @@ pub enum SceneFileError {
     Unsupported(&'static str),
     MissingGeometry,
     MissingText,
-    #[cfg(feature = "native-text")]
+    #[cfg(any(feature = "native-text", feature = "typst"))]
     Text(crate::TextAuthoringError),
     Authoring(AuthoringError),
     Connection(crate::GraphAuthoringError),
@@ -42,7 +42,7 @@ impl std::fmt::Display for SceneFileError {
             Self::Unsupported(reason) => f.write_str(reason),
             Self::MissingGeometry => f.write_str("the authored path resource is missing"),
             Self::MissingText => f.write_str("the authored text resource is missing"),
-            #[cfg(feature = "native-text")]
+            #[cfg(any(feature = "native-text", feature = "typst"))]
             Self::Text(error) => error.fmt(f),
             Self::Authoring(error) => error.fmt(f),
             Self::Connection(error) => error.fmt(f),
@@ -58,7 +58,7 @@ impl std::error::Error for SceneFileError {
             Self::Format(error) => Some(error),
             Self::Authoring(error) => Some(error),
             Self::Connection(error) => Some(error),
-            #[cfg(feature = "native-text")]
+            #[cfg(any(feature = "native-text", feature = "typst"))]
             Self::Text(error) => Some(error),
             Self::Execution(error) => Some(error),
             Self::Preview(error) => Some(error),
@@ -269,6 +269,11 @@ enum FileContent {
         source: String,
         input: noon_core::SemanticPlainText,
     },
+    Typst {
+        source: String,
+        math: bool,
+        font_size: f32,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -347,7 +352,7 @@ impl Scene {
     pub fn to_authoring_python(&self) -> Result<String, SceneFileError> {
         let file = SceneFile::capture(self)?;
         let mut source = String::from(
-            "from noon import Circle, Color, Create, Group, Line, Path, Rectangle, Scene, SketchStroke, Text, VectorPath, linear, smooth\n\n\nclass Drawing(Scene):\n    def construct(self):\n",
+            "from noon import Circle, Color, Create, Group, Line, MathTypst, Path, Rectangle, Scene, SketchStroke, Text, Typst, VectorPath, linear, smooth\n\n\nclass Drawing(Scene):\n    def construct(self):\n",
         );
         for (index, object) in file.objects.iter().enumerate() {
             object.write_python(index + 1, &mut source)?;
@@ -637,17 +642,25 @@ fn capture_member(
             None => return Err(SceneFileError::MissingGeometry),
         },
         None => {
-            let input = state.plain_text().ok_or(SceneFileError::Unsupported(
-                "the drawing file profile requires an editable plain text declaration",
+            let input = state.authored_text().ok_or(SceneFileError::Unsupported(
+                "the drawing file profile requires supported text inputs and bundled fonts",
             ))?;
             let resource = state
                 .content
                 .text()
                 .and_then(|handle| store.text_resources().get(handle))
                 .ok_or(SceneFileError::MissingText)?;
-            FileContent::Text {
-                source: resource.source.to_string(),
-                input: input.clone(),
+            let source = resource.source.to_string();
+            match input {
+                noon_core::SemanticAuthoredText::Plain(input) => FileContent::Text {
+                    source,
+                    input: input.clone(),
+                },
+                noon_core::SemanticAuthoredText::Typst { font_size } => FileContent::Typst {
+                    source,
+                    math: resource.kind == noon_core::TextSourceKind::MathTypst,
+                    font_size: *font_size,
+                },
             }
         }
     };
@@ -801,6 +814,23 @@ impl FileObject {
                     "the file requires native text support",
                 ))
             }
+            #[cfg(feature = "typst")]
+            FileContent::Typst {
+                source,
+                math,
+                font_size,
+            } => if math {
+                scene.math_typst(crate::MathTypst::new(source).with_font_size(font_size))
+            } else {
+                scene.typst(crate::Typst::new(source).with_font_size(font_size))
+            }
+            .map_err(SceneFileError::Text)?,
+            #[cfg(not(feature = "typst"))]
+            FileContent::Typst { .. } => {
+                return Err(SceneFileError::Unsupported(
+                    "the file requires Typst support",
+                ))
+            }
         };
         let mut transaction = SemanticMutationTransaction::new();
         transaction.set_object_transform(object.node_id(), self.transform.into());
@@ -818,9 +848,6 @@ impl FileObject {
             writeln!(out, "        # {name:?}").expect("writing to a string");
         }
         let name = format!("object_{index}");
-        if let FileContent::Text { source, input } = &self.content {
-            return self.write_python_text(out, &name, source, input);
-        }
         let shape = match &self.content {
             FileContent::Rectangle { size } => {
                 format!("Rectangle(width={}, height={}", size.x, size.y)
@@ -853,7 +880,36 @@ impl FileObject {
                 }
                 format!("Path({source}")
             }
-            FileContent::Text { .. } => unreachable!("text handled above"),
+            FileContent::Text { source, input } => {
+                return self.write_python_text(
+                    out,
+                    &name,
+                    format_args!(
+                        "Text({}, font={}, font_size={}, line_spacing={}",
+                        python_literal(source),
+                        python_literal(&input.font),
+                        input.font_size,
+                        input.line_spacing
+                    ),
+                    1.0 / 72.0,
+                );
+            }
+            FileContent::Typst {
+                source,
+                math,
+                font_size,
+            } => {
+                let constructor = if *math { "MathTypst" } else { "Typst" };
+                return self.write_python_text(
+                    out,
+                    &name,
+                    format_args!(
+                        "{constructor}({}, font_size={font_size}",
+                        python_literal(source)
+                    ),
+                    f64::from(*font_size) * (1.0 / 960.0),
+                );
+            }
         };
         let style = &self.style;
         let mut stroke = color(&style.stroke);
@@ -910,8 +966,8 @@ impl FileObject {
         &self,
         out: &mut String,
         name: &str,
-        source: &str,
-        input: &noon_core::SemanticPlainText,
+        constructor: std::fmt::Arguments<'_>,
+        constructor_scale: f64,
     ) -> Result<(), SceneFileError> {
         let pose = self.transform;
         if self.style.fill.is_none()
@@ -921,15 +977,17 @@ impl FileObject {
             || pose.scale.x <= 0.0
         {
             return Err(SceneFileError::Unsupported(
-                "Python plain text requires solid fill and a positive uniform scale",
+                "Python text requires solid fill and a positive uniform scale",
             ));
         }
-        let literal = |value: &str| serde_json::to_string(value).expect("string is encodable");
-        writeln!(out, "        {name} = Text({}, font={}, font_size={}, line_spacing={}, color={}, opacity={})",
-            literal(source), literal(&input.font), input.font_size, input.line_spacing,
-            color(&self.style.fill), self.style.object_opacity,
-        ).expect("writing to a string");
-        let scale = pose.scale.x * 72.0;
+        writeln!(
+            out,
+            "        {name} = {constructor}, color={}, opacity={})",
+            color(&self.style.fill),
+            self.style.object_opacity,
+        )
+        .expect("writing to a string");
+        let scale = pose.scale.x / constructor_scale;
         if scale != 1.0 {
             writeln!(out, "        {name}.scale({scale})").expect("writing to a string");
         }
@@ -951,6 +1009,10 @@ impl FileObject {
         }
         Ok(())
     }
+}
+
+fn python_literal(value: &str) -> String {
+    serde_json::to_string(value).expect("string is encodable")
 }
 
 fn point(value: Vec2) -> String {
@@ -1161,6 +1223,35 @@ mod tests {
         let literal = serde_json::to_string("Request \n日本").unwrap();
         assert!(python.contains(&format!("Text({literal}, font=")));
         assert!(python.contains("font_size=26, line_spacing=1.15"));
+    }
+
+    #[cfg(all(feature = "typst", feature = "bundled-fonts"))]
+    #[test]
+    fn typst_math_reopens_at_its_authored_font_size() {
+        let mut scene = Scene::new();
+        let formula = "sum_(i=1)^n i = n(n+1)/2";
+        let math = scene
+            .math_typst(crate::MathTypst::new(formula).with_font_size(36.0))
+            .unwrap();
+        scene.set_translation(&math, 1.0, -1.5).unwrap();
+        scene.add(&math).unwrap();
+
+        let file = scene.encode_authoring_file().unwrap();
+        let reopened = Scene::decode_authoring_file(&file).unwrap();
+        assert_eq!(reopened.scene().encode_authoring_file().unwrap(), file);
+        let node = reopened.scene().root_member_ids().unwrap()[0];
+        let restored =
+            Mobject::from_node(reopened.scene().integration_store().clone(), node).unwrap();
+        assert_eq!(restored.text_source().unwrap().as_ref(), formula);
+        assert_eq!(
+            restored.layout_bounds().unwrap(),
+            math.layout_bounds().unwrap()
+        );
+        assert!(reopened
+            .scene()
+            .to_authoring_python()
+            .unwrap()
+            .contains(&format!("MathTypst({formula:?}, font_size=36,")));
     }
 
     #[test]

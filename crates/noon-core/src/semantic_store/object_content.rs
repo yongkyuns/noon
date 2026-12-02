@@ -40,6 +40,13 @@ pub struct SemanticPlainText {
     pub line_spacing: f32,
 }
 
+/// Constructor inputs for text that the visual authoring codec can rebuild.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SemanticAuthoredText {
+    Plain(SemanticPlainText),
+    Typst { font_size: f32 },
+}
+
 mod coordinate_role;
 pub use coordinate_role::{SemanticNumberLineRole, SemanticNumberLineScale};
 mod angle_role;
@@ -411,7 +418,7 @@ pub struct SemanticObjectState {
     // metadata payload in every authored object state.
     decimal_number: Option<Arc<SemanticDecimalNumber>>,
     text_presentation_baseline: Option<TextPresentationBaseline>,
-    plain_text: Option<Arc<(TextResourceHandle, SemanticPlainText)>>,
+    authored_text: Option<Arc<(TextResourceHandle, SemanticAuthoredText)>>,
     /// Optional, pointer-sized BarChart source metadata. The immutable payload
     /// is allocated only for retained chart bars, so ordinary scene objects do
     /// not carry a BarChart-sized role variant.
@@ -578,7 +585,7 @@ impl SemanticObjectState {
             view_color_profile: crate::ViewColorProfile::Compatibility,
             decimal_number: None,
             text_presentation_baseline: None,
-            plain_text: None,
+            authored_text: None,
             bar_metadata: None,
             signal_bindings: Vec::new(),
             click_action: None,
@@ -608,7 +615,7 @@ impl SemanticObjectState {
             // number or formatting inputs. Explicit set_value changes those.
             decimal_number: self.decimal_number.clone(),
             text_presentation_baseline: self.text_presentation_baseline,
-            plain_text: target.plain_text.clone(),
+            authored_text: target.authored_text.clone(),
             bar_metadata: self.bar_metadata.clone(),
             signal_bindings: self.signal_bindings.clone(),
             click_action: self.click_action.clone(),
@@ -1095,18 +1102,18 @@ impl SemanticObjectState {
         self.text_presentation_baseline
     }
 
-    pub fn with_plain_text(
+    pub fn with_authored_text(
         mut self,
         resource: TextResourceHandle,
-        source: Option<SemanticPlainText>,
+        input: Option<SemanticAuthoredText>,
     ) -> Self {
-        self.plain_text = source.map(|source| Arc::new((resource, source)));
+        self.authored_text = input.map(|input| Arc::new((resource, input)));
         self
     }
 
-    pub fn plain_text(&self) -> Option<&SemanticPlainText> {
-        let (handle, source) = self.plain_text.as_deref()?;
-        (self.content.text() == Some(*handle)).then_some(source)
+    pub fn authored_text(&self) -> Option<&SemanticAuthoredText> {
+        let (handle, input) = self.authored_text.as_deref()?;
+        (self.content.text() == Some(*handle)).then_some(input)
     }
 
     pub fn set_text_presentation_baseline(&mut self, baseline: TextPresentationBaseline) {

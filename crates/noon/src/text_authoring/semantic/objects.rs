@@ -15,6 +15,7 @@ struct TypstAdmission {
     geometry: noon_core::GeometryResourceArena,
     transform: noon_core::SemanticTransform2_5D,
     style: noon_core::SemanticStyle,
+    authored: Option<noon_core::SemanticAuthoredText>,
 }
 
 trait CompiledTextAdmission {
@@ -45,13 +46,16 @@ impl TypstAdmission {
             geometry,
             transform,
             style,
+            authored,
         } = self;
         store.publish_compiled_detached_text(
             identity,
             resource,
             fonts,
             &geometry,
-            move |handle| semantic_text_state(handle, transform, style),
+            move |handle| {
+                semantic_text_state(handle, transform, style).with_authored_text(handle, authored)
+            },
             publish,
         )
     }
@@ -64,7 +68,7 @@ pub(crate) struct NativeTextAdmission {
     fonts: noon_core::FontResourceArena,
     transform: noon_core::SemanticTransform2_5D,
     style: noon_core::SemanticStyle,
-    plain_text: Option<noon_core::SemanticPlainText>,
+    authored: Option<noon_core::SemanticAuthoredText>,
 }
 
 #[cfg(feature = "native-text")]
@@ -108,14 +112,14 @@ impl NativeTextAdmission {
             fonts,
             transform,
             style,
-            plain_text,
+            authored,
         } = self;
         store.publish_compiled_glyph_detached_text(
             identity,
             resource,
             fonts,
             move |handle| {
-                semantic_text_state(handle, transform, style).with_plain_text(handle, plain_text)
+                semantic_text_state(handle, transform, style).with_authored_text(handle, authored)
             },
             publish,
         )
@@ -161,15 +165,17 @@ pub(crate) fn prepare_native_text(text: Text) -> Result<NativeTextAdmission, Tex
     )?;
     transform.scale.x *= NATIVE_POINT_TO_SCENE_SCALE;
     transform.scale.y *= NATIVE_POINT_TO_SCENE_SCALE;
-    let plain_text = (!text.markup
+    let authored = (!text.markup
         && text.font_face.is_none()
         && !text.disable_ligatures
         && text.source_fills.is_empty()
         && text.text2color.is_empty())
-    .then(|| noon_core::SemanticPlainText {
-        font: text.font_family().to_owned(),
-        font_size: text.font_size(),
-        line_spacing: text.line_spacing(),
+    .then(|| {
+        noon_core::SemanticAuthoredText::Plain(noon_core::SemanticPlainText {
+            font: text.font_family().to_owned(),
+            font_size: text.font_size(),
+            line_spacing: text.line_spacing(),
+        })
     });
     Ok(NativeTextAdmission {
         identity,
@@ -177,7 +183,7 @@ pub(crate) fn prepare_native_text(text: Text) -> Result<NativeTextAdmission, Tex
         fonts: artifact.fonts.as_ref().clone(),
         transform,
         style,
-        plain_text,
+        authored,
     })
 }
 
@@ -303,6 +309,12 @@ fn prepare_typst_spec(
         geometry: artifact.geometry.as_ref().clone(),
         transform,
         style,
+        authored: text
+            .fonts
+            .is_none()
+            .then_some(noon_core::SemanticAuthoredText::Typst {
+                font_size: text.font_size,
+            }),
     })
 }
 
