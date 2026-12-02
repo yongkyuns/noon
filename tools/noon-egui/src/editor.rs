@@ -186,18 +186,22 @@ impl Editor {
     }
 
     fn delete_selection(&mut self) {
+        let Some(object) = self
+            .selected
+            .clone()
+            .filter(|object| self.document.is_root_object(object))
+        else {
+            return;
+        };
         self.cancel_gesture(NativePointerCancellation::Cancelled);
-        if let Some(object) = &self.selected {
-            match self.document.remove(object) {
-                Ok(changed) => {
-                    self.select(None);
-                    if changed {
-                        self.python = None;
-                        self.refresh_drag_targets();
-                    }
-                }
-                Err(error) => self.status = error.to_string(),
+        match self.document.remove(&object) {
+            Ok(true) => {
+                self.select(None);
+                self.python = None;
+                self.refresh_drag_targets();
             }
+            Ok(false) => {}
+            Err(error) => self.status = error.to_string(),
         }
     }
 
@@ -209,7 +213,7 @@ impl Editor {
                 let selected = self
                     .selected
                     .as_ref()
-                    .and_then(|object| self.document.root_object(object.node_id()));
+                    .and_then(|object| self.document.drawing_object(object.node_id()));
                 self.select(selected);
                 self.python = None;
                 self.status.clear();
@@ -822,7 +826,11 @@ impl Editor {
             }
         }
         let delete = theme::icon(theme::DELETE).shortcut_text("Del");
-        let response = ui.add_enabled(self.selected.is_some(), delete);
+        let deletable = self
+            .selected
+            .as_ref()
+            .is_some_and(|object| self.document.is_root_object(object));
+        let response = ui.add_enabled(deletable, delete);
         if theme::describe(response, "Delete object", None).clicked() {
             self.delete_selection();
         }
@@ -881,7 +889,7 @@ impl Editor {
             .press(&mut self.document, pointer, modifiers, drag)
         {
             Ok(target) => {
-                self.select(target.and_then(|id| self.document.root_object(id)));
+                self.select(target.and_then(|id| self.document.drawing_object(id)));
                 if self.document.execution.session().translation_drag_active() {
                     self.gesture = Some(Gesture::Move { previous: pointer });
                 }

@@ -4,11 +4,23 @@ use noon::{
     AuthoringError, DeclaredAnimation, ManimGeometryOptions, Mobject, MobjectFamily, MobjectTarget,
     PlanarAnimation, Scene, SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError,
 };
-use noon_core::{Color, SemanticNodeId, TrackTiming, Vec2};
+use noon_core::{Color, SemanticNodeId, SemanticObjectRole, SemanticStore, TrackTiming, Vec2};
 
 const STROKE: Color = Color::from_hex(0xA9BAFF);
 const FILL_OPACITY: f64 = 0.38;
 const STROKE_WIDTH: f64 = 0.05;
+
+pub fn is_canvas_editable(store: &SemanticStore, id: SemanticNodeId) -> bool {
+    store
+        .node(id)
+        .and_then(|node| node.semantic_object_state())
+        .is_some_and(|state| {
+            !matches!(
+                state.role(),
+                SemanticObjectRole::ArrowStartTip | SemanticObjectRole::ArrowEndTip
+            ) && !store.is_semantic_graph_line(id)
+        })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
@@ -219,14 +231,30 @@ impl Document {
             .collect()
     }
 
-    pub fn root_object(&self, id: SemanticNodeId) -> Option<Mobject> {
+    pub fn drawing_object(&self, id: SemanticNodeId) -> Option<Mobject> {
         let scene = self.execution.scene();
         let object = Mobject::from_node(scene.integration_store().clone(), id).ok()?;
-        scene.contains_direct(&object).ok()?.then_some(object)
+        scene.contains(&object).ok()?.then_some(object)
+    }
+
+    pub fn is_root_object(&self, object: &Mobject) -> bool {
+        self.execution
+            .scene()
+            .contains_direct(object)
+            .unwrap_or(false)
     }
 
     pub fn refresh_drag_targets(&mut self) -> Result<(), Box<dyn Error>> {
-        let objects = self.root_objects()?;
+        let scene = self.execution.scene();
+        let store = scene.integration_store();
+        let arena = store.borrow();
+        let objects = arena
+            .ordered_authoring_nodes(scene.root())?
+            .into_iter()
+            .filter(|id| is_canvas_editable(&arena, *id))
+            .map(|id| Mobject::from_node(store.clone(), id))
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(arena);
         self.execution
             .live()
             .set_translation_drag_targets(&objects)?;
@@ -384,6 +412,140 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connected_card_drag_keeps_the_arrow_attached_in_history_and_preview() {
+        use noon::ConnectionKind;
+        use noon_core::NativePointerInputKind::{Move, Press, Release};
+        use noon_core::{
+            NativeInputModifiers, NativePointerId, NativePointerInput, NativePointerPosition,
+            RateFunction,
+        };
+
+        let mut document = Document::new().unwrap();
+        let scene = document.execution.scene_mut();
+        let start = scene.rectangle(2.0, 1.25).unwrap();
+        let end = scene.rectangle(2.0, 1.25).unwrap();
+        scene.set_fill(&start, Color::BLUE, 1.0).unwrap();
+        scene.set_fill(&end, Color::TEAL, 1.0).unwrap();
+        scene.set_translation(&start, -3.0, 0.0).unwrap();
+        scene.set_translation(&end, 3.0, 0.0).unwrap();
+        let connection = scene
+            .connect(&start, &end, (1.0, 0.0), (-1.0, 0.0), ConnectionKind::Arrow)
+            .unwrap();
+        scene.place_root_member((&connection).into(), None).unwrap();
+        let bytes = document.project_bytes().unwrap();
+        let mut document = Document::open_project(&bytes).unwrap();
+        document.refresh_drag_targets().unwrap();
+        let (end, shaft) = {
+            let scene = document.execution.scene();
+            let root = scene.root_member_ids().unwrap()[0];
+            let store = scene.integration_store().borrow();
+            let graph = store.semantic_graph_declaration(root).unwrap().unwrap();
+            let (_, edge) = graph.edges().next().unwrap();
+            let members = store.semantic_family_members_checked(root).unwrap();
+            assert!(!is_canvas_editable(&store, edge.line()));
+            (
+                document.drawing_object(members[2]).unwrap(),
+                document.drawing_object(edge.line()).unwrap(),
+            )
+        };
+        assert!(!document.is_root_object(&end));
+        let arrow_y = |document: &Document| {
+            document
+                .execution
+                .scene()
+                .effective_line_endpoints(&shaft)
+                .unwrap()
+                .end
+                .1
+        };
+        assert_eq!(arrow_y(&document), 0.0);
+        document
+            .execution
+            .session_mut()
+            .configure_native_pointer_input(
+                NativePointerId {
+                    source: 1,
+                    pointer: 1,
+                },
+                1,
+            )
+            .unwrap();
+        let position =
+            |y| NativePointerPosition::new(Vec2::new(3.0, y), Vec2::new(30.0, 30.0)).unwrap();
+        let submit = |document: &mut Document, sequence, kind| {
+            let token = document
+                .execution
+                .session()
+                .native_pointer_input_token()
+                .unwrap();
+            let input = NativePointerInput::new(
+                sequence,
+                token.pointer(),
+                token.context(),
+                NativeInputModifiers::default(),
+                kind,
+            );
+            document
+                .execution
+                .submit_translation_drag_input(&token, input)
+                .unwrap()
+                .undo
+        };
+        submit(
+            &mut document,
+            1,
+            Press {
+                position: position(0.0),
+                button: 0,
+            },
+        );
+        assert!(document.execution.session().translation_drag_active());
+        submit(&mut document, 2, Move(position(1.5)));
+        assert!(arrow_y(&document) > 1.3);
+        let undo = submit(
+            &mut document,
+            3,
+            Release {
+                position: position(1.5),
+                button: 0,
+            },
+        )
+        .unwrap();
+        let receipt = undo.into_scene_edit(document.execution.scene()).unwrap();
+        assert!(document.record_edit(EditKind::Move, receipt));
+        let moved = arrow_y(&document);
+        assert!(moved > 1.3);
+        assert_eq!(
+            document.step_history(HistoryDirection::Undo).unwrap(),
+            Some(EditKind::Move)
+        );
+        assert_eq!(arrow_y(&document), 0.0);
+        assert_eq!(document.drawing_object(end.node_id()), Some(end.clone()));
+        assert_eq!(
+            document.step_history(HistoryDirection::Redo).unwrap(),
+            Some(EditKind::Move)
+        );
+        assert_eq!(arrow_y(&document), moved);
+        document
+            .add_animation(
+                &end,
+                PlanarAnimation::Move {
+                    from: (3.0, 1.5),
+                    to: (3.0, 2.5),
+                },
+                TrackTiming::new(0.0, 1.0, RateFunction::Linear),
+            )
+            .unwrap();
+        document.execution.begin_drawing_preview().unwrap();
+        document.execution.seek_authoring_preview(1.0).unwrap();
+        assert!(arrow_y(&document) > moved + 0.8);
+        document.execution.seek_authoring_preview(0.0).unwrap();
+        assert_eq!(arrow_y(&document), moved);
+        document.execution.show_authoring_layout().unwrap();
+        assert_eq!(arrow_y(&document), moved);
+    }
 
     #[test]
     fn reorder_crosses_a_family_and_keeps_the_selected_objects_track() {
