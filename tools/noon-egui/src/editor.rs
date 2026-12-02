@@ -1,12 +1,13 @@
 use eframe::egui::{
     self, Align2, Button, Color32, Key, PointerButton, Pos2, Rect, Stroke, StrokeKind,
 };
-use noon::Mobject;
+use noon::{EffectiveMobjectLayout, Mobject};
 use noon_core::{
     Color, NativePointerCancellation, SemanticPaint, StoredGeometry, Vec2, DEFAULT_FRAME_HEIGHT,
     DEFAULT_FRAME_WIDTH,
 };
 
+mod grouping;
 mod motion;
 use motion::Motion;
 
@@ -90,6 +91,7 @@ pub(crate) struct Editor {
     tool: Tool,
     gesture: Option<Gesture>,
     selected: Option<Mobject>,
+    group_draft: Option<Vec<Mobject>>,
     fill: usize,
     sketch: bool,
     scene_open: bool,
@@ -123,6 +125,7 @@ impl Editor {
             tool: Tool::Draw(Shape::Rectangle),
             gesture: None,
             selected: None,
+            group_draft: None,
             fill: 0,
             sketch: true,
             scene_open: false,
@@ -160,6 +163,7 @@ impl Editor {
             self.status = error.to_string();
         }
         self.gesture = None;
+        self.group_draft = None;
         self.motion.endpoint = None;
     }
 
@@ -506,6 +510,12 @@ impl Editor {
             }
             return;
         }
+        if self.group_draft.is_some() {
+            if plain(Key::Escape) {
+                self.cancel_grouping();
+            }
+            return;
+        }
         if ctx.input_mut(|input| input.consume_shortcut(&REDO)) {
             self.step_history(HistoryDirection::Redo);
         } else if ctx.input_mut(|input| input.consume_shortcut(&UNDO)) {
@@ -731,9 +741,13 @@ impl Editor {
                     for index in range {
                         let object = &objects[index];
                         let current = self
-                            .selected
+                            .group_draft
                             .as_ref()
-                            .is_some_and(|item| item.node_id() == object.node_id());
+                            .map_or(self.selected.as_ref() == Some(object), |draft| {
+                                draft.contains(object)
+                            });
+                        let available = can_edit
+                            && (self.group_draft.is_none() || self.document.is_root_object(object));
                         let label = self
                             .document
                             .execution
@@ -744,7 +758,7 @@ impl Editor {
                             .map(|name| name.to_string())
                             .unwrap_or_else(|| format!("{} {}", object_kind(object), index + 1));
                         if ui
-                            .add_enabled(can_edit, Button::new(label).selected(current))
+                            .add_enabled(available, Button::new(label).selected(current))
                             .clicked()
                         {
                             selected = Some(object.clone());
@@ -753,10 +767,18 @@ impl Editor {
                 },
             );
         }
-        if selected.is_some() {
-            self.select(selected);
+        if let Some(object) = selected {
+            if self.group_draft.is_some() {
+                self.toggle_group_member(object);
+            } else {
+                self.select(Some(object));
+            }
         }
-        if can_edit && self.motion.endpoint.is_none() && ui.is_enabled() {
+        if can_edit
+            && self.group_draft.is_none()
+            && self.motion.endpoint.is_none()
+            && ui.is_enabled()
+        {
             self.scene_object_controls(ui);
         }
     }
@@ -973,7 +995,14 @@ impl Editor {
             .press(&mut self.document, pointer, modifiers, drag)
         {
             Ok(target) => {
-                self.select(target.and_then(|id| self.document.drawing_object(id)));
+                let object = target.and_then(|id| self.document.drawing_object(id));
+                if self.group_draft.is_some() {
+                    if let Some(object) = object {
+                        self.toggle_group_member(object);
+                    }
+                    return;
+                }
+                self.select(object);
                 if self.document.execution.session().translation_drag_active() {
                     self.gesture = Some(Gesture::Move { previous: pointer });
                 }
@@ -1011,6 +1040,11 @@ impl Editor {
                 },
                 previous: origin,
             });
+        } else if !pan_mode && self.group_draft.is_some() {
+            if response.clicked_by(primary) {
+                self.select_at(pointer, modifiers, false);
+                return;
+            }
         } else if !pan_mode && self.motion.endpoint.is_some() {
             if response.clicked_by(primary) || response.drag_stopped_by(primary) {
                 self.place_endpoint(pointer);
@@ -1176,6 +1210,24 @@ impl Editor {
         Ok(())
     }
 
+    fn outline_object(
+        &self,
+        ui: &egui::Ui,
+        rect: Rect,
+        object: &Mobject,
+    ) -> Option<EffectiveMobjectLayout> {
+        let layout = self
+            .document
+            .execution
+            .scene()
+            .effective_layout(object)
+            .ok()?;
+        let center = Vec2::new(layout.center.0 as f32, layout.center.1 as f32);
+        let half = Vec2::new(layout.width as f32, layout.height as f32) * 0.5;
+        self.outline(ui, rect, center - half, center + half);
+        Some(layout)
+    }
+
     fn canvas_ui(&mut self, ui: &mut egui::Ui) {
         let rect = ui.available_rect_before_wrap();
         if rect.width().min(rect.height()) < 4.0 {
@@ -1269,11 +1321,12 @@ impl Editor {
                     }
                 }
             }
+        } else if let Some(draft) = &self.group_draft {
+            for object in draft {
+                self.outline_object(ui, rect, object);
+            }
         } else if let Some(object) = &self.selected {
-            if let Ok(layout) = self.document.execution.scene().effective_layout(object) {
-                let center = Vec2::new(layout.center.0 as f32, layout.center.1 as f32);
-                let half = Vec2::new(layout.width as f32, layout.height as f32) * 0.5;
-                self.outline(ui, rect, center - half, center + half);
+            if let Some(layout) = self.outline_object(ui, rect, object) {
                 self.endpoint_overlay(ui, rect, layout);
             }
         } else if let Some(hint) = match self.tool {
@@ -1374,7 +1427,9 @@ impl Editor {
             .collapsible(false)
             .default_width(214.0)
             .show(ctx, |ui| {
-                ui.add_enabled_ui(!self.preview_open(), |ui| self.properties(ui))
+                ui.add_enabled_ui(!self.preview_open() && self.group_draft.is_none(), |ui| {
+                    self.properties(ui)
+                })
             });
         self.properties_open = properties_open;
 

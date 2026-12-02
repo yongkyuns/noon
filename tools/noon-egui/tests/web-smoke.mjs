@@ -675,6 +675,56 @@ async function duplicateSmoke() {
   }
 }
 
+async function groupingSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).focus();
+    await page.keyboard.press("Enter");
+  };
+  const roots = async () => {
+    await activate("Drawing files");
+    const download = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const project = JSON.parse(await readFile(await (await download).path(), "utf8"));
+    await control("Download drawing").waitFor({ state: "detached" });
+    return project.roots;
+  };
+
+  try {
+    for (const x of [340, 490, 640]) {
+      await activate("Rectangle");
+      await page.mouse.move(x, 295);
+      await page.mouse.down();
+      await page.mouse.move(x + 90, 375, { steps: 4 });
+      await page.screenshot();
+      await page.mouse.up();
+      await control("Select").and(page.locator('[aria-pressed="true"]')).waitFor({ state: "attached" });
+    }
+    await activate("Select objects to group");
+    await control("Group selected objects").and(page.locator(":disabled")).waitFor({ state: "attached" });
+    await page.mouse.click(385, 335);
+    await activate("Group selected objects"); // First and last have a middle neighbor.
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    await page.keyboard.press("Escape");
+    await control("Cancel grouping").waitFor({ state: "detached" });
+    assert.deepEqual(await roots(), [{ object: 0 }, { object: 1 }, { object: 2 }]);
+
+    await activate("Select objects to group");
+    await page.mouse.click(535, 335);
+    await activate("Group selected objects");
+    await control("Undo group objects").waitFor({ state: "attached" });
+    const grouped = [{ object: 0 }, { group: { members: [{ object: 1 }, { object: 2 }] } }];
+    assert.deepEqual(await roots(), grouped);
+    await activate("Undo group objects");
+    assert.deepEqual(await roots(), [{ object: 0 }, { object: 1 }, { object: 2 }]);
+    await activate("Redo group objects");
+    assert.deepEqual(await roots(), grouped);
+  } finally {
+    await page.close();
+  }
+}
+
 try {
   browser = await chromium.launch({
     args: [...browserArgs("webgpu"), "--force-device-scale-factor=2"],
@@ -686,6 +736,7 @@ try {
   await motionSmoke();
   await circleSmoke();
   await duplicateSmoke();
+  await groupingSmoke();
   assert.deepEqual(browserErrors, []);
   console.log("Noon Sketch WebGPU navigation, accessibility, history, project recovery, and animation checks passed.");
 } finally {

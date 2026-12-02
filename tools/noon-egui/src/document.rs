@@ -1,4 +1,5 @@
 use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::error::Error;
 use std::rc::Rc;
 
@@ -72,6 +73,7 @@ impl Member {
 pub enum EditKind {
     Create(Shape),
     Duplicate,
+    Group,
     Move,
     Fill,
     Rename,
@@ -87,6 +89,7 @@ impl EditKind {
             Self::Create(Shape::Rectangle) => "draw rectangle",
             Self::Create(Shape::Circle) => "draw circle",
             Self::Duplicate => "duplicate object",
+            Self::Group => "group objects",
             Self::Move => "move object",
             Self::Fill => "change fill",
             Self::Rename => "rename object",
@@ -98,7 +101,10 @@ impl EditKind {
     }
 
     pub fn changes_membership(self) -> bool {
-        matches!(self, Self::Create(_) | Self::Duplicate | Self::Delete)
+        matches!(
+            self,
+            Self::Create(_) | Self::Duplicate | Self::Group | Self::Delete
+        )
     }
 }
 
@@ -167,12 +173,16 @@ impl Document {
     }
 
     pub fn is_empty(&self) -> bool {
+        self.root_member_count() == 0
+    }
+
+    pub fn root_member_count(&self) -> usize {
         let scene = self.execution.scene();
         scene
             .integration_store()
             .borrow()
             .node(scene.root())
-            .is_some_and(|root| root.member_count() == 0)
+            .map_or(0, |root| root.member_count())
     }
 
     pub fn add_shape(
@@ -262,6 +272,25 @@ impl Document {
         let copy = Mobject::from_node(scene.integration_store().clone(), id)?;
         self.record_edit(EditKind::Duplicate, Some(receipt));
         Ok(copy)
+    }
+
+    pub fn group(&mut self, selected: &[Mobject]) -> Result<MobjectFamily, SceneEditError> {
+        let scene = self.execution.scene_mut();
+        let mut remaining = selected
+            .iter()
+            .map(|object| (object.node_id(), object))
+            .collect::<HashMap<_, _>>();
+        let mut targets = scene
+            .root_member_ids()?
+            .into_iter()
+            .filter_map(|id| remaining.remove(&id))
+            .map(MobjectTarget::from)
+            .collect::<Vec<_>>();
+        // Let engine admission report stale or non-root handles.
+        targets.extend(remaining.into_values().map(MobjectTarget::from));
+        let (group, receipt) = scene.group_root_members(&targets)?;
+        self.record_edit(EditKind::Group, Some(receipt));
+        Ok(group)
     }
 
     pub fn nudge(&mut self, object: &Mobject, dx: f64, dy: f64) -> Result<bool, SceneEditError> {
@@ -430,6 +459,52 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grouping_uses_scene_order_and_is_reversible() {
+        use HistoryDirection::{Redo, Undo};
+
+        let mut document = Document::new().unwrap();
+        let cards = [0.0, 2.0, 4.0].map(|x| {
+            document
+                .add_shape(
+                    Shape::Rectangle,
+                    Vec2::new(x, 0.0),
+                    Vec2::new(x + 1.0, 1.0),
+                    Color::TEAL,
+                    false,
+                )
+                .unwrap()
+                .unwrap()
+        });
+        let initial = document.project_bytes().unwrap();
+        assert!(document
+            .group(&[cards[2].clone(), cards[0].clone()])
+            .is_err());
+        assert_eq!(document.project_bytes().unwrap(), initial);
+
+        let group = document
+            .group(&[cards[1].clone(), cards[0].clone()])
+            .unwrap();
+        let root_ids = |document: &Document| document.execution.scene().root_member_ids().unwrap();
+        assert_eq!(root_ids(&document), [group.node_id(), cards[2].node_id()]);
+        assert_eq!(document.canvas_objects().unwrap().as_ref(), &cards);
+        let grouped = document.project_bytes().unwrap();
+        let reopened = Document::open_project(&grouped).unwrap();
+        assert_eq!(reopened.project_bytes().unwrap(), grouped);
+        assert!(reopened
+            .execution
+            .scene()
+            .to_authoring_python()
+            .unwrap()
+            .contains("Group(object_1, object_2)"));
+
+        assert_eq!(document.step_history(Undo).unwrap(), Some(EditKind::Group));
+        assert_eq!(document.project_bytes().unwrap(), initial);
+        assert_eq!(document.step_history(Redo).unwrap(), Some(EditKind::Group));
+        assert_eq!(root_ids(&document), [group.node_id(), cards[2].node_id()]);
+        assert_eq!(document.project_bytes().unwrap(), grouped);
+    }
 
     #[test]
     fn duplicate_and_nudge_keep_independent_positions_through_history() {

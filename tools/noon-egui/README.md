@@ -26,6 +26,7 @@ Open [Noon Sketch](http://127.0.0.1:8080) in a WebGPU browser.
 - **R** draws a rectangle. **C** draws a circle. Drag diagonally on the canvas to set the size. **V** selects and moves shapes. **H**, middle drag, or Space+drag pans the view. Scroll or pinch over the canvas to zoom. **Fit frame** returns to the authored output frame.
 - **Escape** cancels the active gesture. **Delete** removes the selected object. Use the undo and redo icons, **Ctrl+Z** and **Ctrl+Shift+Z** on Windows/Linux, or **⌘Z** and **⌘⇧Z** on macOS to reverse drawing edits.
 - Select a top-level shape and use the copy icon or **Shift+D** to duplicate it at the same position. Drag the copy or tap the arrow keys to place it. Each nudge moves the selection by 0.1 scene units.
+- To group adjacent objects in scene order, select the first object and use **Select objects to group**. Click or tap the other objects on the canvas and confirm with the group icon. **Escape** cancels the selection.
 - **View** opens the scene list, properties, or source. **Focus canvas** hides the panels and restores the same arrangement when unchecked.
 - Select a shape in **Insert / Scene** and use the pencil to name it. Press **Enter** or use the check icon to apply. An empty name restores the default label. The up and down arrows move the selection one place in scene order.
 - **Properties** offers fill colors and sets whether new shapes use a hand-drawn outline.
