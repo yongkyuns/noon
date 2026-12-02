@@ -11,7 +11,7 @@ use noon_render_wgpu::{
     text::TextDeviceMetrics, Camera2D, GpuRenderer, RetainedFramePreparer, RetainedTextGpuState,
 };
 
-use crate::document::{is_canvas_editable, Document, EditKind};
+use crate::document::{is_shape_pick_target, Document, EditKind};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -191,6 +191,10 @@ impl Canvas {
         )
     }
 
+    pub fn project_on_surface(&self, point: Vec2) -> Option<egui::Pos2> {
+        self.project(self.surface?.0, point)
+    }
+
     pub fn pan(
         &self,
         document: &mut Document,
@@ -257,7 +261,7 @@ impl Canvas {
         let hit = {
             let store = store.borrow();
             session
-                .pick_native_pointer_fill(&token, input, |node| is_canvas_editable(&store, node))?
+                .pick_native_pointer_fill(&token, input, |node| is_shape_pick_target(&store, node))?
                 .outcome()
         };
         if drag && matches!(hit, PointerFillOutcome::Hit(_)) {

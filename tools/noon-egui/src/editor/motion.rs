@@ -189,6 +189,9 @@ impl Editor {
     }
 
     pub(super) fn motion_controls(&mut self, ctx: &egui::Context) {
+        if self.label.is_some() {
+            return;
+        }
         let preview = self.document.execution.authoring_preview_status();
         if self.selected.is_none() && preview.is_none() {
             return;
@@ -225,6 +228,12 @@ impl Editor {
     }
 
     fn selected_motion_controls(&mut self, ui: &mut egui::Ui, object: &Mobject) {
+        if super::label::is_label(object)
+            && theme::describe(ui.add(theme::icon(theme::TEXT)), "Edit label", None).clicked()
+        {
+            self.start_label_edit(object);
+            return;
+        }
         let scene = self.document.execution.scene();
         let tracks = scene.planar_tracks(object).unwrap_or_default();
         let (menu, _) = egui::containers::menu::MenuButton::from_button(theme::icon(
@@ -324,7 +333,7 @@ impl Editor {
     }
 
     pub(super) fn timeline(&mut self, ctx: &egui::Context) {
-        if self.group_draft.is_some() {
+        if self.group_draft.is_some() || self.label.is_some() {
             return;
         }
         let mut open = self.motion.timeline_open;

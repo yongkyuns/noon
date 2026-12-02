@@ -68,7 +68,7 @@ async function touchSmoke() {
   const destination = (image) => pixel(image, 193, 127);
 
   try {
-    await page.touchscreen.tap(286, 42);
+    await page.touchscreen.tap(113, 93);
     const openDrawing = page.locator("#sketch").getByText("Open drawing…", { exact: true });
     await openDrawing.waitFor({ state: "attached" });
     await page.keyboard.press("Escape");
@@ -110,7 +110,7 @@ async function panelSmoke() {
   const panel = { x: 860, y: 70, width: 225, height: 185 };
   const menu = { x: 620, y: 75, width: 110, height: 160 };
   const page = await openSketch({ width: 1100, height: 720 });
-  const view = { x: 631, y: 44 };
+  const view = { x: 656, y: 44 };
   const original = (image) => pixel(image, 118, 75);
   const destination = (image) => pixel(image, 292, 92);
   const toggleView = async (y) => {
@@ -184,14 +184,14 @@ async function accessibilitySmoke() {
   try {
     await control("Rectangle").waitFor({ state: "attached" });
     const { nodes } = await input.send("Accessibility.getFullAXTree");
-    for (const name of ["Select", "Rectangle", "Circle", "Pan view", "View", "Drawing files", "Fit frame"]) {
+    for (const name of ["Select", "Rectangle", "Circle", "Text", "Pan view", "View", "Drawing files", "Fit frame"]) {
       assert.ok(nodes.some((node) => !node.ignored && node.role?.value === "button" && node.name?.value === name),
         `${name} is missing from Chromium's accessibility tree`);
     }
     assert.equal(await control("Rectangle").getAttribute("aria-keyshortcuts"), "R");
     assert.equal(await control("Rectangle").getAttribute("aria-pressed"), "true");
     await page.locator("#sketch").focus();
-    for (const name of ["Select", "Rectangle", "Circle", "Pan view"]) {
+    for (const name of ["Select", "Rectangle", "Circle", "Text", "Pan view"]) {
       await page.keyboard.press("Tab");
       assert.equal(await page.locator(":focus").textContent(), name, "Tab did not follow the canvas controls");
     }
@@ -704,7 +704,11 @@ async function groupingSmoke() {
     await activate("Select objects to group");
     await control("Group selected objects").and(page.locator(":disabled")).waitFor({ state: "attached" });
     await page.mouse.click(385, 335);
+    const statusClip = { x: 14, y: 665, width: 335, height: 48 };
+    const quiet = await capture(page, statusClip);
     await activate("Group selected objects"); // First and last have a middle neighbor.
+    await expectFrame(page, statusClip, frame => !frame.data.equals(quiet.data),
+      "the nonconsecutive selection was not rejected visibly");
     await control("Undo draw rectangle").waitFor({ state: "attached" });
     await page.keyboard.press("Escape");
     await control("Cancel grouping").waitFor({ state: "detached" });
@@ -725,6 +729,86 @@ async function groupingSmoke() {
   }
 }
 
+async function labelsSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const clip = { x: 398, y: 210, width: 244, height: 53 };
+  const ime = await page.context().newCDPSession(page);
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).focus();
+    await page.keyboard.press("Enter");
+  };
+  const field = control("Edit Label text");
+  const agent = page.locator("input:focus, textarea:focus");
+  const fieldValue = async (text) => {
+    await page.waitForFunction((value) => Array.from(document.querySelectorAll("#sketch button")).some(
+      button => button.textContent === "Edit Label text" && button.getAttribute("aria-description") === value), text);
+  };
+  const command = process.platform === "darwin" ? "Meta" : "Control";
+  try {
+    const blank = await capture(page, clip);
+    await activate("Text");
+    assert.equal(await control("Text").getAttribute("aria-keyshortcuts"), "T");
+    await page.mouse.click(520, 255);
+    await agent.waitFor({ state: "attached" });
+    await page.keyboard.insertText("Discard this draft");
+    await activate("Cancel label");
+    await field.waitFor({ state: "detached" });
+    assert.equal(await control("Undo add label").count(), 0);
+
+    await page.mouse.click(520, 255);
+    await agent.waitFor({ state: "attached" });
+    await page.keyboard.insertText("Caf");
+    await ime.send("Input.imeSetComposition", { text: "é", selectionStart: 1, selectionEnd: 1 });
+    await ime.send("Input.insertText", { text: "é" });
+    await page.keyboard.press("Enter");
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.evaluate(() => navigator.clipboard.writeText("Step two"));
+    await page.keyboard.press(command + "+v");
+    await fieldValue("Café\nStep two");
+    await activate("Apply label");
+    await control("Undo add label").waitFor({ state: "attached" });
+    const written = await expectFrame(page, clip, frame => !frame.data.equals(blank.data), "the label did not render");
+
+    await activate("Edit label");
+    await agent.waitFor({ state: "attached" });
+    assert.equal(await field.getAttribute("aria-description"), "Café\nStep two");
+    await page.keyboard.press(command + "+a");
+    await page.keyboard.insertText("Measure");
+    await fieldValue("Measure");
+    await page.keyboard.press(command + "+Enter");
+    await control("Undo edit label").waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => !frame.data.equals(written.data), "the label edit did not render");
+    await activate("Undo edit label");
+    await expectFrame(page, clip, frame => frame.data.equals(written.data), "undo did not restore the multiline label");
+
+    await activate("Drawing files");
+    const saved = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const project = await readFile(await (await saved).path());
+    await control("Download drawing").waitFor({ state: "detached" });
+    await activate("Drawing files");
+    const chooser = page.waitForEvent("filechooser", { timeout: 5000 });
+    await activate("Open drawing…");
+    await (await chooser).setFiles({ name: "label.noon", mimeType: "application/json", buffer: project });
+    await activate("Discard changes and open");
+    await control("Undo add label").waitFor({ state: "detached" });
+    await activate("View");
+    await activate("Insert / Scene");
+    await activate("Label 1");
+    await activate("Edit label");
+    await fieldValue("Café\nStep two");
+    await activate("Cancel label");
+    await activate("View");
+    await activate("Source");
+    const pending = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download .py");
+    assert.match(await readFile(await (await pending).path(), "utf8"), /Text\("Café\\nStep two", font="Arimo"/);
+  } finally {
+    await page.close();
+  }
+}
+
 try {
   browser = await chromium.launch({
     args: [...browserArgs("webgpu"), "--force-device-scale-factor=2"],
@@ -737,6 +821,7 @@ try {
   await circleSmoke();
   await duplicateSmoke();
   await groupingSmoke();
+  await labelsSmoke();
   assert.deepEqual(browserErrors, []);
   console.log("Noon Sketch WebGPU navigation, accessibility, history, project recovery, and animation checks passed.");
 } finally {

@@ -2,18 +2,22 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::error::Error;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use noon::{
     AuthoringError, DeclaredAnimation, ManimGeometryOptions, Mobject, MobjectFamily, MobjectTarget,
-    PlanarAnimation, Scene, SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError,
+    PlanarAnimation, Scene, SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError, Text,
 };
-use noon_core::{Color, SemanticNodeId, SemanticObjectRole, SemanticStore, TrackTiming, Vec2};
+use noon_core::{
+    Color, SemanticAuthoredText, SemanticNodeId, SemanticObjectRole, SemanticStore, TrackTiming,
+    Vec2,
+};
 
 const STROKE: Color = Color::from_hex(0xA9BAFF);
 const FILL_OPACITY: f64 = 0.38;
 const STROKE_WIDTH: f64 = 0.05;
 
-pub fn is_canvas_editable(store: &SemanticStore, id: SemanticNodeId) -> bool {
+fn is_canvas_editable(store: &SemanticStore, id: SemanticNodeId) -> bool {
     store
         .node(id)
         .and_then(|node| node.semantic_object_state())
@@ -23,6 +27,14 @@ pub fn is_canvas_editable(store: &SemanticStore, id: SemanticNodeId) -> bool {
                 SemanticObjectRole::ArrowStartTip | SemanticObjectRole::ArrowEndTip
             ) && !store.is_semantic_graph_line(id)
         })
+}
+
+pub fn is_shape_pick_target(store: &SemanticStore, id: SemanticNodeId) -> bool {
+    is_canvas_editable(store, id)
+        && store
+            .node(id)
+            .and_then(|node| node.semantic_object_state())
+            .is_some_and(|state| state.content.text().is_none())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +84,8 @@ impl Member {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditKind {
     Create(Shape),
+    AddLabel,
+    EditLabel,
     Duplicate,
     Group,
     Move,
@@ -88,6 +102,8 @@ impl EditKind {
         match self {
             Self::Create(Shape::Rectangle) => "draw rectangle",
             Self::Create(Shape::Circle) => "draw circle",
+            Self::AddLabel => "add label",
+            Self::EditLabel => "edit label",
             Self::Duplicate => "duplicate object",
             Self::Group => "group objects",
             Self::Move => "move object",
@@ -103,7 +119,7 @@ impl EditKind {
     pub fn changes_membership(self) -> bool {
         matches!(
             self,
-            Self::Create(_) | Self::Duplicate | Self::Group | Self::Delete
+            Self::Create(_) | Self::AddLabel | Self::Duplicate | Self::Group | Self::Delete
         )
     }
 }
@@ -260,10 +276,57 @@ impl Document {
 
     pub fn refresh_drag_targets(&mut self) -> Result<(), Box<dyn Error>> {
         let objects = self.canvas_objects()?;
-        self.execution
-            .live()
-            .set_translation_drag_targets(objects.iter())?;
+        let store = self.execution.scene().integration_store().clone();
+        self.execution.live().set_translation_drag_targets(
+            objects
+                .iter()
+                .filter(|object| is_shape_pick_target(&store.borrow(), object.node_id())),
+        )?;
         Ok(())
+    }
+
+    pub fn add_label(
+        &mut self,
+        source: &str,
+        anchor: Vec2,
+        ink: Color,
+    ) -> Result<Mobject, SceneEditError> {
+        let scene = self.execution.scene_mut();
+        let label = scene
+            .text(
+                Text::new(source)
+                    .with_font("Arimo")
+                    .with_font_size(36.0)
+                    .color(ink)
+                    .move_to(anchor),
+            )
+            .map_err(SceneEditError::Text)?;
+        let receipt = scene.place_root_member((&label).into(), None)?;
+        self.record_edit(EditKind::AddLabel, receipt);
+        Ok(label)
+    }
+
+    pub fn editable_label(&self, object: &Mobject) -> Option<Arc<str>> {
+        let observed = self.execution.inspect_editable_object(object).ok()?;
+        if !observed.can_edit_text
+            || !matches!(
+                observed.authored.authored_text()?,
+                SemanticAuthoredText::Plain(_)
+            )
+        {
+            return None;
+        }
+        let handle = observed.authored.content.text()?;
+        let store = self.execution.scene().integration_store().borrow();
+        Some(store.text_resources().get(handle)?.source.clone())
+    }
+
+    pub fn edit_label(&mut self, object: &Mobject, source: &str) -> Result<bool, SceneEditError> {
+        let receipt = self
+            .execution
+            .scene_mut()
+            .edit_text_source(object, source)?;
+        Ok(self.record_edit(EditKind::EditLabel, receipt))
     }
 
     pub fn duplicate(&mut self, source: &Mobject) -> Result<Mobject, SceneEditError> {
@@ -301,10 +364,9 @@ impl Document {
     }
 
     pub fn set_fill(&mut self, object: &Mobject, color: Color) -> Result<bool, SceneEditError> {
-        let receipt = self
-            .execution
-            .scene_mut()
-            .edit_fill(object, color, FILL_OPACITY)?;
+        let scene = self.execution.scene_mut();
+        let opacity = scene.authored(object)?.style.fill_opacity;
+        let receipt = scene.edit_fill(object, color, opacity)?;
         Ok(self.record_edit(EditKind::Fill, receipt))
     }
 
@@ -459,6 +521,50 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_keep_their_source_and_opacity_through_history_and_reopen() {
+        use HistoryDirection::{Redo, Undo};
+
+        let mut document = Document::new().unwrap();
+        let label = document
+            .add_label("Café\nStep two", Vec2::new(1.0, 2.0), Color::TEAL)
+            .unwrap();
+        let store = document.execution.scene().integration_store().clone();
+        assert!(is_canvas_editable(&store.borrow(), label.node_id()));
+        assert!(!is_shape_pick_target(&store.borrow(), label.node_id()));
+        let opacity = label.state().unwrap().style.fill_opacity;
+        assert!(document.set_fill(&label, Color::BLUE).unwrap());
+        assert_eq!(label.state().unwrap().style.fill_opacity, opacity);
+        assert!(document.edit_label(&label, "Measure\nthen pour").unwrap());
+        assert!(!document.edit_label(&label, "Measure\nthen pour").unwrap());
+        assert_eq!(
+            document.step_history(Undo).unwrap(),
+            Some(EditKind::EditLabel)
+        );
+        assert_eq!(
+            document.editable_label(&label).as_deref(),
+            Some("Café\nStep two")
+        );
+        assert_eq!(
+            document.step_history(Redo).unwrap(),
+            Some(EditKind::EditLabel)
+        );
+        let bytes = document.project_bytes().unwrap();
+        let reopened = Document::open_project(&bytes).unwrap();
+        let labels = reopened.canvas_objects().unwrap();
+        assert_eq!(
+            reopened.editable_label(&labels[0]).as_deref(),
+            Some("Measure\nthen pour")
+        );
+        assert_eq!(reopened.project_bytes().unwrap(), bytes);
+        assert!(reopened
+            .execution
+            .scene()
+            .to_authoring_python()
+            .unwrap()
+            .contains(r#"Text("Measure\nthen pour", font="Arimo""#));
+    }
 
     #[test]
     fn grouping_uses_scene_order_and_is_reversible() {

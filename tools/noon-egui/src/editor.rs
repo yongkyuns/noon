@@ -8,7 +8,9 @@ use noon_core::{
 };
 
 mod grouping;
+mod label;
 mod motion;
+use label::LabelDraft;
 use motion::Motion;
 
 use crate::{
@@ -27,7 +29,7 @@ const REDO: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
 const DUPLICATE: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, Key::D);
 const NUDGE_STEP: f64 = 0.1;
-const TWO_ROW_TOOLBAR_WIDTH: f32 = 320.0;
+const TWO_ROW_TOOLBAR_WIDTH: f32 = 368.0;
 
 const PALETTE: [(&str, Color); 4] = [
     ("Iris", Color::from_hex(0x738DFF)),
@@ -40,11 +42,12 @@ const PALETTE: [(&str, Color); 4] = [
 enum Tool {
     Select,
     Draw(Shape),
+    Text,
     Hand,
 }
 
 impl Tool {
-    const BUTTONS: [(Self, &'static str, Key, char); 4] = [
+    const BUTTONS: [(Self, &'static str, Key, char); 5] = [
         (Self::Select, "Select", Key::V, theme::SELECT),
         (
             Self::Draw(Shape::Rectangle),
@@ -53,13 +56,14 @@ impl Tool {
             theme::RECTANGLE,
         ),
         (Self::Draw(Shape::Circle), "Circle", Key::C, theme::CIRCLE),
+        (Self::Text, "Text", Key::T, theme::TEXT),
         (Self::Hand, "Pan view", Key::H, theme::HAND),
     ];
 
     fn cursor(self) -> egui::CursorIcon {
         match self {
             Self::Select => egui::CursorIcon::Default,
-            Self::Draw(_) => egui::CursorIcon::Crosshair,
+            Self::Draw(_) | Self::Text => egui::CursorIcon::Crosshair,
             Self::Hand => egui::CursorIcon::Grab,
         }
     }
@@ -92,6 +96,7 @@ pub(crate) struct Editor {
     gesture: Option<Gesture>,
     selected: Option<Mobject>,
     group_draft: Option<Vec<Mobject>>,
+    label: Option<LabelDraft>,
     fill: usize,
     sketch: bool,
     scene_open: bool,
@@ -126,6 +131,7 @@ impl Editor {
             gesture: None,
             selected: None,
             group_draft: None,
+            label: None,
             fill: 0,
             sketch: true,
             scene_open: false,
@@ -170,6 +176,7 @@ impl Editor {
     fn change_tool(&mut self, tool: Tool) {
         if self.tool != tool {
             self.cancel_gesture(NativePointerCancellation::Cancelled);
+            self.label = None;
             self.tool = tool;
         }
     }
@@ -350,6 +357,7 @@ impl Editor {
 
     fn replace_document(&mut self, document: Document, name: String) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
+        self.label = None;
         self.select(None);
         self.python = None;
         self.canvas.reset_document();
@@ -493,6 +501,10 @@ impl Editor {
             self.rename = None;
             return;
         }
+        if self.replacement.is_none() && self.label.is_some() {
+            self.label_shortcuts(ctx);
+            return;
+        }
         if self.replacement.is_some() || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
             return;
         }
@@ -599,7 +611,10 @@ impl Editor {
                     .inner_margin(egui::Margin::same(5))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            if self.document.has_history() && !self.preview_open() {
+                            if self.document.has_history()
+                                && !self.preview_open()
+                                && self.label.is_none()
+                            {
                                 self.history_button(ui, HistoryDirection::Undo);
                                 self.history_button(ui, HistoryDirection::Redo);
                             }
@@ -1040,6 +1055,8 @@ impl Editor {
                 },
                 previous: origin,
             });
+        } else if !pan_mode && self.label.is_some() {
+            return;
         } else if !pan_mode && self.group_draft.is_some() {
             if response.clicked_by(primary) {
                 self.select_at(pointer, modifiers, false);
@@ -1066,16 +1083,20 @@ impl Editor {
                     response.ctx.request_repaint();
                     return;
                 }
-                Tool::Hand => {}
+                Tool::Hand | Tool::Text => {}
             }
         }
         let Some(gesture) = self.gesture.take() else {
-            if !self.preview_open()
-                && self.tool == Tool::Select
-                && !pan_mode
-                && response.clicked_by(primary)
-            {
-                self.select_at(pointer, modifiers, false);
+            if !self.preview_open() && !pan_mode && response.clicked_by(primary) {
+                match self.tool {
+                    Tool::Select => self.select_at(pointer, modifiers, false),
+                    Tool::Text => {
+                        if let Some(anchor) = self.canvas.point(pointer) {
+                            self.start_label(anchor);
+                        }
+                    }
+                    _ => {}
+                }
             }
             if response.hovered() {
                 let (zoom, scroll) = response
@@ -1332,6 +1353,7 @@ impl Editor {
         } else if let Some(hint) = match self.tool {
             Tool::Draw(Shape::Rectangle) => Some("Drag to draw a rectangle"),
             Tool::Draw(Shape::Circle) => Some("Drag diagonally to draw a circle"),
+            Tool::Text if self.label.is_none() => Some("Place a label on the canvas"),
             _ => None,
         }
         .filter(|_| self.document.is_empty())
@@ -1363,6 +1385,7 @@ impl eframe::App for Editor {
         }
         self.floating_controls(&ctx);
         self.motion_controls(&ctx);
+        self.label_editor(&ctx);
         self.replace_dialog(&ctx);
         if let Err(error) = self.recovery.tick(&ctx, &self.document) {
             self.status = format!("Could not update the recovery copy. {error}");
@@ -1387,6 +1410,9 @@ fn prepare_project(bytes: &[u8]) -> Result<Document, String> {
 }
 
 fn object_kind(object: &Mobject) -> &'static str {
+    if label::is_label(object) {
+        return "Label";
+    }
     match object
         .state()
         .ok()
@@ -1413,7 +1439,9 @@ impl Editor {
             .collapsible(false)
             .default_width(182.0)
             .show(ctx, |ui| {
-                ui.add_enabled_ui(!self.preview_open(), |ui| self.scene_panel(ui))
+                ui.add_enabled_ui(!self.preview_open() && self.label.is_none(), |ui| {
+                    self.scene_panel(ui)
+                })
             });
         self.scene_open = scene_open;
         if !scene_open {
@@ -1427,9 +1455,10 @@ impl Editor {
             .collapsible(false)
             .default_width(214.0)
             .show(ctx, |ui| {
-                ui.add_enabled_ui(!self.preview_open() && self.group_draft.is_none(), |ui| {
-                    self.properties(ui)
-                })
+                ui.add_enabled_ui(
+                    !self.preview_open() && self.group_draft.is_none() && self.label.is_none(),
+                    |ui| self.properties(ui),
+                )
             });
         self.properties_open = properties_open;
 

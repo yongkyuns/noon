@@ -21,7 +21,7 @@ struct Control {
 
 impl Control {
     fn action(&self) -> Action {
-        if self.role == Role::TextInput {
+        if text_input(self.role) {
             Action::Focus
         } else {
             Action::Click
@@ -68,6 +68,10 @@ impl Control {
     }
 }
 
+fn text_input(role: Role) -> bool {
+    matches!(role, Role::TextInput | Role::MultilineTextInput)
+}
+
 fn set_attribute(
     element: &HtmlButtonElement,
     name: &str,
@@ -97,7 +101,7 @@ fn controls(update: &TreeUpdate) -> Vec<Control> {
             Role::Button | Role::CheckBox | Role::ComboBox | Role::RadioButton => {
                 node.supports_action(Action::Click)
             }
-            Role::TextInput => !node.is_read_only() && node.supports_action(Action::Focus),
+            role if text_input(role) => !node.is_read_only() && node.supports_action(Action::Focus),
             Role::Slider => node.supports_action(Action::SetValue),
             _ => false,
         };
@@ -118,13 +122,13 @@ fn controls(update: &TreeUpdate) -> Vec<Control> {
         };
         result.push(Control {
             id,
-            name: if node.role() == Role::TextInput {
+            name: if text_input(node.role()) {
                 format!("Edit {name}")
             } else {
                 name.to_owned()
             },
             shortcut: node.keyboard_shortcut().map(str::to_owned),
-            description: if matches!(node.role(), Role::TextInput | Role::ComboBox) {
+            description: if text_input(node.role()) || node.role() == Role::ComboBox {
                 node.value().map(str::to_owned)
             } else {
                 None
