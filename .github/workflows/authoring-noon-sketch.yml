@@ -3,7 +3,7 @@ name: Noon Sketch
 on:
   pull_request:
     paths:
-      - ".github/workflows/noon-sketch.yml"
+      - ".github/workflows/authoring-noon-sketch.yml"
       - "tools/noon-egui/**"
 
 permissions:
