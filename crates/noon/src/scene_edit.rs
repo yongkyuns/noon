@@ -21,6 +21,8 @@ pub struct MobjectEditingState {
     pub layout: crate::EffectiveMobjectLayout,
     pub can_translate: bool,
     pub can_set_fill: bool,
+    pub can_edit_path: bool,
+    pub can_edit_text: bool,
     pub animations: Vec<DeclaredAnimation>,
 }
 
@@ -51,6 +53,12 @@ impl crate::SceneExecution {
             && !owns(SemanticObjectProperty::FillOpacity)
             && !session.fill_edit_conflicts(target)
             && !matches!(authored.style.fill, Some(SemanticPaint::Image(_)));
+        let resource_editable = scene.require_resource_admission().is_ok();
+        let can_edit_path =
+            resource_editable && authored_path(&scene.integration_store().borrow(), target).is_ok();
+        let can_edit_text = resource_editable
+            && cfg!(any(feature = "native-text", feature = "typst"))
+            && authored.authored_text().is_some();
         Ok(MobjectEditingState {
             target,
             name,
@@ -59,6 +67,8 @@ impl crate::SceneExecution {
             layout,
             can_translate,
             can_set_fill,
+            can_edit_path,
+            can_edit_text,
             animations,
         })
     }
@@ -602,6 +612,18 @@ impl Scene {
         .transpose()
     }
 
+    /// Read the local anchor points of a supported authored connection.
+    pub fn connection_anchors(
+        &self,
+        connection: &MobjectFamily,
+    ) -> Result<Option<[(f64, f64); 2]>, AuthoringError> {
+        let family = MobjectTarget::from(connection).require_store(self.integration_store())?;
+        Ok(
+            anchored_connection(&self.integration_store().borrow(), family)
+                .map(|(_, _, anchors)| anchors.value.points()),
+        )
+    }
+
     /// In Layout, change the local anchors without replacing the endpoints or edge.
     pub fn edit_connection_anchors(
         &mut self,
@@ -738,7 +760,7 @@ impl Scene {
         self.edit_root_member(target, MemberPosition::Detached)
     }
 
-    /// Release a detached member when its history entry is no longer retained.
+    /// Release a detached member after history releases all references to it.
     /// Exclusive descendants and their planar tracks are released together.
     pub fn release_detached_member(
         &mut self,
@@ -1215,6 +1237,8 @@ mod tests {
         );
         assert_eq!(observed.layout.width, 1.0);
         assert!(observed.can_translate);
+        assert!(observed.can_edit_path);
+        assert!(!observed.can_edit_text);
     }
 
     #[test]

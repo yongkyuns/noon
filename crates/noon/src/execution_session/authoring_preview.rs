@@ -237,7 +237,8 @@ pub(crate) fn supported_timing(timing: TrackTiming) -> bool {
 }
 
 impl ExecutionSession {
-    pub(crate) fn authoring_preview_active(&self) -> bool {
+    /// Whether the shared timeline is presenting noncommitting authoring preview.
+    pub fn authoring_preview_active(&self) -> bool {
         !self.authoring_preview_tracks.is_empty()
     }
 
