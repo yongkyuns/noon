@@ -628,6 +628,53 @@ async function circleSmoke() {
   }
 }
 
+async function duplicateSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const clip = { x: 352, y: 288, width: 132, height: 71 };
+  const center = (frame) => pixel(frame, 48, 33);
+  const placed = (frame) => pixel(frame, 102, 33);
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).focus();
+    await page.keyboard.press("Enter");
+  };
+
+  try {
+    const empty = await capture(page, clip);
+    await page.mouse.move(360, 290);
+    await page.mouse.down();
+    await page.mouse.move(450, 350, { steps: 4 });
+    await page.screenshot();
+    await page.mouse.up();
+    const drawn = await expectFrame(page, clip, frame => center(frame) !== center(empty),
+      "the source card did not render");
+    assert.equal(await control("Duplicate object").getAttribute("aria-keyshortcuts"), "Shift+D");
+    await activate("Duplicate object");
+    await control("Undo duplicate object").waitFor({ state: "attached" });
+    const coincident = await expectFrame(page, clip, frame => center(frame) !== center(drawn),
+      "the copy did not render over the source card");
+    await page.keyboard.press("ArrowRight");
+    await control("Undo move object").waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => placed(frame) !== placed(coincident),
+      "the focused keyboard control did not let the copy move right");
+    await activate("Undo move object");
+    await control("Undo duplicate object").waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => placed(frame) === placed(coincident),
+      "undo did not restore the copy's initial position");
+    await activate("Undo duplicate object");
+    await expectFrame(page, clip, frame => center(frame) === center(drawn),
+      "undo duplicate changed the original drawing");
+
+    await page.mouse.click(400, 321);
+    await page.keyboard.press("Shift+D");
+    await control("Undo duplicate object").waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => center(frame) !== center(drawn),
+      "the keyboard shortcut did not render the coincident copy");
+  } finally {
+    await page.close();
+  }
+}
+
 try {
   browser = await chromium.launch({
     args: [...browserArgs("webgpu"), "--force-device-scale-factor=2"],
@@ -638,6 +685,7 @@ try {
   await recoverySmoke();
   await motionSmoke();
   await circleSmoke();
+  await duplicateSmoke();
   assert.deepEqual(browserErrors, []);
   console.log("Noon Sketch WebGPU navigation, accessibility, history, project recovery, and animation checks passed.");
 } finally {

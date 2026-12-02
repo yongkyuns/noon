@@ -23,6 +23,9 @@ const REDO: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
     Key::Z,
 );
+const DUPLICATE: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, Key::D);
+const NUDGE_STEP: f64 = 0.1;
 const TWO_ROW_TOOLBAR_WIDTH: f32 = 320.0;
 
 const PALETTE: [(&str, Color); 4] = [
@@ -171,6 +174,7 @@ impl Editor {
         if self.selected != selected {
             self.motion.endpoint = None;
             self.rename = None;
+            self.status.clear();
         }
         self.selected = selected;
         if let Some(SemanticPaint::Solid(color)) = self
@@ -202,6 +206,85 @@ impl Editor {
             }
             Ok(false) => {}
             Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    fn duplicate_selection(&mut self) {
+        let Some(source) = self
+            .selected
+            .as_ref()
+            .filter(|object| self.document.is_root_object(object))
+        else {
+            return;
+        };
+        match self.document.duplicate(source) {
+            Ok(copy) => {
+                self.change_tool(Tool::Select);
+                self.select(Some(copy));
+                self.python = None;
+                self.refresh_drag_targets();
+                if self.status.is_empty() {
+                    self.status = "Drag or use arrow keys to place the copy.".to_owned();
+                }
+            }
+            Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    fn selected_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.selected.is_none() || self.tool != Tool::Select || self.gesture.is_some() {
+            return;
+        }
+        let mut duplicate = false;
+        let mut motion = Vec2::ZERO;
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                let egui::Event::Key {
+                    key,
+                    modifiers,
+                    pressed: true,
+                    repeat,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                if *key == DUPLICATE.logical_key && *modifiers == DUPLICATE.modifiers {
+                    duplicate |= !repeat;
+                    return false;
+                }
+                if *modifiers != egui::Modifiers::NONE {
+                    return true;
+                }
+                let direction = match key {
+                    Key::ArrowLeft => Vec2::new(-1.0, 0.0),
+                    Key::ArrowRight => Vec2::new(1.0, 0.0),
+                    Key::ArrowDown => Vec2::new(0.0, -1.0),
+                    Key::ArrowUp => Vec2::new(0.0, 1.0),
+                    _ => return true,
+                };
+                if !repeat {
+                    motion += direction;
+                }
+                false
+            });
+        });
+        if duplicate {
+            self.duplicate_selection();
+        }
+        if let Some(object) = self.selected.as_ref().filter(|_| motion != Vec2::ZERO) {
+            match self.document.nudge(
+                object,
+                f64::from(motion.x) * NUDGE_STEP,
+                f64::from(motion.y) * NUDGE_STEP,
+            ) {
+                Ok(true) => {
+                    self.python = None;
+                    self.status.clear();
+                }
+                Ok(false) => {}
+                Err(error) => self.status = error.to_string(),
+            }
         }
     }
 
@@ -443,6 +526,7 @@ impl Editor {
                 self.change_tool(tool);
             }
         }
+        self.selected_shortcuts(ctx);
     }
 
     fn floating_controls(&mut self, ctx: &egui::Context) {
@@ -1026,6 +1110,7 @@ impl Editor {
                     Ok(committed) => {
                         if committed {
                             self.python = None;
+                            self.status.clear();
                         }
                         if !released {
                             self.gesture = Some(Gesture::Move { previous: pointer });

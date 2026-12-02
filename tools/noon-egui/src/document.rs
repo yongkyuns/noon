@@ -71,6 +71,7 @@ impl Member {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditKind {
     Create(Shape),
+    Duplicate,
     Move,
     Fill,
     Rename,
@@ -85,6 +86,7 @@ impl EditKind {
         match self {
             Self::Create(Shape::Rectangle) => "draw rectangle",
             Self::Create(Shape::Circle) => "draw circle",
+            Self::Duplicate => "duplicate object",
             Self::Move => "move object",
             Self::Fill => "change fill",
             Self::Rename => "rename object",
@@ -96,7 +98,7 @@ impl EditKind {
     }
 
     pub fn changes_membership(self) -> bool {
-        matches!(self, Self::Create(_) | Self::Delete)
+        matches!(self, Self::Create(_) | Self::Duplicate | Self::Delete)
     }
 }
 
@@ -252,6 +254,21 @@ impl Document {
             .live()
             .set_translation_drag_targets(objects.iter())?;
         Ok(())
+    }
+
+    pub fn duplicate(&mut self, source: &Mobject) -> Result<Mobject, SceneEditError> {
+        let scene = self.execution.scene_mut();
+        let (id, receipt) = scene.duplicate_root_member(source.into())?;
+        let copy = Mobject::from_node(scene.integration_store().clone(), id)?;
+        self.record_edit(EditKind::Duplicate, Some(receipt));
+        Ok(copy)
+    }
+
+    pub fn nudge(&mut self, object: &Mobject, dx: f64, dy: f64) -> Result<bool, SceneEditError> {
+        let scene = self.execution.scene_mut();
+        let position = scene.authored(object)?.transform.translation;
+        let receipt = scene.edit_translation(object, position.x + dx, position.y + dy)?;
+        Ok(self.record_edit(EditKind::Move, receipt))
     }
 
     pub fn set_fill(&mut self, object: &Mobject, color: Color) -> Result<bool, SceneEditError> {
@@ -413,6 +430,49 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_and_nudge_keep_independent_positions_through_history() {
+        use HistoryDirection::{Redo, Undo};
+
+        let mut document = Document::new().unwrap();
+        let source = document
+            .add_shape(Shape::Rectangle, -Vec2::ONE, Vec2::ONE, Color::TEAL, true)
+            .unwrap()
+            .unwrap();
+        let copy = document.duplicate(&source).unwrap();
+        assert_ne!(source.node_id(), copy.node_id());
+        assert_eq!(source.state().unwrap().style, copy.state().unwrap().style);
+        assert_eq!(
+            document.canvas_objects().unwrap().as_ref(),
+            &[source.clone(), copy.clone()]
+        );
+        assert!(document.nudge(&copy, 0.1, 0.0).unwrap());
+
+        let x = |object: &Mobject| object.state().unwrap().transform.translation.x;
+        assert_eq!((x(&source), x(&copy)), (0.0, 0.1));
+        assert_eq!(document.step_history(Undo).unwrap(), Some(EditKind::Move));
+        assert_eq!(x(&copy), 0.0);
+        assert_eq!(
+            document.step_history(Undo).unwrap(),
+            Some(EditKind::Duplicate)
+        );
+        assert!(document.drawing_object(copy.node_id()).is_none());
+        assert_eq!(
+            document.step_history(Redo).unwrap(),
+            Some(EditKind::Duplicate)
+        );
+        assert_eq!(document.step_history(Redo).unwrap(), Some(EditKind::Move));
+        assert_eq!(document.drawing_object(copy.node_id()), Some(copy.clone()));
+        assert_eq!((x(&source), x(&copy)), (0.0, 0.1));
+
+        let bytes = document.project_bytes().unwrap();
+        let reopened = Document::open_project(&bytes)
+            .unwrap()
+            .canvas_objects()
+            .unwrap();
+        assert_eq!((x(&reopened[0]), x(&reopened[1])), (0.0, 0.1));
+    }
 
     #[test]
     fn connected_card_drag_keeps_the_arrow_attached_in_history_and_preview() {

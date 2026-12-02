@@ -5,7 +5,7 @@ use noon::{
 use noon_core::{NativePointerCancellation, RateFunction, TrackTiming, Vec2};
 use noon_runtime::TimelineWakeState;
 
-use super::{Editor, Tool};
+use super::{Editor, Tool, DUPLICATE};
 use crate::theme;
 
 const FIRST_ACTION: TrackTiming = TrackTiming::new(0.0, 1.0, RateFunction::Smooth);
@@ -244,6 +244,12 @@ impl Editor {
             }
         });
         theme::describe(menu, "Animate", None);
+        if self.document.is_root_object(object) {
+            let copy = ui.add_enabled(self.gesture.is_none(), theme::icon(theme::COPY));
+            if theme::describe_shortcut(copy, "Duplicate object", None, DUPLICATE).clicked() {
+                self.duplicate_selection();
+            }
+        }
         if !tracks.is_empty() {
             if theme::describe(ui.add(theme::icon(theme::PREVIEW)), "Preview drawing", None)
                 .clicked()
