@@ -1,0 +1,147 @@
+use eframe::egui::{
+    self, Button, Color32, FontData, FontDefinitions, FontFamily, FontId, Response, RichText, Role,
+    Stroke, Theme, Visuals, WidgetInfo,
+};
+
+const SYMBOLS: &str = "Material Symbols Rounded";
+pub const SELECT: char = '\u{f82f}';
+pub const RECTANGLE: char = '\u{eb54}';
+pub const HAND: char = '\u{e925}';
+pub const PANELS: char = '\u{f114}';
+pub const FIT: char = '\u{ea10}';
+pub const COPY: char = '\u{e14d}';
+pub const SAVE: char = '\u{e161}';
+pub const DOWNLOAD: char = '\u{f090}';
+pub const DELETE: char = '\u{e92e}';
+
+const fn rgb(hex: u32) -> Color32 {
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+struct Palette {
+    surface: Color32,
+    container: Color32,
+    container_high: Color32,
+    container_highest: Color32,
+    ink: Color32,
+    muted: Color32,
+    outline: Color32,
+    primary: Color32,
+    primary_container: Color32,
+}
+
+const LIGHT: Palette = Palette {
+    surface: rgb(0xfef7ff),
+    container: rgb(0xf3edf7),
+    container_high: rgb(0xece6f0),
+    container_highest: rgb(0xe6e0e9),
+    ink: rgb(0x1d1b20),
+    muted: rgb(0x49454f),
+    outline: rgb(0xcac4d0),
+    primary: rgb(0x6750a4),
+    primary_container: rgb(0xeaddff),
+};
+const DARK: Palette = Palette {
+    surface: rgb(0x141218),
+    container: rgb(0x211f26),
+    container_high: rgb(0x2b2930),
+    container_highest: rgb(0x36343b),
+    ink: rgb(0xe6e0e9),
+    muted: rgb(0xcac4d0),
+    outline: rgb(0x49454f),
+    primary: rgb(0xd0bcff),
+    primary_container: rgb(0x4f378b),
+};
+
+impl Palette {
+    fn visuals(&self, mut visuals: Visuals) -> Visuals {
+        visuals.panel_fill = self.surface;
+        visuals.window_fill = self.container;
+        visuals.window_stroke = Stroke::new(1.0, self.outline);
+        visuals.window_corner_radius = 16.0.into();
+        visuals.menu_corner_radius = 12.0.into();
+        visuals.faint_bg_color = self.container;
+        visuals.extreme_bg_color = self.container_highest;
+        visuals.weak_text_color = Some(self.muted);
+        visuals.selection.bg_fill = self.primary_container;
+        visuals.selection.stroke = Stroke::new(1.5, self.primary);
+        for widget in [
+            &mut visuals.widgets.noninteractive,
+            &mut visuals.widgets.inactive,
+            &mut visuals.widgets.hovered,
+            &mut visuals.widgets.active,
+            &mut visuals.widgets.open,
+        ] {
+            widget.bg_fill = self.container_high;
+            widget.weak_bg_fill = self.container_high;
+            widget.corner_radius = 12.0.into();
+            widget.fg_stroke.color = self.ink;
+        }
+        visuals.widgets.noninteractive.bg_stroke.color = self.outline;
+        visuals.widgets.inactive.bg_stroke.color = self.outline;
+        visuals.widgets.hovered.weak_bg_fill = self.container_highest;
+        visuals.widgets.active.weak_bg_fill = self.primary_container;
+        visuals.widgets.active.bg_stroke.color = self.primary;
+        visuals
+    }
+}
+
+pub fn configure(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert(
+        SYMBOLS.to_owned(),
+        FontData::from_static(include_bytes!("../assets/material-symbols-rounded.ttf")).into(),
+    );
+    fonts.families.insert(family(), vec![SYMBOLS.to_owned()]);
+    ctx.set_fonts(fonts);
+    ctx.set_visuals_of(Theme::Light, LIGHT.visuals(Visuals::light()));
+    ctx.set_visuals_of(Theme::Dark, DARK.visuals(Visuals::dark()));
+    ctx.global_style_mut(|style| {
+        style.spacing.button_padding = egui::vec2(10.0, 6.0);
+        style.spacing.item_spacing = egui::vec2(6.0, 7.0);
+        style.spacing.interact_size.y = 36.0;
+    });
+}
+
+fn family() -> FontFamily {
+    FontFamily::Name(SYMBOLS.into())
+}
+
+pub fn icon(glyph: char) -> Button<'static> {
+    Button::new(RichText::new(glyph.to_string()).font(FontId::new(24.0, family())))
+        .min_size(egui::vec2(48.0, 44.0))
+        .corner_radius(22.0)
+}
+
+pub fn describe(response: Response, label: &str, selected: Option<bool>) -> Response {
+    response.widget_info(|| match selected {
+        Some(selected) => WidgetInfo::selected(Role::Button, response.enabled(), selected, label),
+        None => WidgetInfo::labeled(Role::Button, response.enabled(), label),
+    });
+    response.on_hover_text(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_buttons_expose_their_name_and_toggle_state() {
+        let ctx = egui::Context::default();
+        configure(&ctx);
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let response = ui.add(icon(RECTANGLE).shortcut_text("R").selected(true));
+            describe(response, "Rectangle", Some(true));
+        });
+        output.textures_delta.clear();
+        let update = output.platform_output.accesskit_update.unwrap();
+        let node = update
+            .nodes
+            .iter()
+            .find_map(|(_, node)| (node.label() == Some("Rectangle")).then_some(node))
+            .expect("the icon button has a human-readable name");
+        assert_eq!(node.role(), Role::Button);
+        assert!(node.toggled().is_some());
+    }
+}
