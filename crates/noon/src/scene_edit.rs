@@ -5,8 +5,10 @@ use crate::{
     MobjectTarget, Scene,
 };
 use noon_core::{
+    SemanticGraphAnchors, SemanticGraphDeclaration, SemanticGraphEdgeBinding,
     SemanticMutationTransaction, SemanticNodeCreation, SemanticNodeId, SemanticObjectProperty,
-    SemanticPaint, SemanticStore, SemanticStoreIdentity, SemanticVec3, TrackTiming,
+    SemanticPaint, SemanticStore, SemanticStoreIdentity, SemanticTransactionGraphDeclaration,
+    SemanticTransactionGraphEdgeBinding, SemanticVec3, TrackTiming,
 };
 
 /// One coherent authored/effective observation for the supported drawing edits.
@@ -123,6 +125,7 @@ enum EditValue {
     Animation(TrackTiming, Option<SemanticVec3>),
     Group(std::sync::Arc<GroupMembers>, bool),
     Path(std::sync::Arc<crate::VectorPath>),
+    Anchors(ConnectionAnchors),
     Name(Option<std::sync::Arc<str>>),
 }
 
@@ -343,6 +346,25 @@ impl SceneEditReceipt {
                     }
                     transaction.edit_planar_track(node, *timing, *endpoint);
                 }
+                (EditValue::Anchors(expected), EditValue::Anchors(anchors)) => {
+                    let (declaration, binding, current) =
+                        anchored_connection(&store, node).ok_or(SceneEditError::Stale)?;
+                    if current != *expected {
+                        return Err(SceneEditError::Stale);
+                    }
+                    transaction.set_graph_declaration(
+                        node,
+                        SemanticTransactionGraphDeclaration::new(
+                            declaration.topology().clone(),
+                            declaration.vertices(),
+                            [SemanticTransactionGraphEdgeBinding::map_existing(
+                                binding,
+                                Into::into,
+                            )
+                            .with_anchors(Some(anchors.value))],
+                        ),
+                    );
+                }
                 (EditValue::Group(group, grouped), EditValue::Group(_, _)) => {
                     group.stage(&store, self.root, node, *grouped, &mut transaction)?;
                 }
@@ -532,6 +554,33 @@ impl Scene {
         .transpose()
     }
 
+    /// In Layout, change the local anchors without replacing the endpoints or edge.
+    pub fn edit_connection_anchors(
+        &mut self,
+        connection: &MobjectFamily,
+        points: [(f64, f64); 2],
+    ) -> Result<Option<SceneEditReceipt>, SceneEditError> {
+        let family = MobjectTarget::from(connection).require_store(self.integration_store())?;
+        for (x, y) in points {
+            crate::semantic_mobject::authoring_render_f64("anchor x", x)?;
+            crate::semantic_mobject::authoring_render_f64("anchor y", y)?;
+        }
+        let before = anchored_connection(&self.integration_store().borrow(), family)
+            .map(|(_, _, anchors)| anchors)
+            .ok_or(SceneEditError::Unsupported(
+                "anchor edits require a single authored connection",
+            ))?;
+        let value = SemanticGraphAnchors::new(points[0], points[1]);
+        SceneEditReceipt::new(
+            self,
+            family,
+            EditValue::Anchors(before),
+            EditValue::Anchors(ConnectionAnchors { value, ..before }),
+        )
+        .map(|receipt| receipt.commit(self))
+        .transpose()
+    }
+
     /// Duplicate one direct member and insert the copy immediately after it.
     /// The existing copy planner remaps internal references.
     pub fn duplicate_root_member(
@@ -657,6 +706,41 @@ impl Scene {
         .map(|receipt| receipt.commit(self))
         .transpose()
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ConnectionAnchors {
+    endpoints: [SemanticNodeId; 2],
+    line: SemanticNodeId,
+    value: SemanticGraphAnchors,
+}
+
+fn anchored_connection(
+    store: &SemanticStore,
+    node: SemanticNodeId,
+) -> Option<(
+    &SemanticGraphDeclaration,
+    SemanticGraphEdgeBinding,
+    ConnectionAnchors,
+)> {
+    let family = store.node(node)?;
+    let declaration = family.graph_declaration()?;
+    let mut edges = declaration.edges();
+    let (edge, binding) = edges.next()?;
+    let start = declaration.vertex_node(edge.start)?;
+    let end = declaration.vertex_node(edge.end)?;
+    if edges.next().is_some() || !family.members_iter().eq([binding.family(), start, end]) {
+        return None;
+    }
+    Some((
+        declaration,
+        binding,
+        ConnectionAnchors {
+            endpoints: [start, end],
+            line: binding.line(),
+            value: binding.anchors()?,
+        },
+    ))
 }
 
 fn authored_path(
@@ -873,6 +957,85 @@ mod tests {
                 .as_deref(),
             Some("Request")
         );
+    }
+
+    #[test]
+    fn anchor_history_keeps_the_same_edge_when_editing_and_replaying() {
+        let mut scene = Scene::new();
+        let start = scene.rectangle(1.0, 1.0).unwrap();
+        let end = scene.rectangle(1.0, 1.0).unwrap();
+        scene.set_translation(&end, 3.0, 0.0).unwrap();
+        let connection = scene
+            .connect(
+                &start,
+                &end,
+                (0.0, 0.0),
+                (0.0, 0.0),
+                crate::ConnectionKind::Line,
+            )
+            .unwrap();
+        scene.add_many(&[(&connection).into()]).unwrap();
+        let shaft = {
+            let store = scene.integration_store();
+            let line = anchored_connection(&store.borrow(), connection.node_id())
+                .unwrap()
+                .2
+                .line;
+            Mobject::from_node(store.clone(), line).unwrap()
+        };
+        let movement = scene
+            .declare_move(
+                &end,
+                (3.0, 0.0),
+                (3.0, 2.0),
+                TrackTiming::new(0.0, 1.0, crate::RateFunction::Linear),
+            )
+            .unwrap();
+        let mut execution = scene.into_execution().unwrap();
+        execution.begin_authoring_preview(&[&movement]).unwrap();
+        execution.seek_authoring_preview(0.5).unwrap();
+        let original = execution.scene().effective_line_endpoints(&shaft).unwrap();
+        assert_eq!(original.end, (3.0, 1.0));
+        let revision = execution.scene().revision();
+        assert!(execution
+            .scene_mut()
+            .edit_connection_anchors(&connection, [(0.0, f64::NAN), (0.5, 0.5)],)
+            .is_err());
+        assert_eq!(execution.scene().revision(), revision);
+        execution.show_authoring_layout().unwrap();
+
+        let edit = execution
+            .scene_mut()
+            .edit_connection_anchors(&connection, [(0.0, 0.0), (0.5, 0.5)])
+            .unwrap()
+            .unwrap();
+        execution.begin_authoring_preview(&[&movement]).unwrap();
+        execution.seek_authoring_preview(0.5).unwrap();
+        assert_eq!(
+            execution
+                .scene()
+                .effective_line_endpoints(&shaft)
+                .unwrap()
+                .end,
+            (3.5, 1.5)
+        );
+        execution.show_authoring_layout().unwrap();
+        let redo = edit.reverse(execution.scene_mut()).unwrap();
+        execution.begin_authoring_preview(&[&movement]).unwrap();
+        execution.seek_authoring_preview(0.5).unwrap();
+        assert_eq!(
+            execution.scene().effective_line_endpoints(&shaft).unwrap(),
+            original
+        );
+        execution.show_authoring_layout().unwrap();
+        redo.reverse(execution.scene_mut()).unwrap();
+        let end = execution
+            .scene()
+            .effective_line_endpoints(&shaft)
+            .unwrap()
+            .end;
+        assert_eq!(end.0, 3.5);
+        assert!((end.1 - 0.5).abs() < 1e-6);
     }
 
     #[test]
