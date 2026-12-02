@@ -1,9 +1,9 @@
 //! Portable exchange of the finite authored drawing profile.
 
 use crate::{
-    AuthoringError, AuthoringPreviewError, Color, DeclaredAnimation, ManimGeometryOptions, Mobject,
-    MobjectFamily, MobjectTarget, PathCommand, Scene, SceneExecution, SceneExecutionError,
-    SemanticPaint, SemanticStyle, StoredGeometry, StrokeJoin, Vec2, VectorPath,
+    AuthoringError, AuthoringPreviewError, Color, DeclaredAnimation, Mobject, MobjectFamily,
+    MobjectTarget, PathCommand, Scene, SceneExecution, SceneExecutionError, SemanticPaint,
+    SemanticStyle, StoredGeometry, StrokeJoin, Vec2, VectorPath,
 };
 use noon_core::{
     GeometryResource, SemanticAnimationIntent, SemanticAnimationState, SemanticMutationTransaction,
@@ -25,6 +25,9 @@ pub enum SceneFileError {
     Version(u32),
     Unsupported(&'static str),
     MissingGeometry,
+    MissingText,
+    #[cfg(feature = "native-text")]
+    Text(crate::TextAuthoringError),
     Authoring(AuthoringError),
     Execution(SceneExecutionError),
     Preview(AuthoringPreviewError),
@@ -37,6 +40,9 @@ impl std::fmt::Display for SceneFileError {
             Self::Version(version) => write!(f, "unsupported scene file version {version}"),
             Self::Unsupported(reason) => f.write_str(reason),
             Self::MissingGeometry => f.write_str("the authored path resource is missing"),
+            Self::MissingText => f.write_str("the authored text resource is missing"),
+            #[cfg(feature = "native-text")]
+            Self::Text(error) => error.fmt(f),
             Self::Authoring(error) => error.fmt(f),
             Self::Execution(error) => error.fmt(f),
             Self::Preview(error) => error.fmt(f),
@@ -49,6 +55,8 @@ impl std::error::Error for SceneFileError {
         match self {
             Self::Format(error) => Some(error),
             Self::Authoring(error) => Some(error),
+            #[cfg(feature = "native-text")]
+            Self::Text(error) => Some(error),
             Self::Execution(error) => Some(error),
             Self::Preview(error) => Some(error),
             _ => None,
@@ -165,7 +173,7 @@ impl FileMember {
 struct FileObject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
-    geometry: FileGeometry,
+    content: FileContent,
     transform: SemanticTransform2_5D,
     style: SemanticStyle,
     z_index: f64,
@@ -173,11 +181,24 @@ struct FileObject {
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
-enum FileGeometry {
-    Rectangle { size: Vec2 },
-    Circle { radius: f32 },
-    Line { start: Vec2, end: Vec2 },
-    Path { path: VectorPath },
+enum FileContent {
+    Rectangle {
+        size: Vec2,
+    },
+    Circle {
+        radius: f32,
+    },
+    Line {
+        start: Vec2,
+        end: Vec2,
+    },
+    Path {
+        path: VectorPath,
+    },
+    Text {
+        source: String,
+        input: noon_core::SemanticPlainText,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -256,10 +277,10 @@ impl Scene {
     pub fn to_authoring_python(&self) -> Result<String, SceneFileError> {
         let file = SceneFile::capture(self)?;
         let mut source = String::from(
-            "from noon import Circle, Color, Create, Group, Line, Path, Rectangle, Scene, SketchStroke, VectorPath, linear, smooth\n\n\nclass Drawing(Scene):\n    def construct(self):\n",
+            "from noon import Circle, Color, Create, Group, Line, Path, Rectangle, Scene, SketchStroke, Text, VectorPath, linear, smooth\n\n\nclass Drawing(Scene):\n    def construct(self):\n",
         );
         for (index, object) in file.objects.iter().enumerate() {
-            object.write_python(index + 1, &mut source);
+            object.write_python(index + 1, &mut source)?;
         }
         file.write_python_timeline(&mut source)?;
         Ok(source)
@@ -373,7 +394,7 @@ impl SceneFile {
             || !root.host_updaters().is_empty()
         {
             return Err(SceneFileError::Unsupported(
-                "the drawing file profile requires a static scene with ordinary painter order",
+                "the drawing file profile requires ordinary painter order and no external timeline owners",
             ));
         }
         let mut objects = Vec::with_capacity(root.member_count());
@@ -458,12 +479,12 @@ fn capture_member(
             "the drawing file profile requires ordinary planar leaves",
         ));
     }
-    let geometry = match state.content.geometry() {
-        Some(StoredGeometry::Rectangle { size }) => FileGeometry::Rectangle { size },
-        Some(StoredGeometry::Circle { radius }) => FileGeometry::Circle { radius },
-        Some(StoredGeometry::Line { start, end }) => FileGeometry::Line { start, end },
+    let content = match state.content.geometry() {
+        Some(StoredGeometry::Rectangle { size }) => FileContent::Rectangle { size },
+        Some(StoredGeometry::Circle { radius }) => FileContent::Circle { radius },
+        Some(StoredGeometry::Line { start, end }) => FileContent::Line { start, end },
         Some(StoredGeometry::Resource(handle)) => match store.geometry_resources().get(handle) {
-            Some(GeometryResource::VectorPath(path)) => FileGeometry::Path {
+            Some(GeometryResource::VectorPath(path)) => FileContent::Path {
                 path: path.as_ref().clone(),
             },
             Some(GeometryResource::Mesh(_)) => {
@@ -474,9 +495,18 @@ fn capture_member(
             None => return Err(SceneFileError::MissingGeometry),
         },
         None => {
-            return Err(SceneFileError::Unsupported(
-                "the drawing file profile requires geometry",
-            ))
+            let input = state.plain_text().ok_or(SceneFileError::Unsupported(
+                "the drawing file profile requires an editable plain text declaration",
+            ))?;
+            let resource = state
+                .content
+                .text()
+                .and_then(|handle| store.text_resources().get(handle))
+                .ok_or(SceneFileError::MissingText)?;
+            FileContent::Text {
+                source: resource.source.to_string(),
+                input: input.clone(),
+            }
         }
     };
     let transform = state
@@ -487,7 +517,7 @@ fn capture_member(
         ))?;
     let object = FileObject {
         name: store.authored_name(id).map(ToString::to_string),
-        geometry,
+        content,
         transform,
         style: state.style.clone(),
         z_index: state.z_index(),
@@ -585,7 +615,7 @@ impl FileObject {
                 "the drawing file profile requires a planar pose and solid foreground paint",
             ));
         }
-        if let FileGeometry::Path { path } = &self.geometry {
+        if let FileContent::Path { path } = &self.content {
             if !path.is_finite() || path.morph_target().is_some() || path.manim_points().is_some() {
                 return Err(SceneFileError::Unsupported(
                     "the drawing file profile requires finite path commands",
@@ -597,26 +627,33 @@ impl FileObject {
 
     fn construct(self, scene: &mut Scene) -> Result<Mobject, SceneFileError> {
         self.validate()?;
-        let transform = self.transform;
-        let mut options = match self.geometry {
-            FileGeometry::Rectangle { size } => {
-                ManimGeometryOptions::rectangle(size.x.into(), size.y.into())?
-            }
-            FileGeometry::Circle { radius } => ManimGeometryOptions::circle(radius.into())?,
-            FileGeometry::Line { start, end } => ManimGeometryOptions::line(
-                start.x.into(),
-                start.y.into(),
-                end.x.into(),
-                end.y.into(),
+        let object = match self.content {
+            FileContent::Rectangle { size } => scene.rectangle(size.x.into(), size.y.into())?,
+            FileContent::Circle { radius } => scene.circle(radius.into())?,
+            FileContent::Line { start, end } => scene.line(
+                (start.x.into(), start.y.into()),
+                (end.x.into(), end.y.into()),
             )?,
-            FileGeometry::Path { path } => ManimGeometryOptions::path(path)?,
+            FileContent::Path { path } => scene.path(path, self.style.clone())?,
+            #[cfg(feature = "native-text")]
+            FileContent::Text { source, input } => scene
+                .text(
+                    crate::Text::new(source)
+                        .with_font(input.font)
+                        .with_font_size(input.font_size)
+                        .with_line_spacing(input.line_spacing),
+                )
+                .map_err(SceneFileError::Text)?,
+            #[cfg(not(feature = "native-text"))]
+            FileContent::Text { .. } => {
+                return Err(SceneFileError::Unsupported(
+                    "the file requires native text support",
+                ))
+            }
         };
-        options.set_translation(transform.translation.x, transform.translation.y)?;
-        options.set_scale(transform.scale.x, transform.scale.y)?;
-        options.set_rotation(transform.rotation_z)?;
-        options.set_z_index(self.z_index)?;
-        let object = scene.geometry(options)?;
         let mut transaction = SemanticMutationTransaction::new();
+        transaction.set_object_transform(object.node_id(), self.transform.into());
+        transaction.set_z_index(object.node_id(), self.z_index);
         transaction.replace_style(object.node_id(), self.style);
         if self.name.is_some() {
             transaction.set_authored_name(object.node_id(), self.name.map(Into::into));
@@ -625,14 +662,21 @@ impl FileObject {
         Ok(object)
     }
 
-    fn write_python(&self, index: usize, out: &mut String) {
-        let shape = match &self.geometry {
-            FileGeometry::Rectangle { size } => {
+    fn write_python(&self, index: usize, out: &mut String) -> Result<(), SceneFileError> {
+        if let Some(name) = &self.name {
+            writeln!(out, "        # {name:?}").expect("writing to a string");
+        }
+        let name = format!("object_{index}");
+        if let FileContent::Text { source, input } = &self.content {
+            return self.write_python_text(out, &name, source, input);
+        }
+        let shape = match &self.content {
+            FileContent::Rectangle { size } => {
                 format!("Rectangle(width={}, height={}", size.x, size.y)
             }
-            FileGeometry::Circle { radius } => format!("Circle(radius={radius}"),
-            FileGeometry::Line { start, end } => format!("Line({}, {}", point(*start), point(*end)),
-            FileGeometry::Path { path } => {
+            FileContent::Circle { radius } => format!("Circle(radius={radius}"),
+            FileContent::Line { start, end } => format!("Line({}, {}", point(*start), point(*end)),
+            FileContent::Path { path } => {
                 let mut source = String::from("VectorPath()");
                 for command in path.commands() {
                     match *command {
@@ -658,6 +702,7 @@ impl FileObject {
                 }
                 format!("Path({source}")
             }
+            FileContent::Text { .. } => unreachable!("text handled above"),
         };
         let style = &self.style;
         let mut stroke = color(&style.stroke);
@@ -674,10 +719,6 @@ impl FileObject {
             StrokeJoin::Bevel => "bevel",
         };
         let pose = self.transform;
-        if let Some(name) = &self.name {
-            writeln!(out, "        # {name:?}").expect("writing to a string");
-        }
-        let name = format!("object_{index}");
         writeln!(
             out,
             concat!(
@@ -711,6 +752,53 @@ impl FileObject {
             style.object_opacity,
         )
         .expect("writing to a string");
+        Ok(())
+    }
+
+    fn write_python_text(
+        &self,
+        out: &mut String,
+        name: &str,
+        source: &str,
+        input: &noon_core::SemanticPlainText,
+    ) -> Result<(), SceneFileError> {
+        let pose = self.transform;
+        if self.style.fill.is_none()
+            || self.style.fill_opacity != 1.0
+            || self.style.stroke.is_some()
+            || pose.scale.x != pose.scale.y
+            || pose.scale.x <= 0.0
+        {
+            return Err(SceneFileError::Unsupported(
+                "Python plain text requires solid fill and a positive uniform scale",
+            ));
+        }
+        let literal = |value: &str| serde_json::to_string(value).expect("string is encodable");
+        writeln!(out, "        {name} = Text({}, font={}, font_size={}, line_spacing={}, color={}, opacity={})",
+            literal(source), literal(&input.font), input.font_size, input.line_spacing,
+            color(&self.style.fill), self.style.object_opacity,
+        ).expect("writing to a string");
+        let scale = pose.scale.x * 72.0;
+        if scale != 1.0 {
+            writeln!(out, "        {name}.scale({scale})").expect("writing to a string");
+        }
+        if pose.rotation_z != 0.0 {
+            writeln!(out, "        {name}.rotate({})", pose.rotation_z)
+                .expect("writing to a string");
+        }
+        if pose.translation.x != 0.0 || pose.translation.y != 0.0 {
+            writeln!(
+                out,
+                "        {name}.shift(({}, {}, 0))",
+                pose.translation.x, pose.translation.y
+            )
+            .expect("writing to a string");
+        }
+        if self.z_index != 0.0 {
+            writeln!(out, "        {name}.set_z_index({})", self.z_index)
+                .expect("writing to a string");
+        }
+        Ok(())
     }
 }
 
@@ -731,7 +819,7 @@ fn color(paint: &Option<SemanticPaint>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AnimationOptions, SemanticVec3};
+    use crate::{AnimationOptions, ManimGeometryOptions, SemanticVec3};
 
     #[test]
     fn file_round_trip_preserves_authored_order_and_recreates_resources() {
@@ -832,6 +920,36 @@ mod tests {
         reopened.begin_authoring_preview(&[&tracks[0]]).unwrap();
         let saved_sample = reopened.seek_authoring_preview(1.0).unwrap().objects[0].transform;
         assert_eq!(saved_sample.translation, Vec2::new(3.0, 1.0));
+    }
+
+    #[cfg(all(feature = "native-text", feature = "bundled-fonts"))]
+    #[test]
+    fn plain_text_reopens_from_its_font_and_source_without_serializing_glyphs() {
+        let mut scene = Scene::new();
+        let label = scene
+            .text(
+                crate::Text::new("Request \n日本")
+                    .with_font_size(26.0)
+                    .with_line_spacing(1.15),
+            )
+            .unwrap();
+        scene.set_translation(&label, -2.0, 1.0).unwrap();
+        scene.add(&label).unwrap();
+        let encoded = scene.encode_authoring_file().unwrap();
+        let reopened = Scene::decode_authoring_file(&encoded).unwrap();
+        assert_eq!(reopened.scene().encode_authoring_file().unwrap(), encoded);
+        let node = reopened.scene().root_member_ids().unwrap()[0];
+        let restored =
+            Mobject::from_node(reopened.scene().integration_store().clone(), node).unwrap();
+        assert_eq!(restored.text_source().unwrap().as_ref(), "Request \n日本");
+        assert_eq!(
+            restored.layout_bounds().unwrap(),
+            label.layout_bounds().unwrap()
+        );
+        let python = reopened.scene().to_authoring_python().unwrap();
+        let literal = serde_json::to_string("Request \n日本").unwrap();
+        assert!(python.contains(&format!("Text({literal}, font=")));
+        assert!(python.contains("font_size=26, line_spacing=1.15"));
     }
 
     #[test]

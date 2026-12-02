@@ -31,6 +31,15 @@ impl TextPresentationBaseline {
     }
 }
 
+/// Retained native text inputs that cannot be recovered from shaped glyphs.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SemanticPlainText {
+    pub font: String,
+    pub font_size: f32,
+    pub line_spacing: f32,
+}
+
 mod coordinate_role;
 pub use coordinate_role::{SemanticNumberLineRole, SemanticNumberLineScale};
 mod angle_role;
@@ -402,6 +411,7 @@ pub struct SemanticObjectState {
     // metadata payload in every authored object state.
     decimal_number: Option<Arc<SemanticDecimalNumber>>,
     text_presentation_baseline: Option<TextPresentationBaseline>,
+    plain_text: Option<Arc<(TextResourceHandle, SemanticPlainText)>>,
     /// Optional, pointer-sized BarChart source metadata. The immutable payload
     /// is allocated only for retained chart bars, so ordinary scene objects do
     /// not carry a BarChart-sized role variant.
@@ -568,6 +578,7 @@ impl SemanticObjectState {
             view_color_profile: crate::ViewColorProfile::Compatibility,
             decimal_number: None,
             text_presentation_baseline: None,
+            plain_text: None,
             bar_metadata: None,
             signal_bindings: Vec::new(),
             click_action: None,
@@ -597,6 +608,7 @@ impl SemanticObjectState {
             // number or formatting inputs. Explicit set_value changes those.
             decimal_number: self.decimal_number.clone(),
             text_presentation_baseline: self.text_presentation_baseline,
+            plain_text: target.plain_text.clone(),
             bar_metadata: self.bar_metadata.clone(),
             signal_bindings: self.signal_bindings.clone(),
             click_action: self.click_action.clone(),
@@ -1081,6 +1093,20 @@ impl SemanticObjectState {
 
     pub const fn text_presentation_baseline(&self) -> Option<TextPresentationBaseline> {
         self.text_presentation_baseline
+    }
+
+    pub fn with_plain_text(
+        mut self,
+        resource: TextResourceHandle,
+        source: Option<SemanticPlainText>,
+    ) -> Self {
+        self.plain_text = source.map(|source| Arc::new((resource, source)));
+        self
+    }
+
+    pub fn plain_text(&self) -> Option<&SemanticPlainText> {
+        let (handle, source) = self.plain_text.as_deref()?;
+        (self.content.text() == Some(*handle)).then_some(source)
     }
 
     pub fn set_text_presentation_baseline(&mut self, baseline: TextPresentationBaseline) {

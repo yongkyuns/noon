@@ -64,6 +64,7 @@ pub(crate) struct NativeTextAdmission {
     fonts: noon_core::FontResourceArena,
     transform: noon_core::SemanticTransform2_5D,
     style: noon_core::SemanticStyle,
+    plain_text: Option<noon_core::SemanticPlainText>,
 }
 
 #[cfg(feature = "native-text")]
@@ -107,12 +108,15 @@ impl NativeTextAdmission {
             fonts,
             transform,
             style,
+            plain_text,
         } = self;
         store.publish_compiled_glyph_detached_text(
             identity,
             resource,
             fonts,
-            move |handle| semantic_text_state(handle, transform, style),
+            move |handle| {
+                semantic_text_state(handle, transform, style).with_plain_text(handle, plain_text)
+            },
             publish,
         )
     }
@@ -157,12 +161,23 @@ pub(crate) fn prepare_native_text(text: Text) -> Result<NativeTextAdmission, Tex
     )?;
     transform.scale.x *= NATIVE_POINT_TO_SCENE_SCALE;
     transform.scale.y *= NATIVE_POINT_TO_SCENE_SCALE;
+    let plain_text = (!text.markup
+        && text.font_face.is_none()
+        && !text.disable_ligatures
+        && text.source_fills.is_empty()
+        && text.text2color.is_empty())
+    .then(|| noon_core::SemanticPlainText {
+        font: text.font_family().to_owned(),
+        font_size: text.font_size(),
+        line_spacing: text.line_spacing(),
+    });
     Ok(NativeTextAdmission {
         identity,
         resource: artifact.resource.as_ref().clone(),
         fonts: artifact.fonts.as_ref().clone(),
         transform,
         style,
+        plain_text,
     })
 }
 

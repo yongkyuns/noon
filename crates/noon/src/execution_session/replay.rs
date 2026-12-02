@@ -93,7 +93,7 @@ impl ExecutionSession {
         // Immutable audio schedules are retained with the original runtime;
         // later audio schedule mutations still invalidate this history scope.
         // Playback-control binding history remains outside this profile.
-        if self.has_playback_controls() || !self.authoring_preview_tracks.is_empty() {
+        if self.has_playback_controls() || self.authoring_preview_active() {
             return Err(ReplayError::UnsupportedDomain);
         }
         if self.pending_segment_completion.is_some()

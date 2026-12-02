@@ -102,7 +102,7 @@ impl SceneExecution {
             session
                 .require_published_store(store)
                 .map_err(AuthoringPreviewError::Publication)?;
-            if session.authoring_preview_tracks.is_empty() {
+            if !session.authoring_preview_active() {
                 return Err(AuthoringPreviewError::UnsupportedExecution);
             }
             session
@@ -120,7 +120,7 @@ impl SceneExecution {
             session
                 .require_published_store(store)
                 .map_err(AuthoringPreviewError::Publication)?;
-            if session.authoring_preview_tracks.is_empty() {
+            if !session.authoring_preview_active() {
                 return Ok(());
             }
             let patches = session
@@ -151,7 +151,7 @@ impl Scene {
         let Some(session) = self.running_execution() else {
             return self.apply_semantic_transaction(transaction).map(|_| ());
         };
-        if session.authoring_preview_tracks.is_empty() {
+        if !session.authoring_preview_active() {
             if session.finite_timeline_end_time() != Some(0.0)
                 || session.runtime.has_timeline_tracks()
             {
