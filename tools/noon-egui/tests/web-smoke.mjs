@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { PNG } from "pngjs";
@@ -192,6 +193,23 @@ async function accessibilitySmoke() {
       .waitFor({ state: "attached" });
     assert.equal(await control("Rectangle").getAttribute("aria-pressed"), "false");
 
+    await activate("Rectangle");
+    await control("Rectangle").and(page.locator('[aria-pressed="true"]')).waitFor({ state: "attached" });
+    await page.mouse.move(360, 280);
+    await page.mouse.down();
+    await page.mouse.move(535, 388, { steps: 4 });
+    await page.screenshot();
+    await page.mouse.up();
+    await control("Select").and(page.locator('[aria-pressed="true"]')).waitFor({ state: "attached" });
+
+    await activate("View");
+    await activate("Properties");
+    await control("Rectangle fill").and(page.locator('[aria-description="Iris"]')).waitFor({ state: "attached" });
+    assert.equal(await control("Rectangle fill").count(), 1, "a static label appeared as a second control");
+    await activate("Rectangle fill");
+    await activate("● Mint");
+    await control("Rectangle fill").and(page.locator('[aria-description="Mint"]')).waitFor({ state: "attached" });
+
     await activate("View");
     await control("Source").waitFor({ state: "attached" });
     const menu = await input.send("Accessibility.getFullAXTree");
@@ -214,6 +232,9 @@ async function accessibilitySmoke() {
     await activate("Download .py");
     const file = await download;
     assert.equal(file.suggestedFilename(), "練習.py", "the accessible form did not reach the editor's real IME field");
+    const python = await readFile(await file.path(), "utf8");
+    assert.match(python, /self\.add\(rectangle_1\)/);
+    assert.match(python, /color_from_hex\(0x58CCB5\)/, "the accessible fill action did not update the rectangle");
   } finally {
     await page.close();
   }

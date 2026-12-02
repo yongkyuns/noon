@@ -82,7 +82,15 @@ fn controls(update: &TreeUpdate) -> Vec<Control> {
             continue;
         };
         pending.extend(node.children().iter().rev().copied());
-        if !node.supports_action(Action::Click) && node.role() != Role::TextInput {
+        // Labels remain available through labelled_by without becoming tab stops.
+        let actionable = match node.role() {
+            Role::Button | Role::CheckBox | Role::ComboBox | Role::RadioButton => {
+                node.supports_action(Action::Click)
+            }
+            Role::TextInput => !node.is_read_only() && node.supports_action(Action::Focus),
+            _ => false,
+        };
+        if !actionable {
             continue;
         }
         let label = node
@@ -220,7 +228,12 @@ impl CanvasAccessibility {
                         if key.key() == "Tab" && kind == "keydown" {
                             focus_controls(&region, Some(button), key);
                         }
-                        if key.key() != "Escape" {
+                        if key.key() != "Escape"
+                            || key.alt_key()
+                            || key.ctrl_key()
+                            || key.meta_key()
+                            || key.shift_key()
+                        {
                             return;
                         }
                         event.prevent_default();
