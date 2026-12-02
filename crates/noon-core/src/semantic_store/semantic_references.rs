@@ -83,6 +83,22 @@ impl SemanticRemoveNodeOutcome {
 }
 
 impl SemanticStore {
+    /// Current semantic reference owners of this node. Membership has its own
+    /// parent edges. An owner can reference the target in more than one way.
+    pub fn semantic_referring_nodes(
+        &self,
+        target: SemanticNodeId,
+    ) -> impl Iterator<Item = SemanticNodeId> + '_ {
+        self.incoming_references
+            .get(&target)
+            .into_iter()
+            .flatten()
+            .filter(move |reference| {
+                self.owner_still_references(reference.owner, target, reference.kind)
+            })
+            .map(|reference| reference.owner)
+    }
+
     /// Read animations targeting one authored object through its reverse references.
     pub fn object_animation_declarations(
         &self,

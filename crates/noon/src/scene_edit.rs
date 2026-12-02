@@ -738,6 +738,76 @@ impl Scene {
         self.edit_root_member(target, MemberPosition::Detached)
     }
 
+    /// Release a detached member when its history entry is no longer retained.
+    /// Exclusive descendants and their planar tracks are released together.
+    pub fn release_detached_member(
+        &mut self,
+        target: MobjectTarget<'_>,
+    ) -> Result<(), SceneEditError> {
+        let root = target.require_store(self.integration_store())?;
+        let nodes = {
+            let store = self.integration_store().borrow();
+            let unsupported = || {
+                SceneEditError::Unsupported(
+                    "history can only release a detached member with exclusive ownership",
+                )
+            };
+            if root == self.root()
+                || root_member_position(&store, self.root(), root)? != MemberPosition::Detached
+            {
+                return Err(unsupported());
+            }
+
+            let mut pending = vec![root];
+            let mut released = std::collections::HashSet::new();
+            let mut nodes = Vec::new();
+            while let Some(id) = pending.pop() {
+                if released.insert(id) {
+                    let node = store.node(id).ok_or(SceneEditError::Stale)?;
+                    pending.extend(node.members_iter());
+                    nodes.push(id);
+                }
+            }
+            for &id in &nodes {
+                let node = store.node(id).ok_or(SceneEditError::Stale)?;
+                if node.is_scene_owned()
+                    || node
+                        .parents()
+                        .iter()
+                        .any(|parent| !released.contains(parent))
+                {
+                    return Err(unsupported());
+                }
+            }
+
+            for &id in &nodes {
+                for animation in store.object_animation_declarations(id) {
+                    let state = store
+                        .semantic_animation_state(animation)
+                        .map_err(|_| SceneEditError::Stale)?;
+                    if state.planar_edit_values().is_none() {
+                        return Err(unsupported());
+                    }
+                    released.insert(animation);
+                }
+            }
+            if released.iter().any(|node| {
+                store
+                    .semantic_referring_nodes(*node)
+                    .any(|owner| !released.contains(&owner))
+            }) {
+                return Err(unsupported());
+            }
+            nodes
+        };
+        let mut transaction = SemanticMutationTransaction::new();
+        for node in nodes {
+            transaction.remove_node(node);
+        }
+        self.apply_semantic_transaction(transaction)?;
+        Ok(())
+    }
+
     fn edit_root_member(
         &mut self,
         target: MobjectTarget<'_>,
@@ -1145,6 +1215,51 @@ mod tests {
         );
         assert_eq!(observed.layout.width, 1.0);
         assert!(observed.can_translate);
+    }
+
+    #[test]
+    fn history_release_preserves_a_descendant_owned_elsewhere() {
+        let mut scene = Scene::new();
+        let shared = scene.rectangle(1.0, 1.0).unwrap();
+        let retired = scene.family(&[(&shared).into()]).unwrap();
+        scene.add(&shared).unwrap();
+        let revision = scene.revision();
+
+        assert!(matches!(
+            scene.release_detached_member((&retired).into()),
+            Err(SceneEditError::Unsupported(_))
+        ));
+        assert_eq!(scene.revision(), revision);
+        assert_eq!(scene.root_member_ids().unwrap(), [shared.node_id()]);
+    }
+
+    #[test]
+    fn released_history_reclaims_detached_geometry_and_its_motion() {
+        let scene = Scene::new();
+        let mut execution = scene.into_execution().unwrap();
+        for index in 1..=8 {
+            let scene = execution.scene_mut();
+            let path = crate::VectorPath::default()
+                .move_to(Vec2::ZERO)
+                .line_to(Vec2::new(index as f32, 1.0));
+            let curve = scene.path(path, crate::SemanticStyle::default()).unwrap();
+            scene.add(&curve).unwrap();
+            let track = scene
+                .declare_move(
+                    &curve,
+                    (0.0, 0.0),
+                    (1.0, 2.0),
+                    TrackTiming::new(0.0, 1.0, crate::RateFunction::Linear),
+                )
+                .unwrap();
+            assert!(scene.release_detached_member((&curve).into()).is_err());
+            let undo = scene.detach_root_member((&curve).into()).unwrap().unwrap();
+            scene.release_detached_member((&curve).into()).unwrap();
+            assert_eq!(undo.reverse(scene), Err(SceneEditError::Stale));
+            let store = scene.integration_store().borrow();
+            assert!(store.node(track.node_id()).is_none());
+            assert_eq!(store.geometry_resources().stats().live_resources, 0);
+        }
     }
 
     #[test]
