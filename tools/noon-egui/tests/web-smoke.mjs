@@ -478,7 +478,9 @@ async function motionSmoke() {
     await activate("Preview end");
     await expectFrame(page, clip, frame => atFirstEnd(frame) === fill && atStart(frame) === blank,
       "the Move preview did not reach the canvas destination");
-    assert.equal(await control("Rectangle").getAttribute("disabled"), "");
+    await control("Rectangle").waitFor({ state: "detached" });
+    await control("Preview drawing").waitFor({ state: "detached" });
+    await control("Pan view").and(page.locator(":enabled")).waitFor({ state: "attached" });
     await activate("Preview start");
     await expectFrame(page, clip, frame => atStart(frame) === fill && atFirstEnd(frame) === blank,
       "backward seeking did not restore the Move start");
