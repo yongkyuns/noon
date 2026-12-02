@@ -1,13 +1,32 @@
 # Noon Sketch
 
-Draw a rectangle on a Noon canvas and see the Python scene update as you move or recolor it. Run the native prototype from the repository root.
+How do you start a diagram? Drag on the canvas to draw a rectangle. The editor selects it when you release so you can move it immediately.
+
+## Run locally
 
 ```sh
-cargo run --manifest-path tools/noon-egui/Cargo.toml
+cargo run --locked --manifest-path tools/noon-egui/Cargo.toml
 ```
 
-- Drag to draw a rectangle. Choose **Sketch new shapes** for hand-drawn strokes.
-- In **Select** mode, click a rectangle or drag to move it. Use the palette to change its fill.
-- **Copy** copies the Python scene. **Save .py** creates a new file at the path shown, relative to the working directory unless you specify an absolute path.
+In a WebGPU browser, build the same Rust editor with the matching `wasm-bindgen` CLI.
 
-The editor updates Noon’s Rust scene directly and uses Noon’s GPU renderer and object picking. The Python panel reads the same scene state. This prototype covers 2D rectangles and exports a static Python scene for use in the Playground or the existing export CLI.
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.129 --locked
+cargo build --locked --release --manifest-path tools/noon-egui/Cargo.toml --target wasm32-unknown-unknown --lib
+wasm-bindgen tools/noon-egui/target/wasm32-unknown-unknown/release/noon_egui_prototype.wasm \
+  --target web --out-dir tools/noon-egui/web/pkg
+python3 -m http.server --bind 127.0.0.1 --directory tools/noon-egui/web 8080
+```
+
+Open [Noon Sketch](http://127.0.0.1:8080) in a WebGPU browser.
+
+## Draw and inspect
+
+- **R** draws a rectangle. **V** selects and moves rectangles. **H**, middle drag, or Space+drag pans the view. Scroll or pinch over the canvas to zoom. **Fit frame** returns to the authored output frame.
+- **Escape** cancels the active gesture. **Delete** removes the selected rectangle.
+- **View** opens the scene list, properties, or source. **Focus canvas** hides the panels and restores the same arrangement when unchecked.
+- **Properties** offers fill colors and chooses straight or hand-drawn outlines for new rectangles.
+- **Source** generates ordinary Noon Python from the committed scene for copy or native `.py` export.
+
+The editor currently supports static rectangles. Picking, drag preview and commit, and rendering use the shared Rust engine. The temporary rectangle-only source generator will be removed when the shared source API in #2782 is available.

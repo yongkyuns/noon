@@ -1,9 +1,12 @@
 use std::error::Error;
 
 use eframe::{egui, egui_wgpu, wgpu};
-use noon::integration::PointerFrameSnapshot;
-use noon::{PlanarPickCache, PlanarPickFrame};
-use noon_core::{ObjectId, Vec2};
+use noon::integration::{NativePointerInputToken, PointerFillOutcome, PointerFrameSnapshot};
+use noon::SpatialInspectionMotion;
+use noon_core::{
+    NativeInputModifiers, NativePointerCancellation, NativePointerId, NativePointerInput,
+    NativePointerInputKind, NativePointerPosition, SemanticNodeId, Vec2,
+};
 use noon_render_wgpu::{Camera2D, FramePreparer, GpuRenderer};
 
 use crate::document::Document;
@@ -15,8 +18,9 @@ pub struct Canvas {
     renderer: GpuRenderer,
     preparer: FramePreparer,
     target: Option<(wgpu::Texture, egui::TextureId)>,
-    pick_cache: PlanarPickCache,
-    displayed: Option<(PointerFrameSnapshot, PlanarPickFrame)>,
+    displayed: Option<PointerFrameSnapshot>,
+    surface: Option<(egui::Rect, f32)>,
+    sequence: u64,
 }
 
 impl Canvas {
@@ -26,17 +30,19 @@ impl Canvas {
             gpu,
             preparer: FramePreparer::new(),
             target: None,
-            pick_cache: PlanarPickCache::default(),
             displayed: None,
+            surface: None,
+            sequence: 0,
         }
     }
 
     pub fn render(
         &mut self,
         document: &mut Document,
-        size: egui::Vec2,
+        rect: egui::Rect,
         pixels_per_point: f32,
     ) -> Result<egui::TextureId, Box<dyn Error>> {
+        let size = rect.size();
         let device = &self.gpu.device;
         let queue = &self.gpu.queue;
         let scale = pixels_per_point
@@ -49,22 +55,24 @@ impl Canvas {
             .target
             .as_ref()
             .is_none_or(|(texture, _)| texture.width() != width || texture.height() != height);
-        let view_changed = self
+        let surface = (rect, pixels_per_point);
+        let surface_changed = self.surface != Some(surface);
+        let revision = self
             .displayed
             .as_ref()
-            .is_none_or(|(frame, _)| frame.view().viewport() != logical);
-        if let (Some((_, id)), Some((frame, _))) = (&self.target, &self.displayed) {
+            .map_or(0, |frame| frame.view().revision());
+        let view =
+            session.inspection_pointer_view(revision + u64::from(surface_changed), logical)?;
+        let view_changed = self.displayed.as_ref().is_none_or(|frame| {
+            frame.view() != view
+                || frame.inspection_revision() != session.inspection_view_revision()
+        });
+        if let (Some((_, id)), Some(frame)) = (&self.target, &self.displayed) {
             if !resize && !view_changed && frame.publication() == session.publication_context() {
                 return Ok(*id);
             }
         }
 
-        let revision = self
-            .displayed
-            .as_ref()
-            .map_or(0, |(frame, _)| frame.view().revision());
-        let view = session
-            .inspection_pointer_view(revision + u64::from(view_changed || resize), logical)?;
         let mapping = session.capture_pointer_frame(view)?;
         let camera = view.camera();
         if resize || view_changed {
@@ -117,27 +125,35 @@ impl Canvas {
             &mut encoder,
             &texture.create_view(&Default::default()),
             &prepared,
-            wgpu::Color::BLACK,
+            wgpu::Color {
+                r: 0.059,
+                g: 0.075,
+                b: 0.105,
+                a: 1.0,
+            },
         );
         queue.submit([encoder.finish()]);
-        let pick = self
-            .pick_cache
-            .capture(&publication, false, f64::from(camera.height / size.y));
-        self.displayed = Some((mapping, pick));
+        self.displayed = Some(mapping);
+        self.surface = Some(surface);
         Ok(*id)
     }
 
-    pub fn point(&self, rect: egui::Rect, position: egui::Pos2) -> Option<Vec2> {
-        let (frame, _) = self.displayed.as_ref()?;
-        let local = position - rect.min;
-        frame
-            .position(Vec2::new(local.x, local.y))
-            .ok()
-            .map(|point| point.scene())
+    pub fn surface_changed(&self, rect: egui::Rect, scale: f32) -> bool {
+        self.surface != Some((rect, scale))
+    }
+
+    fn pointer_position(&self, position: egui::Pos2) -> Option<NativePointerPosition> {
+        let frame = self.displayed.as_ref()?;
+        let local = position - self.surface?.0.min;
+        frame.position(Vec2::new(local.x, local.y)).ok()
+    }
+
+    pub fn point(&self, position: egui::Pos2) -> Option<Vec2> {
+        Some(self.pointer_position(position)?.scene())
     }
 
     pub fn project(&self, rect: egui::Rect, point: Vec2) -> Option<egui::Pos2> {
-        let (frame, _) = self.displayed.as_ref()?;
+        let frame = self.displayed.as_ref()?;
         let camera = frame.view().camera();
         let scale = rect.height() / camera.height;
         Some(
@@ -146,9 +162,153 @@ impl Canvas {
         )
     }
 
-    pub fn pick(&self, position: Vec2) -> Option<ObjectId> {
-        self.displayed.as_ref()?.1.pick_object(position)
+    pub fn pan(
+        &self,
+        document: &mut Document,
+        delta: egui::Vec2,
+    ) -> Result<bool, noon::InspectionNavigationError> {
+        let height = f64::from(self.surface.expect("canvas is rendered").0.height());
+        document
+            .execution
+            .session_mut()
+            .move_spatial_inspection(SpatialInspectionMotion {
+                pan: [f64::from(delta.x) / height, f64::from(delta.y) / height],
+                ..Default::default()
+            })
     }
+
+    pub fn zoom(
+        &self,
+        document: &mut Document,
+        position: egui::Pos2,
+        factor: f64,
+    ) -> Result<bool, noon::InspectionNavigationError> {
+        let frame = self.displayed.as_ref().expect("canvas is rendered");
+        let local = position - self.surface.expect("canvas is rendered").0.min;
+        document.execution.session_mut().zoom_inspection_view(
+            frame,
+            frame.view(),
+            Vec2::new(local.x, local.y),
+            factor,
+        )
+    }
+
+    pub fn press(
+        &mut self,
+        document: &mut Document,
+        origin: egui::Pos2,
+        modifiers: egui::Modifiers,
+        drag: bool,
+    ) -> Result<Option<SemanticNodeId>, Box<dyn Error>> {
+        let frame = self.displayed.as_ref().expect("canvas is rendered");
+        let position = self
+            .pointer_position(origin)
+            .ok_or("Invalid pointer position")?;
+        let session = document.execution.session_mut();
+        frame.validate_current(session, frame.view())?;
+        session.configure_native_pointer_input(
+            NativePointerId {
+                source: 1,
+                pointer: 1,
+            },
+            frame.view().revision(),
+        )?;
+        let token = frame.input_token(session, frame.view())?;
+        self.sequence += 1;
+        let input = pointer_input(
+            self.sequence,
+            &token,
+            modifiers,
+            NativePointerInputKind::Press {
+                position,
+                button: 0,
+            },
+        );
+        let hit = session
+            .pick_native_pointer_fill(&token, input, |_| true)?
+            .outcome();
+        if drag && matches!(hit, PointerFillOutcome::Hit(_)) {
+            document
+                .execution
+                .submit_translation_drag_input(&token, input)?;
+        }
+        Ok(match hit {
+            PointerFillOutcome::Hit(node) => Some(node),
+            _ => None,
+        })
+    }
+
+    pub fn drag(
+        &mut self,
+        document: &mut Document,
+        position: egui::Pos2,
+        modifiers: egui::Modifiers,
+        release: bool,
+    ) -> Result<bool, Box<dyn Error>> {
+        let frame = self.displayed.as_ref().expect("canvas is rendered");
+        let position = self
+            .pointer_position(position)
+            .ok_or("Invalid pointer position")?;
+        let token = frame.input_token(document.execution.session(), frame.view())?;
+        let kind = if release {
+            NativePointerInputKind::Release {
+                position,
+                button: 0,
+            }
+        } else {
+            NativePointerInputKind::Move(position)
+        };
+        self.sequence += 1;
+        let input = pointer_input(self.sequence, &token, modifiers, kind);
+        Ok(document
+            .execution
+            .submit_translation_drag_input(&token, input)?
+            .undo
+            .is_some())
+    }
+
+    pub fn cancel_drag(
+        &mut self,
+        document: &mut Document,
+        reason: NativePointerCancellation,
+    ) -> Result<(), Box<dyn Error>> {
+        let session = document.execution.session();
+        if !session.translation_drag_active() {
+            return Ok(());
+        }
+        let token = session.native_pointer_input_token()?;
+        self.sequence += 1;
+        let input = pointer_input(
+            self.sequence,
+            &token,
+            egui::Modifiers::NONE,
+            NativePointerInputKind::Cancel(reason),
+        );
+        document
+            .execution
+            .submit_translation_drag_input(&token, input)?;
+        Ok(())
+    }
+}
+
+fn pointer_input(
+    sequence: u64,
+    token: &NativePointerInputToken,
+    modifiers: egui::Modifiers,
+    kind: NativePointerInputKind,
+) -> NativePointerInput {
+    NativePointerInput::new(
+        sequence,
+        token.pointer(),
+        token.context(),
+        NativeInputModifiers {
+            shift: modifiers.shift,
+            control: modifiers.ctrl,
+            alt: modifiers.alt,
+            meta: modifiers.mac_cmd,
+        },
+        kind,
+    )
 }
 
 impl Drop for Canvas {

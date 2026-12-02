@@ -1,7 +1,7 @@
 use std::{error::Error, fmt::Write as _};
 
-use noon::{ManimGeometryOptions, Mobject, Scene, SceneExecution};
-use noon_core::{Color, ObjectId, SemanticObjectState, SemanticPaint, StoredGeometry, Vec2};
+use noon::{LiveSessionError, ManimGeometryOptions, Mobject, Scene, SceneExecution};
+use noon_core::{Color, SemanticNodeId, SemanticPaint, StoredGeometry, Vec2};
 
 const STROKE: Color = Color::from_hex(0xA9BAFF);
 const FILL_OPACITY: f64 = 0.38;
@@ -29,7 +29,7 @@ impl Document {
         end: Vec2,
         fill: Color,
         sketch: bool,
-    ) -> Result<Option<usize>, noon::AuthoringError> {
+    ) -> Result<Option<Mobject>, noon::AuthoringError> {
         let width = (end.x - start.x).abs();
         let height = (end.y - start.y).abs();
         if width < 0.08 || height < 0.08 {
@@ -58,42 +58,37 @@ impl Document {
         let rectangle = scene.geometry(options)?;
         scene.set_translation(&rectangle, center.x.into(), center.y.into())?;
         scene.add(&rectangle)?;
-        self.rectangles.push(rectangle);
-        Ok(Some(self.rectangles.len() - 1))
+        self.rectangles.push(rectangle.clone());
+        Ok(Some(rectangle))
     }
 
-    pub fn index_for_pick(&self, id: ObjectId) -> Option<usize> {
-        let session = self.execution.session();
+    pub fn rectangles(&self) -> &[Mobject] {
+        &self.rectangles
+    }
+
+    pub fn rectangle(&self, id: SemanticNodeId) -> Option<Mobject> {
         self.rectangles
             .iter()
-            .position(|object| session.execution_object_id(object.node_id()) == Some(id))
+            .find(|object| object.node_id() == id)
+            .cloned()
     }
 
-    pub fn state(&self, index: usize) -> Result<SemanticObjectState, noon::AuthoringError> {
-        self.rectangles[index].state()
+    pub fn refresh_drag_targets(&mut self) -> Result<(), LiveSessionError> {
+        self.execution
+            .live()
+            .set_translation_drag_targets(&self.rectangles)
     }
 
-    pub fn move_rectangle(
-        &mut self,
-        index: usize,
-        position: Vec2,
-    ) -> Result<(), noon::AuthoringError> {
-        self.execution.scene_mut().set_translation(
-            &self.rectangles[index],
-            position.x.into(),
-            position.y.into(),
-        )
-    }
-
-    pub fn set_fill(&mut self, index: usize, color: Color) -> Result<(), noon::AuthoringError> {
+    pub fn set_fill(&mut self, object: &Mobject, color: Color) -> Result<(), noon::AuthoringError> {
         self.execution
             .scene_mut()
-            .set_fill(&self.rectangles[index], color, FILL_OPACITY)
+            .set_fill(object, color, FILL_OPACITY)
     }
 
-    pub fn remove(&mut self, index: usize) -> Result<(), noon::AuthoringError> {
-        self.execution.scene_mut().remove(&self.rectangles[index])?;
-        self.rectangles.remove(index);
+    pub fn remove(&mut self, object: &Mobject) -> Result<(), noon::AuthoringError> {
+        self.execution.scene_mut().remove(object)?;
+        self.rectangles
+            .retain(|member| member.node_id() != object.node_id());
         Ok(())
     }
 
@@ -179,13 +174,11 @@ mod tests {
     #[test]
     fn generated_source_follows_the_canonical_rectangle() {
         let mut document = Document::new().unwrap();
-        assert_eq!(
-            document
-                .add_rectangle(Vec2::ZERO, Vec2::ZERO, Color::BLUE, true)
-                .unwrap(),
-            None
-        );
-        let index = document
+        assert!(document
+            .add_rectangle(Vec2::ZERO, Vec2::ZERO, Color::BLUE, true)
+            .unwrap()
+            .is_none());
+        let rectangle = document
             .add_rectangle(
                 Vec2::new(-1.0, 1.0),
                 Vec2::new(2.0, -1.0),
@@ -194,8 +187,12 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-        document.move_rectangle(index, Vec2::new(2.0, 1.0)).unwrap();
-        document.set_fill(index, Color::TEAL).unwrap();
+        document
+            .execution
+            .scene_mut()
+            .set_translation(&rectangle, 2.0, 1.0)
+            .unwrap();
+        document.set_fill(&rectangle, Color::TEAL).unwrap();
         let source = document.python().unwrap();
         assert!(source.contains("width=3, height=2"));
         assert!(source.contains(".move_to((2, 1, 0))"));
@@ -218,7 +215,7 @@ mod tests {
                 .count(),
             1
         );
-        document.remove(index).unwrap();
+        document.remove(&rectangle).unwrap();
         assert!(!document.python().unwrap().contains("self.add"));
     }
 }
