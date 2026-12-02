@@ -29,6 +29,18 @@ seek five seconds, **Page Up/Page Down** to navigate lesson sections, and
 **Home** to restart. Buttons, sliders, and the source editor keep their own
 keyboard behavior. See [all playground shortcuts](web-runtime.html#lesson-key-points).
 
+In an embedded **View**, focus the scene and use **Space** to pause or play,
+**Home** to restart, and the arrow keys to seek when the scene supports playback.
+
+## Click and camera controls
+
+In the playground, click a drawable to briefly indicate it while the scene is
+playing or paused. A drawable in one mounted group can pulse with that group.
+In a 3D scene, drag to orbit, Shift-drag to pan, and scroll to zoom. Double-click
+to ease back to the scripted camera. These camera changes stay in the viewer.
+Scenes with [authored input actions](reference.html#source-declared-click-indication)
+can attach their own behavior to a click.
+
 ## Documentation preview lifecycle
 
 Embedded scenes start automatically with a mouse or trackpad. On touch devices,
@@ -46,7 +58,3 @@ produce sound; picture and audio share the engine's authored time. Supported
 finite audio declarations, callback restrictions and export combinations are
 listed in [browser integration](web-runtime.html#background-audio-and-scene-navigation).
 Native Python does not automatically inherit every browser audio capability.
-
-In an embedded **View**, focus the scene and use **Space** to pause or play,
-**Home** to restart, and the arrow keys to seek when the scene supports playback.
-These shortcuts use the same controller as the full gallery.

@@ -9,7 +9,9 @@ class PresentationTests(unittest.TestCase):
     def builder(self):
         return SimpleNamespace(revision='a'*40,navigation=[
             {'slug':'index','title':'Introduction','group':'Start here'},
-            {'slug':'getting-started','title':'Your first animation','group':'Start here'},
+            {'slug':'getting-started','title':'Your first animation','group':'Start here',
+             'prev':'index','next':'python'},
+            {'slug':'python','title':'Python walkthrough','group':'Learn'},
             {'slug':'api','title':'API reference','group':'Reference'}],
             source_link=lambda path:'https://example.test/'+path)
 
@@ -42,7 +44,7 @@ class PresentationTests(unittest.TestCase):
         self.assertLess(markup.index('class="contents-mobile"'), markup.index('id="next"'))
         self.assertIn('href="getting-started.html" aria-current="page"',markup)
         self.assertIn('rel="prev"',markup)
-        self.assertIn('rel="next"',markup)
+        self.assertIn('rel="next" href="python.html"',markup)
 
     def test_all_navigation_exists_without_javascript(self):
         markup=render_shell(self.builder(),'index','Introduction','<h1>Introduction</h1>',[],None)
@@ -54,6 +56,8 @@ class PresentationTests(unittest.TestCase):
     def test_python_symbol_keeps_reference_section_selected(self):
         markup=render_shell(self.builder(),'python-Scene','Scene','<h1>Scene</h1>',[],None)
         self.assertIn('href="api.html" aria-current="page"',markup)
+        self.assertIn('href="api.html" aria-current="location">API</a>',markup)
+        self.assertNotIn('aria-label="Continue learning"', markup)
 
     def test_learning_cards_use_internal_routes_and_distinct_paths(self):
         markup=learning_cards('start')

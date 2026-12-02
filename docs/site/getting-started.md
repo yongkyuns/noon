@@ -1,14 +1,12 @@
 # Your first animation
 
-Make a blue circle turn green and move farther upward. You can do both in the
-browser by editing the scene's Python source.
+Turn a blue circle green, then make it rise farther. Edit the live Python scene
+below to see both changes.
 
 ## Browser
 
-The live scene starts automatically with a mouse or trackpad. If you see
-**Play scene**, tap it. The first load needs a network connection to download
-Noon's WebAssembly engine and the Python runtime. Wait for the circle and square,
-then watch them move and return.
+If you see **Play scene**, tap it. With a mouse or trackpad, the scene starts
+automatically. The first load downloads the engine and Python runtime.
 
 <!-- noon:demo showcase-first-scene -->
 
@@ -72,6 +70,5 @@ to reverse an accidental change. If the unchanged scene will not start, see
 
 ## Continue from here
 
-Follow the [Python walkthrough](python.html) to move a group of shapes in
-two timed steps, or try the same lesson in the [Rust walkthrough](rust.html).
-The [scene authoring guide](guide.html) explains the concepts used in both.
+The Python walkthrough below groups shapes and moves them in two timed steps.
+Prefer Rust? [Follow the same lesson in Rust](rust.html).

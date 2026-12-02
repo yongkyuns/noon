@@ -1,19 +1,20 @@
 # Choose your setup
 
-Use the browser to explore immediately. Use a repository checkout when you need
-a native window, Rust authoring, or native export. Choose a host before installing.
+Choose where you want to run your first scene. The browser tutorial opens
+immediately. Use a checkout for a native window, Rust authoring, or export.
 
-| Your goal | Start with | What you need |
-| --- | --- | --- |
-| Try Python and edit a live scene | [Browser tutorial](getting-started.html) | A supported browser and network access for the first load |
-| Run Python in a native window | [Native Python](#native-python) | CPython 3.11+, the pinned Rust toolchain, native build dependencies, and a graphics driver |
-| Author in Rust | [Native Rust](#native-rust) | The pinned Rust toolchain, native build dependencies, and a graphics driver |
-| Develop the browser host | [Local web development](#local-web-development) | The repository's WASM build tools and a local HTTP server |
+- **[Try Python in the browser](getting-started.html)** with WebGPU or WebGL2
+  and a connection for the first load.
+- **[Run Python locally](#native-python)** with CPython 3.11+ and the pinned
+  Rust toolchain. A native window needs a graphics driver.
+- **[Author scenes in Rust](#native-rust)** with the pinned Rust toolchain
+  and a graphics driver.
+- **[Develop the browser host](#local-web-development)** with the repository's
+  WASM build tools and a local HTTP server.
 
-> **Package names are not final.** Do not assume that an unrelated `noon` package
-> on a public registry is this project. These instructions use the repository.
-> [Release-candidate details](reference.html#initial-release-candidates) describe
-> supported candidate formats and platform limits.
+> **Use this project's source or release artifacts.** See the
+> [release-candidate page](reference.html#initial-release-candidates) for wheel
+> and archive formats before installing a package named `noon` from a registry.
 
 ## Get a source checkout
 

@@ -105,10 +105,15 @@ class Shape:
         builder, rust = self.builder()
         builder.build(rust)
         result = builder.out
-        self.assertTrue((result/'python-Scene.html').is_file())
+        scene = (result/'python-Scene.html').read_text()
+        self.assertLess(scene.index('Shared scene facade.'), scene.index('Bases:'))
+        self.assertLess(scene.index('Play animations.'), scene.index('<th>Parameter</th>'))
         self.assertIn('aria-current="page"',(result/'index.html').read_text())
         self.assertIn('architecture.html#ownership',(result/'index.html').read_text())
-        self.assertIn('assets/docs/diagrams/overview.svg',(result/'architecture.html').read_text())
+        self.assertIn('class="diagram-link" href="assets/docs/diagrams/overview.svg"', (result/'architecture.html').read_text())
+        search = json.loads((result/'search-index.json').read_text())
+        self.assertTrue(any(item['title'] == 'Scene.play' and
+                            item['url'].startswith('python-Scene.html#member-') for item in search))
         self.assertIn('Noon documentation',(result/'rust/noon/index.html').read_text())
         self.assertNotIn('<iframe',(result/'index.html').read_text())
         self.assertIn('data-frame-src',(result/'index.html').read_text())

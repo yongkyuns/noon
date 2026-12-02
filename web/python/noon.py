@@ -1591,9 +1591,22 @@ class Scene:
         return _scene_operations()._bind_camera_frame(self, mobject)
 
     def play(self, *args, **kwargs) -> Any:
+        """Play animations together at the current authored time.
+
+        Pass animations such as Create(shape) or builders such as
+        shape.animate.shift(UP). Successive play calls run in order.
+        Set run_time in seconds to give the play a specific duration.
+        Use rate_func to control easing. Use an explicit composition
+        such as LaggedStart to stagger the animations.
+        """
         return _scene_operations()._play(self, *args, **kwargs)
 
     def wait(self, duration: float = 1.0) -> Any:
+        """Advance authored time by duration seconds without starting a new animation.
+
+        The default is one second. Existing updaters can still affect the scene
+        during this interval.
+        """
         return _scene_operations()._canonical_wait(self, duration)
 
     def declare_wait(self, duration: float = 1.0) -> Scene:

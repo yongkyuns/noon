@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from textwrap import shorten
 from html.parser import HTMLParser
 from urllib.parse import quote, unquote, urlsplit
 
@@ -116,7 +117,11 @@ class SiteMarkdown(mistune.HTMLRenderer):
         return super().link(text, self.local_url(url), title)
 
     def image(self, text, url, title=None):
-        return super().image(text, self.local_url(url, image=True), title)
+        target = self.local_url(url, image=True)
+        image = super().image(text, target, title)
+        if target.startswith('assets/docs/') and target.endswith('.svg'):
+            return f'<a class="diagram-link" href="{E(target)}">{image}<span>Open diagram to zoom (SVG)</span></a>'
+        return image
 
     def block_code(self, code, info=None):
         language = (info or '').split()[0] if info else ''
@@ -244,18 +249,22 @@ class Builder:
         destination.write_text(self.shell(key, title, content, headings, source), encoding='utf-8')
         self.generated.append(destination)
         self.heading_map[destination.name] = headings
-        self.search.append({'title': title, 'url': destination.name, 'text': plain(content)[:3000]})
+        body = re.sub(r'^\s*<h1\b.*?</h1>', '', content, count=1, flags=re.S)
+        body = re.sub(r'<a class="heading-anchor"[^>]*>.*?</a>', '', body)
+        self.search.append({'title': title, 'url': destination.name, 'text': ' '.join(plain(body).split())[:3000]})
         for level, identifier, label in headings:
-            if level > 1: self.search.append({'title': f'{title} / {label}', 'url': f'{destination.name}#{identifier}', 'text': label})
+            if level > 1:
+                label_title = label if label.startswith(f'{title}.') else f'{title} / {label}'
+                self.search.append({'title': label_title, 'url': f'{destination.name}#{identifier}', 'text': label})
 
     def callable_html(self, member):
         params = ''.join(f'<tr><td><code>{E(p["name"])}</code></td><td>{E(p["kind"])}</td><td><code>{E(p["annotation"] or "Not annotated")}</code></td><td><code>{E(p["default"] if p["default"] is not None else "No default")}</code></td></tr>' for p in member['parameters'])
-        doc = '<pre class="docstring">' + E(member['doc']) + '</pre>' if member['doc'] else '<p>No docstring declared here. Consult the source and host reference.</p>'
+        doc = '<pre class="docstring">' + E(member['doc']) + '</pre>' if member['doc'] else ''
         source = self.source_link(f'web/python/{member["module"]}.py', member['line'])
         decorators = '<p>Decorators: <code>' + E(', '.join(member['decorators'])) + '</code></p>' if member['decorators'] else ''
-        return f'''{code_block(member['signature'], 'python')}{decorators}
+        return f'''{doc}{code_block(member['signature'], 'python')}{decorators}
 <table><thead><tr><th>Parameter</th><th>Kind</th><th>Annotation</th><th>Default</th></tr></thead><tbody>{params}</tbody></table>
-<p>Return annotation: <code>{E(member['returns'] or 'Not annotated')}</code></p>{doc}<p><a href="{source}">Source declaration</a></p>'''
+<p>Return annotation: <code>{E(member['returns'] or 'Not annotated')}</code></p><p><a href="{source}">Source declaration</a></p>'''
 
     def python_pages(self):
         for item in self.api['entries']:
@@ -265,8 +274,8 @@ class Builder:
             if kind == 'function':
                 content += self.callable_html(item)
             elif kind == 'class':
-                content += f'<p>Bases: <code>{E(", ".join(item["bases"]) or "object")}</code>. Declared members follow; inherited and dynamically attached members are not expanded.</p>'
                 content += '<pre class="docstring">' + E(item['doc']) + '</pre>' if item['doc'] else ''
+                content += f'<p>Bases: <code>{E(", ".join(item["bases"]) or "object")}</code>. Declared members follow; inherited and dynamically attached members are not expanded.</p>'
                 for index, member in enumerate(item['members']):
                     identifier = f'member-{index}'
                     headings.append((2, identifier, member['name']))
@@ -296,8 +305,12 @@ class Builder:
     def search_page(self):
         # All topics are present without JS; JS progressively filters this index.
         records = list(self.search)
-        rows = ''.join(f'<li data-search-item data-search-text="{E((r["title"]+" "+r["text"])[:3000])}"><a href="{E(r["url"])}">{E(r["title"])}</a><small>{E(r["text"][:160])}</small></li>' for r in records)
-        content = '<h1 id="search">Documentation index</h1><p>Search by topic or symbol. With JavaScript disabled, use your browser’s Find command on this complete index.</p><form action="search.html" class="search-form" role="search"><label class="sr-only" for="search-query">Search documentation</label><input id="search-query" name="q" type="search" placeholder="Search a topic, task, or API symbol"><button>Search</button></form><p data-search-status role="status"></p><ul class="topic-index">'+rows+'</ul>'
+        rows = []
+        for record in records:
+            title, text = record['title'], record['text']
+            excerpt = f'<small>{E(shorten(text, width=160, placeholder="…"))}</small>' if text and text != title else ''
+            rows.append(f'<li data-search-item data-search-text="{E(text[:3000])}"><a href="{E(record["url"])}">{E(title)}</a>{excerpt}</li>')
+        content = '<h1 id="search">Documentation index</h1><p>Search by task, class, or method. Try <code>export</code>, <code>Circle</code>, or <code>Scene.play</code>.</p><noscript><p>Use your browser’s Find command to look through the index.</p></noscript><form action="search.html" class="search-form" role="search"><label class="sr-only" for="search-query">Search documentation</label><input id="search-query" name="q" type="search" placeholder="Search a topic, task, or API symbol"><button>Search</button></form><p data-search-status role="status"></p><ul class="topic-index">'+''.join(rows)+'</ul>'
         self.write_page('search', 'Documentation index', content, [], 'scripts/site/navigation.json')
         (self.out / 'search-index.json').write_text(json.dumps(records, ensure_ascii=False) + '\n')
 

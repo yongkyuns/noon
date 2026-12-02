@@ -479,7 +479,12 @@ scene.on_click_indicate(&shape, IndicateOptions::default(), AnimationOptions::ne
 
 The action uses restoring `there_and_back` timing. A click on an already active target is ignored. Clicks do not interrupt an active authored segment or signal/host driver. Input remains available after the introduction, including when playback is paused at its endpoint or its source program has completed; the runtime drives and settles the short effective animation without advancing authored time.
 
-The selection gallery and native `pointer_selection` example also enable cursor-anchored inspection zoom. Scroll over the canvas to zoom, including during an indication. Rust composes a bounded session adjustment with the effective camera for both rendering and picking; authored camera values and playback remain unchanged. Native hosts opt in with `NativeViewportConfig { inspection_zoom: true, ..Default::default() }`; browser hosts use `inspectionZoom: true`. Other gallery lessons leave page scrolling available. Inspection persists across same-session seeks and playback restarts; rerunning a source or replacing its session resets inspection. Stale wheel receipts and excess in-flight worker samples are rejected rather than queued.
+The browser gallery enables viewer inspection for each scene. The native
+`pointer_selection` example opts into cursor-anchored zoom through
+`NativeViewportConfig { inspection_zoom: true, ..Default::default() }`. Rust
+composes the viewer adjustment with the effective camera for rendering and
+picking. The session keeps that adjustment through seeks and restarts. Running
+the source again starts a new inspection session.
 
 ### Live authoring and integration boundaries
 

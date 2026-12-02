@@ -1,5 +1,9 @@
 # Examples
 
+Pick a scene to explore a Noon feature, from timed transitions and changing plot
+scales to 3D cameras and layered effects. Each live example suggests a small edit
+you can try in its Python source.
+
 On a phone or tablet, tap **Play scene** to run an example. You can keep two
 examples open together. Tap **Close** to close a scene and discard its edits.
 With a mouse or trackpad, the scenes start when the page loads.

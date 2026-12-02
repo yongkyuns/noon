@@ -4,6 +4,7 @@
     "title": "Introduction",
     "group": "Start here",
     "source": "docs/site/index.md",
+    "next": "getting-started",
     "description": "A practical path from your first scene to native authoring and export."
   },
   {
@@ -11,6 +12,8 @@
     "title": "Your first animation",
     "group": "Start here",
     "source": "docs/site/getting-started.md",
+    "prev": "index",
+    "next": "python",
     "description": "Run a live scene, edit its color and timing, and learn the scene model."
   },
   {
@@ -30,13 +33,16 @@
     "slug": "python",
     "title": "Python walkthrough",
     "group": "Learn",
-    "source": "docs/site/python.md"
+    "source": "docs/site/python.md",
+    "prev": "getting-started",
+    "next": "export"
   },
   {
     "slug": "rust",
     "title": "Rust walkthrough",
     "group": "Learn",
-    "source": "docs/site/rust.md"
+    "source": "docs/site/rust.md",
+    "next": "export"
   },
   {
     "slug": "playback",
