@@ -21,6 +21,7 @@ pub struct Canvas {
     displayed: Option<PointerFrameSnapshot>,
     surface: Option<(egui::Rect, f32)>,
     sequence: u64,
+    rendered_fill: egui::Color32,
 }
 
 impl Canvas {
@@ -33,6 +34,7 @@ impl Canvas {
             displayed: None,
             surface: None,
             sequence: 0,
+            rendered_fill: egui::Color32::TRANSPARENT,
         }
     }
 
@@ -41,6 +43,7 @@ impl Canvas {
         document: &mut Document,
         rect: egui::Rect,
         pixels_per_point: f32,
+        fill: egui::Color32,
     ) -> Result<egui::TextureId, Box<dyn Error>> {
         let size = rect.size();
         let device = &self.gpu.device;
@@ -68,7 +71,11 @@ impl Canvas {
                 || frame.inspection_revision() != session.inspection_view_revision()
         });
         if let (Some((_, id)), Some(frame)) = (&self.target, &self.displayed) {
-            if !resize && !view_changed && frame.publication() == session.publication_context() {
+            if !resize
+                && !view_changed
+                && self.rendered_fill == fill
+                && frame.publication() == session.publication_context()
+            {
                 return Ok(*id);
             }
         }
@@ -126,13 +133,14 @@ impl Canvas {
             &texture.create_view(&Default::default()),
             &prepared,
             wgpu::Color {
-                r: 0.059,
-                g: 0.075,
-                b: 0.105,
+                r: f64::from(fill.r()) / 255.0,
+                g: f64::from(fill.g()) / 255.0,
+                b: f64::from(fill.b()) / 255.0,
                 a: 1.0,
             },
         );
         queue.submit([encoder.finish()]);
+        self.rendered_fill = fill;
         self.displayed = Some(mapping);
         self.surface = Some(surface);
         Ok(*id)

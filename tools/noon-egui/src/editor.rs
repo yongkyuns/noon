@@ -7,7 +7,7 @@ use noon_core::{
     DEFAULT_FRAME_WIDTH,
 };
 
-use crate::{canvas::Canvas, document::Document};
+use crate::{canvas::Canvas, document::Document, files::save_python, theme};
 
 const PALETTE: [(&str, Color); 4] = [
     ("Iris", Color::from_hex(0x738DFF)),
@@ -15,9 +15,6 @@ const PALETTE: [(&str, Color); 4] = [
     ("Honey", Color::from_hex(0xF0B963)),
     ("Rose", Color::from_hex(0xEC82AB)),
 ];
-const ACCENT: Color32 = Color32::from_rgb(169, 186, 255);
-const INK: Color32 = Color32::from_rgb(230, 233, 249);
-const MUTED: Color32 = Color32::from_rgb(159, 168, 194);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
@@ -27,10 +24,10 @@ enum Tool {
 }
 
 impl Tool {
-    const BUTTONS: [(Self, &'static str, Key); 3] = [
-        (Self::Select, "Select", Key::V),
-        (Self::Rectangle, "Rectangle", Key::R),
-        (Self::Hand, "Hand", Key::H),
+    const BUTTONS: [(Self, &'static str, Key, char); 3] = [
+        (Self::Select, "Select", Key::V, theme::SELECT),
+        (Self::Rectangle, "Rectangle", Key::R, theme::RECTANGLE),
+        (Self::Hand, "Pan view", Key::H, theme::HAND),
     ];
 
     fn cursor(self) -> egui::CursorIcon {
@@ -70,7 +67,6 @@ pub(crate) struct Editor {
     fit_requested: bool,
     focus_canvas: bool,
     python: Option<String>,
-    #[cfg(not(target_arch = "wasm32"))]
     output: String,
     status: String,
 }
@@ -83,22 +79,7 @@ impl Editor {
             .wgpu_render_state
             .clone()
             .ok_or("Noon Sketch requires a WGPU device")?;
-        cc.egui_ctx.set_theme(egui::Theme::Dark);
-        cc.egui_ctx.set_visuals(egui::Visuals {
-            panel_fill: Color32::from_rgb(22, 25, 35),
-            window_fill: Color32::from_rgb(30, 34, 48),
-            override_text_color: Some(INK),
-            selection: egui::style::Selection {
-                bg_fill: Color32::from_rgb(50, 62, 108),
-                stroke: Stroke::new(1.0, ACCENT),
-            },
-            ..egui::Visuals::dark()
-        });
-        cc.egui_ctx.global_style_mut(|style| {
-            style.spacing.button_padding = egui::vec2(10.0, 6.0);
-            style.spacing.item_spacing = egui::vec2(6.0, 7.0);
-            style.spacing.interact_size.y = 36.0;
-        });
+        theme::configure(&cc.egui_ctx);
         Ok(Self {
             document: Document::new()?,
             canvas: Canvas::new(gpu),
@@ -113,7 +94,6 @@ impl Editor {
             fit_requested: true,
             focus_canvas: false,
             python: None,
-            #[cfg(not(target_arch = "wasm32"))]
             output: "diagram.py".into(),
             status: String::new(),
         })
@@ -174,17 +154,32 @@ impl Editor {
             self.cancel_gesture(NativePointerCancellation::FocusLost);
             return;
         }
-        let pointer_cancelled = ctx.input(|input| {
-            input.events.iter().any(|event| match event {
-                egui::Event::Touch {
-                    phase: egui::TouchPhase::Cancel,
-                    ..
-                } => true,
-                egui::Event::PointerGone => !input.pointer.any_released(),
-                _ => false,
-            })
+        let (touch_cancelled, pointer_gone) = ctx.input(|input| {
+            let touch_cancelled = input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Touch {
+                        phase: egui::TouchPhase::Cancel,
+                        ..
+                    }
+                )
+            });
+            let pointer_gone = !input.pointer.any_released()
+                && input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::PointerGone));
+            (touch_cancelled, pointer_gone)
         });
-        if self.gesture.is_some() && pointer_cancelled {
+        if touch_cancelled {
+            self.cancel_gesture(NativePointerCancellation::CaptureLost);
+            // A cancelled touch has no paired primary-button release. Clear
+            // egui's local contact so later presses can acquire the canvas.
+            ctx.stop_dragging();
+            ctx.input_mut(|input| input.pointer = Default::default());
+            return;
+        }
+        if self.gesture.is_some() && pointer_gone {
             self.cancel_gesture(NativePointerCancellation::CaptureLost);
             return;
         }
@@ -202,7 +197,7 @@ impl Editor {
         if plain(Key::Delete) || plain(Key::Backspace) {
             self.delete_selection();
         }
-        for (tool, _, key) in Tool::BUTTONS {
+        for (tool, _, key, _) in Tool::BUTTONS {
             if plain(key) {
                 self.change_tool(tool);
             }
@@ -218,16 +213,21 @@ impl Editor {
                     .inner_margin(egui::Margin::same(6))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            for (tool, label, key) in Tool::BUTTONS {
-                                let button = Button::new(label)
+                            for (tool, label, key, glyph) in Tool::BUTTONS {
+                                let selected = self.tool == tool;
+                                let button = theme::icon(glyph)
                                     .shortcut_text(key.name())
-                                    .selected(self.tool == tool);
-                                if ui.add(button).clicked() {
+                                    .selected(selected);
+                                if theme::describe(ui.add(button), label, Some(selected)).clicked()
+                                {
                                     self.change_tool(tool);
                                 }
                             }
                             ui.separator();
-                            ui.menu_button("View", |ui| {
+                            let (view, _) = egui::containers::menu::MenuButton::from_button(
+                                theme::icon(theme::PANELS),
+                            )
+                            .ui(ui, |ui| {
                                 ui.checkbox(&mut self.focus_canvas, "Focus canvas");
                                 ui.separator();
                                 ui.add_enabled_ui(!self.focus_canvas, |ui| {
@@ -236,6 +236,7 @@ impl Editor {
                                     ui.checkbox(&mut self.source_open, "Source");
                                 });
                             });
+                            theme::describe(view, "View", None);
                         });
                     });
             });
@@ -247,9 +248,7 @@ impl Editor {
                 egui::Frame::popup(ui.style())
                     .inner_margin(egui::Margin::same(5))
                     .show(ui, |ui| {
-                        if ui
-                            .button("Fit frame")
-                            .on_hover_text("Reset the editor view")
+                        if theme::describe(ui.add(theme::icon(theme::FIT)), "Fit frame", None)
                             .clicked()
                         {
                             self.cancel_gesture(NativePointerCancellation::Cancelled);
@@ -348,13 +347,9 @@ impl Editor {
             }
         }
         ui.checkbox(&mut self.sketch, "Hand-drawn outline for new shapes");
-        if ui
-            .add_enabled(
-                self.selected.is_some(),
-                Button::new("Delete rectangle").shortcut_text("Del"),
-            )
-            .clicked()
-        {
+        let delete = theme::icon(theme::DELETE).shortcut_text("Del");
+        let response = ui.add_enabled(self.selected.is_some(), delete);
+        if theme::describe(response, "Delete rectangle", None).clicked() {
             self.delete_selection();
         }
     }
@@ -370,29 +365,25 @@ impl Editor {
             }
         }
         let python = self.python.as_deref().unwrap();
-        ui.horizontal(|ui| {
-            if ui.button("Copy Python").clicked() {
+        ui.horizontal_wrapped(|ui| {
+            if theme::describe(ui.add(theme::icon(theme::COPY)), "Copy Python", None).clicked() {
                 ui.ctx().copy_text(python.to_owned());
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                use std::{fs::OpenOptions, io::Write as _};
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.output)
-                        .desired_width(132.0)
-                        .hint_text("Output path"),
-                );
-                if ui.button("Save .py").clicked() {
-                    self.status = match OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(self.output.trim())
-                        .and_then(|mut file| file.write_all(python.as_bytes()))
-                    {
-                        Ok(()) => format!("Saved {}.", self.output.trim()),
-                        Err(error) => error.to_string(),
-                    };
-                }
+            let is_web = cfg!(target_arch = "wasm32");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.output)
+                    .desired_width(122.0)
+                    .hint_text(if is_web { "File name" } else { "Output path" }),
+            );
+            let label = if is_web { "Download .py" } else { "Save .py" };
+            let glyph = if is_web { theme::DOWNLOAD } else { theme::SAVE };
+            if theme::describe(ui.add(theme::icon(glyph)), label, None).clicked() {
+                let destination = self.output.trim();
+                self.status = match save_python(destination, python) {
+                    Ok(()) if is_web => "Download requested.".to_owned(),
+                    Ok(()) => format!("Saved {destination}."),
+                    Err(error) => error,
+                };
             }
         });
         egui::ScrollArea::both().show(ui, |ui| {
@@ -571,27 +562,32 @@ impl Editor {
             ui.painter().rect_stroke(
                 Rect::from_two_pos(a, b).expand(3.0),
                 3.0,
-                Stroke::new(1.25, ACCENT),
+                ui.visuals().selection.stroke,
                 StrokeKind::Outside,
             );
         }
     }
 
-    fn prepare_view(&mut self, rect: Rect, scale: f32) -> Result<(), Box<dyn std::error::Error>> {
+    fn prepare_view(
+        &mut self,
+        rect: Rect,
+        scale: f32,
+        fill: Color32,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         if self.fit_requested {
             self.fit_requested = false;
             self.document
                 .execution
                 .session_mut()
                 .reset_inspection_view()?;
-            self.canvas.render(&mut self.document, rect, scale)?;
+            self.canvas.render(&mut self.document, rect, scale, fill)?;
             let usable = (rect.size() - egui::vec2(48.0, 128.0)).max(rect.size() * 0.5);
             let fit = (rect.height() / usable.y)
                 .max((DEFAULT_FRAME_WIDTH / DEFAULT_FRAME_HEIGHT) * rect.height() / usable.x);
             self.canvas
                 .zoom(&mut self.document, rect.center(), f64::from(fit))?;
         }
-        self.canvas.render(&mut self.document, rect, scale)?;
+        self.canvas.render(&mut self.document, rect, scale, fill)?;
         Ok(())
     }
 
@@ -611,12 +607,13 @@ impl Editor {
         if self.canvas.surface_changed(rect, scale) {
             self.cancel_gesture(NativePointerCancellation::CaptureLost);
         }
-        if let Err(error) = self.prepare_view(rect, scale) {
+        let fill = ui.visuals().panel_fill;
+        if let Err(error) = self.prepare_view(rect, scale, fill) {
             self.status = error.to_string();
             return;
         }
         self.canvas_input(&response);
-        match self.canvas.render(&mut self.document, rect, scale) {
+        match self.canvas.render(&mut self.document, rect, scale, fill) {
             Ok(texture) => ui.painter().image(
                 texture,
                 rect,
@@ -638,7 +635,7 @@ impl Editor {
             ui.painter().rect_stroke(
                 Rect::from_two_pos(a, b),
                 0.0,
-                Stroke::new(1.0, Color32::from_gray(46)),
+                Stroke::new(1.0, ui.visuals().window_stroke.color),
                 StrokeKind::Inside,
             );
         }
@@ -656,7 +653,7 @@ impl Editor {
                 Align2::CENTER_CENTER,
                 "Drag to draw a rectangle",
                 egui::FontId::proportional(15.0),
-                MUTED,
+                ui.visuals().weak_text_color(),
             );
         }
     }
