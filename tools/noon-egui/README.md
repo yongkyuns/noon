@@ -27,6 +27,8 @@ Open [Noon Sketch](http://127.0.0.1:8080) in a WebGPU browser.
 - **Escape** cancels the active gesture. **Delete** removes the selected rectangle.
 - **View** opens the scene list, properties, or source. **Focus canvas** hides the panels and restores the same arrangement when unchecked.
 - **Properties** offers fill colors and chooses straight or hand-drawn outlines for new rectangles.
-- **Source** generates ordinary Noon Python from the committed scene for copy or native `.py` export.
+- **Source** generates ordinary Noon Python from the committed scene for copy, native save, or browser download.
 
 The editor currently supports static rectangles. Picking, drag preview and commit, and rendering use the shared Rust engine. The temporary rectangle-only source generator will be removed when the shared source API in #2782 is available.
+
+The toolbar uses a local subset of [Google Material Symbols Rounded](https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/variablefont) under the [Apache 2.0 license](assets/material-symbols-LICENSE.txt). Point at a control to see its name.
