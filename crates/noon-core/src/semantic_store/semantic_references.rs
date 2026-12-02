@@ -83,6 +83,24 @@ impl SemanticRemoveNodeOutcome {
 }
 
 impl SemanticStore {
+    /// Read animations targeting one authored object through its reverse references.
+    pub fn object_animation_declarations(
+        &self,
+        target: SemanticNodeId,
+    ) -> impl Iterator<Item = SemanticNodeId> + '_ {
+        self.incoming_references
+            .get(&target)
+            .into_iter()
+            .flatten()
+            .filter_map(move |reference| {
+                (reference.kind == SemanticReferenceKind::AnimationTarget
+                    && self
+                        .semantic_animation_state(reference.owner)
+                        .is_ok_and(|state| state.intent().target() == Some(target)))
+                .then_some(reference.owner)
+            })
+    }
+
     /// Appearance declarations require their source row even at an identity
     /// endpoint, so activation and seek capture the same real family scope.
     /// This follows only the owner's indexed incoming references.

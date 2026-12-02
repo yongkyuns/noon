@@ -1,3 +1,4 @@
+pub(crate) mod authoring_preview;
 mod callback;
 mod completion;
 mod dissolve;
@@ -9,6 +10,7 @@ mod family_transform_tests;
 mod glow_pulse;
 mod input;
 mod inspection;
+pub use authoring_preview::AuthoringPreviewError;
 #[cfg(test)]
 mod matching_foreground_tests;
 mod translation_drag;
@@ -901,6 +903,7 @@ pub struct ExecutionSession {
     camera_object: Option<ObjectId>,
     playback_motion_blur: f32,
     next_activation_track_id: Option<u64>,
+    authoring_preview_tracks: BTreeMap<SemanticNodeId, TrackId>,
     last_native_event_sequence: Option<u64>,
     pointer_input: input::PointerInputState,
     pointer_selection: selection::PointerSelectionState,
@@ -960,6 +963,7 @@ impl Clone for ExecutionSession {
             camera_object: self.camera_object,
             playback_motion_blur: self.playback_motion_blur,
             next_activation_track_id: self.next_activation_track_id,
+            authoring_preview_tracks: self.authoring_preview_tracks.clone(),
             last_native_event_sequence: self.last_native_event_sequence,
             pointer_input: self.pointer_input.clone(),
             pointer_selection: self.pointer_selection.fresh(),
@@ -1160,6 +1164,7 @@ impl ExecutionSession {
             camera_object,
             playback_motion_blur: 0.0,
             next_activation_track_id,
+            authoring_preview_tracks: BTreeMap::new(),
             last_native_event_sequence: None,
             pointer_input: input::PointerInputState::default(),
             pointer_selection: selection::PointerSelectionState::default(),

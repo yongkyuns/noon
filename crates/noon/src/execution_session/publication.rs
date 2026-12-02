@@ -26,6 +26,7 @@ pub use staged_effects::StagedEffectPublication;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SemanticPublicationPurpose {
     AuthoredMutation,
+    AuthoringTrackEdit,
     TransientGlowLifecycle,
     SegmentCompletion,
     GlowPulseEdit(crate::execution_segment::ExecutionSegmentToken),
@@ -72,6 +73,7 @@ pub enum ExecutionSessionPublicationError {
     RequiredCallbackPending,
     SegmentCompletionPending,
     TranslationDragActive,
+    AuthoringPreviewActive,
     ForeignSemanticStore,
     ExternalEffectPreparationRequired,
     ReplaySealed,
@@ -104,6 +106,9 @@ impl std::fmt::Display for ExecutionSessionPublicationError {
             }
             Self::SegmentCompletionPending => f.write_str(
                 "an active animation segment must be completed before authored publication",
+            ),
+            Self::AuthoringPreviewActive => f.write_str(
+                "return to the authored layout before editing the scene",
             ),
             Self::TranslationDragActive => f.write_str(
                 "cancel or release the active translation drag before authored publication",
@@ -148,6 +153,7 @@ impl std::error::Error for ExecutionSessionPublicationError {
             | Self::RequiredCallbackPending
             | Self::ReplaySealed
             | Self::SegmentCompletionPending
+            | Self::AuthoringPreviewActive
             | Self::TranslationDragActive
             | Self::ForeignSemanticStore
             | Self::ExternalEffectPreparationRequired
@@ -230,6 +236,11 @@ impl ExecutionSession {
         &self,
         purpose: SemanticPublicationPurpose,
     ) -> Result<(), ExecutionSessionPublicationError> {
+        if !self.authoring_preview_tracks.is_empty()
+            && purpose != SemanticPublicationPurpose::AuthoringTrackEdit
+        {
+            return Err(ExecutionSessionPublicationError::AuthoringPreviewActive);
+        }
         if self.has_playback_controls() {
             return Err(ExecutionSessionPublicationError::PlaybackControlsExecutionImmutable);
         }
@@ -528,6 +539,19 @@ impl ExecutionSession {
         ),
         ExecutionSessionPublicationError,
     > {
+        if purpose != SemanticPublicationPurpose::AuthoringTrackEdit
+            && self.runtime.has_timeline_tracks()
+        {
+            if let Some(index) = prepared
+                .mutations()
+                .iter()
+                .position(|mutation| matches!(mutation, SemanticMutation::EditPlanarTrack { .. }))
+            {
+                return Err(ExecutionSessionPublicationError::Lowering(
+                    SemanticPublicationLoweringError::UnsupportedMutation { index },
+                ));
+            }
+        }
         self.require_audio_schedule_unchanged(prepared.store(), prepared.candidate_mutations())?;
         let pulse_edit = if purpose == SemanticPublicationPurpose::AuthoredMutation
             && self.pending_segment_completion.is_some()
@@ -975,6 +999,29 @@ impl ExecutionSession {
             .and_then(|object| self.runtime.effective_object(object))
             .ok_or(ExecutionSessionPublicationError::UnknownObject(node))?;
         Ok(object.style.opacity)
+    }
+
+    pub(crate) fn base_editable(&self) -> bool {
+        self.require_publication_ready(SemanticPublicationPurpose::AuthoredMutation)
+            .is_ok()
+    }
+
+    pub(crate) fn fill_edit_conflicts(&self, node: SemanticNodeId) -> bool {
+        use noon_core::Property;
+
+        self.execution_object_id(node).is_some_and(|object| {
+            self.runtime.object_has_effective_driver(object)
+                || self
+                    .runtime
+                    .frame_index_for_object(object)
+                    .is_some_and(|index| {
+                        self.runtime
+                            .object_timeline_properties(index as u32)
+                            .any(|property| {
+                                matches!(property, Property::Fill | Property::Transform)
+                            })
+                    })
+        })
     }
 
     /// Query a live semantic object through its originating store in indexed time.

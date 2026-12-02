@@ -412,7 +412,8 @@ pub(super) fn install_initial_animation_root(
     Ok(())
 }
 
-fn lower_object_track_values(
+#[doc(hidden)]
+pub fn lower_object_track_values(
     store: &SemanticStore,
     animation: SemanticNodeId,
     property: SemanticObjectTrackProperty,

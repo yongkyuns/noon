@@ -978,6 +978,11 @@ impl From<ExecutionSessionPublicationError> for AuthoringFailure {
             E::SegmentCompletionPending => {
                 Self::new("pending_work", "publication.segment_pending", message)
             }
+            E::AuthoringPreviewActive => Self::new(
+                "invalid_state",
+                "publication.authoring_preview_active",
+                message,
+            ),
             E::TranslationDragActive => Self::new(
                 "pending_work",
                 "publication.translation_drag_active",

@@ -893,6 +893,7 @@ pub struct SemanticStore {
     scene_nodes: usize,
     next_insertion_order: u64,
     source_nodes: HashMap<SourceIdentity, SemanticNodeId>,
+    authored_names: HashMap<SemanticNodeId, std::sync::Arc<str>>,
     incoming_references: HashMap<SemanticNodeId, Vec<SemanticIncomingReference>>,
     table_layouts: HashMap<SemanticNodeId, SemanticTableLayout>,
     /// Derived index of authored inset display roles. The role on each ordinary
@@ -1036,6 +1037,7 @@ impl Clone for SemanticStore {
             scene_nodes: self.scene_nodes,
             next_insertion_order: self.next_insertion_order,
             source_nodes: self.source_nodes.clone(),
+            authored_names: self.authored_names.clone(),
             incoming_references: self.incoming_references.clone(),
             table_layouts: self.table_layouts.clone(),
             inset_2d_displays: self.inset_2d_displays.clone(),
@@ -1090,6 +1092,19 @@ impl SemanticStore {
     #[cfg(test)]
     pub(crate) fn set_next_insertion_order_for_test(&mut self, next: u64) {
         self.next_insertion_order = next;
+    }
+
+    /// An authored name is independent of source reconciliation keys and render rows.
+    pub fn authored_name(&self, node: SemanticNodeId) -> Option<&std::sync::Arc<str>> {
+        self.authored_names.get(&node)
+    }
+
+    fn write_authored_name(&mut self, node: SemanticNodeId, name: Option<std::sync::Arc<str>>) {
+        if let Some(name) = name {
+            self.authored_names.insert(node, name);
+        } else {
+            self.authored_names.remove(&node);
+        }
     }
 
     /// A cloneable provenance token; cloning a store itself creates a new owner.
@@ -2051,6 +2066,7 @@ impl SemanticStore {
         }
         self.inset_2d_displays.remove(&id);
         self.incoming_references.remove(&id);
+        self.authored_names.remove(&id);
         self.table_layouts.remove(&id);
 
         if let SemanticNodeKind::Animation(state) = node.kind() {

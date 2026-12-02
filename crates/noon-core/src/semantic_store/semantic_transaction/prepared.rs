@@ -2066,6 +2066,27 @@ impl<'a> PreparedSemanticMutationTransaction<'a> {
                         });
                     }
                 }
+                SemanticMutation::SetAuthoredName { node, name } => {
+                    let node = resolve_node_ref(node, &committed_nodes);
+                    store.write_authored_name(node, name);
+                    written_slots.insert(node);
+                    impacts.push(SemanticMutationImpact::AuthoredNameChanged { node });
+                }
+                SemanticMutation::EditPlanarTrack {
+                    animation,
+                    timing,
+                    endpoint,
+                } => {
+                    let node = store
+                        .node_mut(animation)
+                        .expect("prepared animation identity");
+                    let SemanticNodeKind::Animation(state) = &mut node.kind else {
+                        unreachable!("prepared planar track edit")
+                    };
+                    state.edit_planar_track(timing, endpoint);
+                    written_slots.insert(animation);
+                    impacts.push(SemanticMutationImpact::AnimationChanged { animation });
+                }
                 SemanticMutation::AddAnimation { token, .. } => {
                     let animation = committed_nodes[&token];
                     impacts.push(SemanticMutationImpact::AnimationAdded { animation });

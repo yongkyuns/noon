@@ -683,6 +683,8 @@ fn validate_mutations(
                 | SemanticMutation::RemoveMember { .. }
                 | SemanticMutation::ReorderMember { .. }
                 | SemanticMutation::AddNode { .. }
+                | SemanticMutation::SetAuthoredName { .. }
+                | SemanticMutation::EditPlanarTrack { .. }
                 | SemanticMutation::AddAnimation { .. }
                 | SemanticMutation::RemoveNode { .. }
         );
@@ -1608,6 +1610,8 @@ fn lower_semantic_publication(
             | SemanticMutation::RemoveMember { .. }
             | SemanticMutation::ReorderMember { .. }
             | SemanticMutation::AddNode { .. }
+            | SemanticMutation::SetAuthoredName { .. }
+            | SemanticMutation::EditPlanarTrack { .. }
             | SemanticMutation::AddAnimation { .. }
             | SemanticMutation::RemoveNode { .. }
             | SemanticMutation::AddScalarSignalTrack { .. }
