@@ -1111,6 +1111,14 @@ impl SemanticObjectState {
         self
     }
 
+    pub(crate) fn set_authored_text(
+        &mut self,
+        resource: TextResourceHandle,
+        input: SemanticAuthoredText,
+    ) {
+        self.authored_text = Some(Arc::new((resource, input)));
+    }
+
     pub fn authored_text(&self) -> Option<&SemanticAuthoredText> {
         let (handle, input) = self.authored_text.as_deref()?;
         (self.content.text() == Some(*handle)).then_some(input)

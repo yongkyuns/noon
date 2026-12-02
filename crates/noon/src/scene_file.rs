@@ -1207,14 +1207,21 @@ mod tests {
         let mut scene = Scene::new();
         let label = scene
             .text(
-                crate::Text::new("Request \n日本")
+                crate::Text::new("Draft")
                     .with_font_size(26.0)
                     .with_line_spacing(1.15),
             )
             .unwrap();
         scene.set_translation(&label, -2.0, 1.0).unwrap();
         scene.add(&label).unwrap();
-        let encoded = scene.encode_authoring_file().unwrap();
+        let mut editing = scene.into_execution().unwrap();
+        editing
+            .scene_mut()
+            .edit_text_source(&label, "Request \n日本")
+            .unwrap()
+            .unwrap();
+        assert_eq!(label.text_source().unwrap().as_ref(), "Request \n日本");
+        let encoded = editing.scene().encode_authoring_file().unwrap();
         let reopened = Scene::decode_authoring_file(&encoded).unwrap();
         assert_eq!(reopened.scene().encode_authoring_file().unwrap(), encoded);
         let node = reopened.scene().root_member_ids().unwrap()[0];
@@ -1237,12 +1244,29 @@ mod tests {
         let mut scene = Scene::new();
         let formula = "sum_(i=1)^n i = n(n+1)/2";
         let math = scene
-            .math_typst(crate::MathTypst::new(formula).with_font_size(36.0))
+            .math_typst(crate::MathTypst::new("n^2").with_font_size(36.0))
             .unwrap();
         scene.set_translation(&math, 1.0, -1.5).unwrap();
         scene.add(&math).unwrap();
+        let mut editing = scene.into_execution().unwrap();
+        let revision = editing.scene().revision();
+        assert!(matches!(
+            editing.scene_mut().edit_text_source(&math, r#"""#),
+            Err(crate::SceneEditError::Text(_))
+        ));
+        assert_eq!(editing.scene().revision(), revision);
+        assert_eq!(math.text_source().unwrap().as_ref(), "n^2");
+        let edit = editing
+            .scene_mut()
+            .edit_text_source(&math, formula)
+            .unwrap()
+            .unwrap();
+        let redo = edit.reverse(editing.scene_mut()).unwrap();
+        assert_eq!(math.text_source().unwrap().as_ref(), "n^2");
+        redo.reverse(editing.scene_mut()).unwrap();
+        assert_eq!(math.text_source().unwrap().as_ref(), formula);
 
-        let file = scene.encode_authoring_file().unwrap();
+        let file = editing.scene().encode_authoring_file().unwrap();
         let reopened = Scene::decode_authoring_file(&file).unwrap();
         assert_eq!(reopened.scene().encode_authoring_file().unwrap(), file);
         let node = reopened.scene().root_member_ids().unwrap()[0];

@@ -1712,9 +1712,23 @@ impl<'a> PreparedSemanticMutationTransaction<'a> {
                     written_slots.insert(object);
                     impacts.push(SemanticMutationImpact::ClickAction { object });
                 }
-                SemanticMutation::ReplaceContent { object, content } => {
+                SemanticMutation::ReplaceContent {
+                    object,
+                    content,
+                    authored_text,
+                } => {
                     let object = resolve_node_ref(object, &committed_nodes);
                     store.replace_semantic_object_content(object, content);
+                    if let Some(input) = authored_text {
+                        store
+                            .node_mut(object)
+                            .and_then(|node| node.semantic_object_state_mut())
+                            .expect("preflighted text object")
+                            .set_authored_text(
+                                content.text().expect("preflighted text content"),
+                                input,
+                            );
+                    }
                     written_slots.insert(object);
                     impacts.push(SemanticMutationImpact::ObjectContent { object });
                 }

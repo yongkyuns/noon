@@ -69,6 +69,8 @@ impl crate::SceneExecution {
 #[non_exhaustive]
 pub enum SceneEditError {
     Authoring(AuthoringError),
+    #[cfg(any(feature = "native-text", feature = "typst"))]
+    Text(crate::TextAuthoringError),
     /// The target generation or the edited authored value has changed.
     Stale,
     /// Another driver owns the edited channel.
@@ -81,6 +83,8 @@ impl std::fmt::Display for SceneEditError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Authoring(error) => error.fmt(f),
+            #[cfg(any(feature = "native-text", feature = "typst"))]
+            Self::Text(error) => error.fmt(f),
             Self::Stale => f.write_str("edit no longer matches the authored scene"),
             Self::DriverConflict => f.write_str("edit conflicts with a property driver"),
             Self::Unsupported(reason) => f.write_str(reason),
@@ -92,6 +96,8 @@ impl std::error::Error for SceneEditError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Authoring(error) => Some(error),
+            #[cfg(any(feature = "native-text", feature = "typst"))]
+            Self::Text(error) => Some(error),
             _ => None,
         }
     }
@@ -126,6 +132,8 @@ enum EditValue {
     Group(std::sync::Arc<GroupMembers>, bool),
     Path(std::sync::Arc<crate::VectorPath>),
     Anchors(ConnectionAnchors),
+    #[cfg(any(feature = "native-text", feature = "typst"))]
+    Text(TextSourceEdit),
     Name(Option<std::sync::Arc<str>>),
 }
 
@@ -264,6 +272,21 @@ impl SceneEditReceipt {
         expected: &EditValue,
         replacement: &EditValue,
     ) -> Result<(), SceneEditError> {
+        #[cfg(any(feature = "native-text", feature = "typst"))]
+        if let (EditValue::Text(expected), EditValue::Text(replacement)) = (expected, replacement) {
+            if authored_text(&scene.integration_store().borrow(), self.node).as_ref()
+                != Some(expected)
+            {
+                return Err(SceneEditError::Stale);
+            }
+            scene.require_resource_admission()?;
+            return scene.publish_text_source_edit(
+                self.node,
+                replacement.kind,
+                replacement.input.clone(),
+                replacement.source.clone(),
+            );
+        }
         if let (EditValue::Path(expected), EditValue::Path(path)) = (expected, replacement) {
             scene.require_resource_admission()?;
             let prepared = {
@@ -554,6 +577,31 @@ impl Scene {
         .transpose()
     }
 
+    /// Edit plain text or bundled-font Typst source in Layout, retaining pose, style and font inputs.
+    #[cfg(any(feature = "native-text", feature = "typst"))]
+    pub fn edit_text_source(
+        &mut self,
+        object: &Mobject,
+        source: impl Into<std::sync::Arc<str>>,
+    ) -> Result<Option<SceneEditReceipt>, SceneEditError> {
+        self.require_object(object)?;
+        let before = authored_text(&self.integration_store().borrow(), object.node_id()).ok_or(
+            SceneEditError::Unsupported("this object has no editable text source"),
+        )?;
+        let after = TextSourceEdit {
+            source: source.into(),
+            ..before.clone()
+        };
+        SceneEditReceipt::new(
+            self,
+            object.node_id(),
+            EditValue::Text(before),
+            EditValue::Text(after),
+        )
+        .map(|receipt| receipt.commit(self))
+        .transpose()
+    }
+
     /// In Layout, change the local anchors without replacing the endpoints or edge.
     pub fn edit_connection_anchors(
         &mut self,
@@ -706,6 +754,26 @@ impl Scene {
         .map(|receipt| receipt.commit(self))
         .transpose()
     }
+}
+
+#[cfg(any(feature = "native-text", feature = "typst"))]
+#[derive(Clone, Debug, PartialEq)]
+struct TextSourceEdit {
+    source: std::sync::Arc<str>,
+    kind: noon_core::TextSourceKind,
+    input: noon_core::SemanticAuthoredText,
+}
+
+#[cfg(any(feature = "native-text", feature = "typst"))]
+fn authored_text(store: &SemanticStore, node: SemanticNodeId) -> Option<TextSourceEdit> {
+    let state = store.semantic_object_state_checked(node).ok()?;
+    let input = state.authored_text()?.clone();
+    let text = store.text_resources().get(state.content.text()?)?;
+    Some(TextSourceEdit {
+        source: text.source.clone(),
+        kind: text.kind,
+        input,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

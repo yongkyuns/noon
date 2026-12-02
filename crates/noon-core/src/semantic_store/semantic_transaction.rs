@@ -10,18 +10,18 @@ use crate::semantic_store::SemanticRemoveNodeEffect;
 use crate::{
     AnimationOptions, HostCallbackId, ManimCamera3DProfile, SemanticAffineLifecycleDirection,
     SemanticAffineLifecycleEndpoint, SemanticAnimationCompositionKind, SemanticAnimationState,
-    SemanticBarMetadata, SemanticClickAction, SemanticClickIndicate, SemanticDecimalNumber,
-    SemanticFadeDirection, SemanticFadeEndpoint, SemanticFamilyTransformMode, SemanticNodeId,
-    SemanticNodeKind, SemanticObjectContent, SemanticObjectProperty, SemanticObjectRole,
-    SemanticObjectState, SemanticObjectTrackProperty, SemanticObjectTrackValues,
-    SemanticScalarSignalHold, SemanticScalarSignalTimelineEntry, SemanticScalarSignalTrack,
-    SemanticScalarSignalTrackError, SemanticSceneOperationError, SemanticSignalBinding,
-    SemanticSignalError, SemanticSignalSource, SemanticSignalValue, SemanticSignalValueKind,
-    SemanticSpatialCompositionDomain, SemanticSpatialMaterial, SemanticStore, SemanticStoreError,
-    SemanticStyle, SemanticTransactionGraphDeclaration, SemanticTransactionGraphEdgeDependency,
-    SemanticTransactionTableLayout, SemanticTransform, SemanticTransformInterpolation,
-    SemanticUpdaterEndpointPolicy, SemanticUpdaterRegistration, SemanticVec3, StoredGeometry,
-    TextPresentationBaseline, VectorPath,
+    SemanticAuthoredText, SemanticBarMetadata, SemanticClickAction, SemanticClickIndicate,
+    SemanticDecimalNumber, SemanticFadeDirection, SemanticFadeEndpoint,
+    SemanticFamilyTransformMode, SemanticNodeId, SemanticNodeKind, SemanticObjectContent,
+    SemanticObjectProperty, SemanticObjectRole, SemanticObjectState, SemanticObjectTrackProperty,
+    SemanticObjectTrackValues, SemanticScalarSignalHold, SemanticScalarSignalTimelineEntry,
+    SemanticScalarSignalTrack, SemanticScalarSignalTrackError, SemanticSceneOperationError,
+    SemanticSignalBinding, SemanticSignalError, SemanticSignalSource, SemanticSignalValue,
+    SemanticSignalValueKind, SemanticSpatialCompositionDomain, SemanticSpatialMaterial,
+    SemanticStore, SemanticStoreError, SemanticStyle, SemanticTransactionGraphDeclaration,
+    SemanticTransactionGraphEdgeDependency, SemanticTransactionTableLayout, SemanticTransform,
+    SemanticTransformInterpolation, SemanticUpdaterEndpointPolicy, SemanticUpdaterRegistration,
+    SemanticVec3, StoredGeometry, TextPresentationBaseline, VectorPath,
 };
 use crate::{CompositionTimeMap, TrackTiming};
 
@@ -152,6 +152,7 @@ pub enum SemanticMutation {
     ReplaceContent {
         object: SemanticTransactionNodeRef,
         content: SemanticObjectContent,
+        authored_text: Option<SemanticAuthoredText>,
     },
     /// Replace retained DecimalNumber inputs together with a normal text-content
     /// mutation. This deliberately does not generalize object roles.
@@ -1185,6 +1186,22 @@ impl SemanticMutationTransaction {
         self.mutations.push(SemanticMutation::ReplaceContent {
             object: object.into(),
             content: content.into(),
+            authored_text: None,
+        });
+        self
+    }
+
+    /// Publish prepared text and its retained constructor inputs together.
+    pub fn replace_authored_text(
+        &mut self,
+        object: impl Into<SemanticTransactionNodeRef>,
+        resource: crate::TextResourceHandle,
+        input: SemanticAuthoredText,
+    ) -> &mut Self {
+        self.mutations.push(SemanticMutation::ReplaceContent {
+            object: object.into(),
+            content: SemanticObjectContent::from(resource),
+            authored_text: Some(input),
         });
         self
     }
@@ -3051,7 +3068,11 @@ impl SemanticMutationTransaction {
                     }
                     changed.push(did_change);
                 }
-                SemanticMutation::ReplaceContent { object, content } => {
+                SemanticMutation::ReplaceContent {
+                    object,
+                    content,
+                    authored_text,
+                } => {
                     // A family can acquire its own content without replacing its
                     // identity or membership. Preparation uses real content and
                     // the current staged root metadata, never a fake resource.
@@ -3091,10 +3112,41 @@ impl SemanticMutationTransaction {
                         *content,
                         index,
                     )?;
-                    let did_change = materializing || state.content != *content;
-                    if did_change {
-                        state.content = *content;
+                    let mut did_change = materializing || state.content != *content;
+                    if let Some(input) = authored_text {
+                        let handle = content.text().ok_or(
+                            SemanticMutationTransactionError::InvalidObjectContent { index },
+                        )?;
+                        let kind = store
+                            .text_resources()
+                            .get(handle)
+                            .expect("validated text resource")
+                            .kind;
+                        let compatible = match input {
+                            SemanticAuthoredText::Plain(input) => {
+                                kind == crate::TextSourceKind::Plain
+                                    && !input.font.is_empty()
+                                    && input.font_size.is_finite()
+                                    && input.font_size > 0.0
+                                    && input.line_spacing.is_finite()
+                            }
+                            SemanticAuthoredText::Typst { font_size } => {
+                                matches!(
+                                    kind,
+                                    crate::TextSourceKind::Typst | crate::TextSourceKind::MathTypst
+                                ) && font_size.is_finite()
+                                    && *font_size > 0.0
+                            }
+                        };
+                        if !compatible || materializing {
+                            return Err(SemanticMutationTransactionError::InvalidObjectContent {
+                                index,
+                            });
+                        }
+                        did_change |= state.authored_text() != Some(input);
+                        state.set_authored_text(handle, input.clone());
                     }
+                    state.content = *content;
                     changed.push(did_change);
                 }
                 SemanticMutation::SetBarMetadata { object, metadata } => {
