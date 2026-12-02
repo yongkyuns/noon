@@ -481,6 +481,7 @@ mod tests {
                 to: 1.0,
                 geometry: geometry.clone(),
                 render_frame,
+                anchor_bases: None,
                 source_transform: Transform2D::IDENTITY,
             };
             let Some(TransformGeometryPlan::Paired {

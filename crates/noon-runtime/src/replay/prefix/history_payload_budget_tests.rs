@@ -562,6 +562,7 @@ fn morph_geometry_is_charged_before_extraction_and_charge_survives_exchange() {
                 to: 1.0,
                 geometry: GeometryRef::VectorPath(Arc::new(path)),
                 render_frame: None,
+                anchor_bases: None,
                 source_transform: Transform2D::IDENTITY,
             },
             timing: TrackTiming::new(1.0, 1.0, RateFunction::Linear),

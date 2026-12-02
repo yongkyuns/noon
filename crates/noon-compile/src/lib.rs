@@ -1113,6 +1113,7 @@ pub struct CompiledGraphEdgeDependency {
     line_index: u32,
     kind: CompiledGraphEdgeKind,
     live: bool,
+    anchors: Option<[noon_core::Vec2; 2]>,
 }
 
 impl CompiledGraphEdgeDependency {
@@ -1123,6 +1124,7 @@ impl CompiledGraphEdgeDependency {
         end_vertex_index: u32,
         line_index: u32,
         kind: CompiledGraphEdgeKind,
+        anchors: Option<[noon_core::Vec2; 2]>,
     ) -> Self {
         Self {
             owner,
@@ -1131,8 +1133,13 @@ impl CompiledGraphEdgeDependency {
             end_vertex_index,
             line_index,
             kind,
+            anchors,
             live: true,
         }
+    }
+
+    pub const fn anchors(self) -> Option<[noon_core::Vec2; 2]> {
+        self.anchors
     }
 
     pub const fn owner(self) -> ObjectId {

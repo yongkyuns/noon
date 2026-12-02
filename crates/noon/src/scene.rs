@@ -656,6 +656,26 @@ impl Scene {
         let execution = self.execution_for_observation()?;
         let store = self.store.borrow();
         let observed = execution.effective_semantic_object(&store, mobject.node_id())?;
+        if let (true, Some(noon_core::GeometryRef::VectorPath(path)), Some(pose)) = (
+            observed.reveal == 1.0
+                && observed.morph == 0.0
+                && store.is_semantic_graph_line(mobject.node_id()),
+            observed.render_geometry,
+            observed.render_transform,
+        ) {
+            if let [noon_core::PathCommand::MoveTo { to: start }, noon_core::PathCommand::LineTo { to: end }] =
+                path.commands()
+            {
+                let world = |point| {
+                    let point = pose.transform_point(point);
+                    (f64::from(point.x), f64::from(point.y))
+                };
+                return Ok(crate::ManimLineEndpoints {
+                    start: world(*start),
+                    end: world(*end),
+                });
+            }
+        }
         if !observed.authored_content_layout_applicable() {
             return Err(AuthoringError::Unsupported(
                 crate::UnsupportedAuthoringOperation::EffectiveLineRenderOverride,

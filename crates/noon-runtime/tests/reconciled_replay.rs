@@ -77,6 +77,7 @@ fn completed_round_trip() -> SceneInstance {
                         },
                         to_translation: Vec2::new(to, 0.0),
                     }),
+                    anchor_bases: None,
                     source_transform: Transform2D {
                         translation: Vec2::new(from, 0.0),
                         ..Transform2D::IDENTITY
