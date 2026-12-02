@@ -628,7 +628,7 @@ impl Editor {
         }
         ui.separator();
         let mut selected = None;
-        let objects = match self.document.root_objects() {
+        let objects = match self.document.canvas_objects() {
             Ok(objects) => objects,
             Err(error) => {
                 ui.label(error.to_string());

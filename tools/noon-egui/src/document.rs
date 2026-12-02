@@ -1,4 +1,6 @@
+use std::cell::OnceCell;
 use std::error::Error;
+use std::rc::Rc;
 
 use noon::{
     AuthoringError, DeclaredAnimation, ManimGeometryOptions, Mobject, MobjectFamily, MobjectTarget,
@@ -111,6 +113,7 @@ struct HistoryEntry {
 
 pub struct Document {
     pub execution: SceneExecution,
+    canvas_objects: OnceCell<Rc<[Mobject]>>,
     history: Vec<HistoryEntry>,
     history_position: usize,
     saved_position: Option<usize>,
@@ -128,6 +131,7 @@ impl Document {
     fn from_execution(execution: SceneExecution) -> Self {
         Self {
             execution,
+            canvas_objects: OnceCell::new(),
             history: Vec::new(),
             history_position: 0,
             saved_position: Some(0),
@@ -213,22 +217,20 @@ impl Document {
         Ok(Some(object))
     }
 
-    pub fn root_objects(&self) -> Result<Vec<Mobject>, noon::AuthoringError> {
-        let scene = self.execution.scene();
-        let mut roots = scene.root_member_ids()?;
-        let store = scene.integration_store();
-        {
-            let arena = store.borrow();
-            roots.retain(|&id| {
-                arena
-                    .node(id)
-                    .is_some_and(|node| node.semantic_object_state().is_some())
-            });
+    pub fn canvas_objects(&self) -> Result<Rc<[Mobject]>, AuthoringError> {
+        if let Some(objects) = self.canvas_objects.get() {
+            return Ok(objects.clone());
         }
-        roots
+        let scene = self.execution.scene();
+        let store = scene.integration_store();
+        let arena = store.borrow();
+        let objects = arena
+            .ordered_authoring_nodes(scene.root())?
             .into_iter()
+            .filter(|id| is_canvas_editable(&arena, *id))
             .map(|id| Mobject::from_node(store.clone(), id))
-            .collect()
+            .collect::<Result<Rc<[_]>, _>>()?;
+        Ok(self.canvas_objects.get_or_init(|| objects).clone())
     }
 
     pub fn drawing_object(&self, id: SemanticNodeId) -> Option<Mobject> {
@@ -245,19 +247,10 @@ impl Document {
     }
 
     pub fn refresh_drag_targets(&mut self) -> Result<(), Box<dyn Error>> {
-        let scene = self.execution.scene();
-        let store = scene.integration_store();
-        let arena = store.borrow();
-        let objects = arena
-            .ordered_authoring_nodes(scene.root())?
-            .into_iter()
-            .filter(|id| is_canvas_editable(&arena, *id))
-            .map(|id| Mobject::from_node(store.clone(), id))
-            .collect::<Result<Vec<_>, _>>()?;
-        drop(arena);
+        let objects = self.canvas_objects()?;
         self.execution
             .live()
-            .set_translation_drag_targets(&objects)?;
+            .set_translation_drag_targets(objects.iter())?;
         Ok(())
     }
 
@@ -369,8 +362,15 @@ impl Document {
         }
         self.history.push(HistoryEntry { kind, receipt });
         self.history_position = self.history.len();
-        self.edit_sequence += 1;
+        self.edit_applied(kind);
         true
+    }
+
+    fn edit_applied(&mut self, kind: EditKind) {
+        self.edit_sequence += 1;
+        if kind.changes_membership() || matches!(kind, EditKind::Reorder) {
+            self.canvas_objects.take();
+        }
     }
 
     pub fn has_history(&self) -> bool {
@@ -405,8 +405,9 @@ impl Document {
             HistoryDirection::Undo => index,
             HistoryDirection::Redo => index + 1,
         };
-        self.edit_sequence += 1;
-        Ok(Some(entry.kind))
+        let kind = entry.kind;
+        self.edit_applied(kind);
+        Ok(Some(kind))
     }
 }
 #[cfg(test)]
@@ -451,6 +452,9 @@ mod tests {
             )
         };
         assert!(!document.is_root_object(&end));
+        let cards = document.canvas_objects().unwrap();
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[1], end);
         let arrow_y = |document: &Document| {
             document
                 .execution
@@ -577,6 +581,10 @@ mod tests {
         let root_order =
             |document: &Document| document.execution.scene().root_member_ids().unwrap();
         let painter_order = document.execution.session().painter_order().to_vec();
+        assert_eq!(
+            document.canvas_objects().unwrap().as_ref(),
+            &[object.clone(), child.clone()]
+        );
 
         assert_eq!(
             document.adjacent_placements(&object),
@@ -584,6 +592,10 @@ mod tests {
         );
         assert!(document.reorder(&object, ScenePlacement::Last).unwrap());
         assert_eq!(root_order(&document), reversed);
+        assert_eq!(
+            document.canvas_objects().unwrap().as_ref(),
+            &[child, object.clone()]
+        );
         assert_ne!(document.execution.session().painter_order(), painter_order);
         let first = ScenePlacement::Before(group.node_id());
         assert_eq!(document.adjacent_placements(&object), [Some(first), None]);
@@ -655,7 +667,7 @@ mod tests {
             Some(EditKind::Fill)
         );
         assert_eq!(
-            document.root_objects().unwrap(),
+            document.canvas_objects().unwrap().as_ref(),
             std::slice::from_ref(&retained)
         );
     }
@@ -792,13 +804,15 @@ mod tests {
         let mut reopened = Document::open_project(&project).unwrap();
         reopened.refresh_drag_targets().unwrap();
         assert_eq!(reopened.project_bytes().unwrap(), project);
-        let roots = reopened.root_objects().unwrap();
-        assert_eq!(roots.len(), 1);
+        let objects = reopened.canvas_objects().unwrap();
+        assert_eq!(objects.len(), 2);
+        assert!(reopened.is_root_object(&objects[0]));
+        assert!(!reopened.is_root_object(&objects[1]));
         assert_eq!(
             reopened
                 .execution
                 .scene()
-                .authored_name((&roots[0]).into())
+                .authored_name((&objects[0]).into())
                 .unwrap()
                 .as_deref(),
             Some("Result")
@@ -891,11 +905,11 @@ mod tests {
         assert!(document.set_fill(&rectangle, Color::TEAL).unwrap());
         let edited = rectangle.state().unwrap();
         assert!(document.remove(&rectangle).unwrap());
-        assert!(document.root_objects().unwrap().is_empty());
+        assert!(document.canvas_objects().unwrap().is_empty());
 
         assert_eq!(document.step_history(Undo).unwrap(), Some(EditKind::Delete));
         assert_eq!(
-            document.root_objects().unwrap(),
+            document.canvas_objects().unwrap().as_ref(),
             std::slice::from_ref(&rectangle)
         );
         assert_eq!(rectangle.state().unwrap().transform, edited.transform);
@@ -924,7 +938,7 @@ mod tests {
             document.step_history(Undo).unwrap(),
             Some(EditKind::Create(Shape::Rectangle))
         );
-        assert!(document.root_objects().unwrap().is_empty());
+        assert!(document.canvas_objects().unwrap().is_empty());
         assert_eq!(document.step_history(Undo).unwrap(), None);
 
         assert_eq!(
@@ -932,7 +946,7 @@ mod tests {
             Some(EditKind::Create(Shape::Rectangle))
         );
         assert_eq!(
-            document.root_objects().unwrap(),
+            document.canvas_objects().unwrap().as_ref(),
             std::slice::from_ref(&rectangle)
         );
         assert_eq!(document.step_history(Redo).unwrap(), Some(EditKind::Move));
