@@ -147,9 +147,7 @@ impl Editor {
             self.status = error.to_string();
         }
         self.gesture = None;
-        if self.motion.endpoint.take().is_some() {
-            self.status.clear();
-        }
+        self.motion.endpoint = None;
     }
 
     fn change_tool(&mut self, tool: Tool) {
@@ -160,8 +158,8 @@ impl Editor {
     }
 
     fn select(&mut self, selected: Option<Mobject>) {
-        if self.selected != selected && self.motion.endpoint.take().is_some() {
-            self.status.clear();
+        if self.selected != selected {
+            self.motion.endpoint = None;
         }
         self.selected = selected;
         if let Some(SemanticPaint::Solid(color)) = self
@@ -255,7 +253,6 @@ impl Editor {
         self.document = document;
         self.fit_requested = true;
         self.tool = Tool::Select;
-        self.motion.duration = None;
         self.status = if self.document.is_dirty() {
             "Restored the recovery copy.".to_owned()
         } else {
@@ -392,9 +389,9 @@ impl Editor {
             return;
         }
         let plain = |key| ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
-        if self.motion.duration.is_some() {
+        if self.preview_open() {
             if plain(Key::Escape) {
-                self.leave_preview();
+                self.leave_preview(ctx);
             } else if plain(Key::H) {
                 self.change_tool(Tool::Hand);
             }
@@ -444,7 +441,7 @@ impl Editor {
                                     .selected(selected);
                                 let control = theme::describe(
                                     ui.add_enabled(
-                                        self.motion.duration.is_none() || tool == Tool::Hand,
+                                        !self.preview_open() || tool == Tool::Hand,
                                         button,
                                     ),
                                     label,
@@ -485,7 +482,7 @@ impl Editor {
                     .inner_margin(egui::Margin::same(5))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            if self.document.has_history() && self.motion.duration.is_none() {
+                            if self.document.has_history() && !self.preview_open() {
                                 self.history_button(ui, HistoryDirection::Undo);
                                 self.history_button(ui, HistoryDirection::Redo);
                             }
@@ -500,11 +497,18 @@ impl Editor {
                     });
             });
         if !self.status.is_empty() {
+            let narrow = ctx.content_rect().width() < 570.0;
+            let (corner, offset) = if narrow {
+                (Align2::CENTER_TOP, egui::vec2(0.0, 83.0))
+            } else {
+                (Align2::LEFT_BOTTOM, egui::vec2(14.0, -14.0))
+            };
             egui::Area::new(egui::Id::unique("status"))
-                .anchor(Align2::LEFT_BOTTOM, egui::vec2(14.0, -14.0))
+                .anchor(corner, offset)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_max_width((ctx.content_rect().width() - 40.0).max(0.0));
                         ui.label(&self.status);
                     });
                 });
@@ -778,7 +782,7 @@ impl Editor {
                 self.place_endpoint(pointer);
             }
             return;
-        } else if self.motion.duration.is_none() && response.drag_started_by(primary) {
+        } else if !self.preview_open() && response.drag_started_by(primary) {
             match self.tool {
                 Tool::Rectangle => {
                     if let (Some(start), Some(end)) =
@@ -798,7 +802,7 @@ impl Editor {
             }
         }
         let Some(gesture) = self.gesture.take() else {
-            if self.motion.duration.is_none()
+            if !self.preview_open()
                 && self.tool == Tool::Select
                 && !pan_mode
                 && response.clicked_by(primary)
@@ -945,7 +949,7 @@ impl Editor {
                 egui::CursorIcon::Grabbing
             } else if self.motion.endpoint.is_some() {
                 egui::CursorIcon::Crosshair
-            } else if self.motion.duration.is_some() && self.tool != Tool::Hand {
+            } else if self.preview_open() && self.tool != Tool::Hand {
                 egui::CursorIcon::Default
             } else {
                 self.tool.cursor()
@@ -986,7 +990,7 @@ impl Editor {
                 StrokeKind::Inside,
             );
         }
-        if self.motion.duration.is_some() {
+        if self.preview_open() {
             return;
         }
         if let Some(Gesture::Draw { start, end }) = self.gesture {
@@ -1015,6 +1019,7 @@ impl eframe::App for Editor {
         let ctx = ui.ctx().clone();
         self.receive_open();
         self.shortcuts(&ctx);
+        self.tick_preview(&ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas_ui(ui));
@@ -1070,7 +1075,7 @@ impl Editor {
             .collapsible(false)
             .default_width(182.0)
             .show(ctx, |ui| {
-                ui.add_enabled_ui(self.motion.duration.is_none(), |ui| self.scene_panel(ui))
+                ui.add_enabled_ui(!self.preview_open(), |ui| self.scene_panel(ui))
             });
         self.scene_open = scene_open;
 
@@ -1081,7 +1086,7 @@ impl Editor {
             .collapsible(false)
             .default_width(214.0)
             .show(ctx, |ui| {
-                ui.add_enabled_ui(self.motion.duration.is_none(), |ui| self.properties(ui))
+                ui.add_enabled_ui(!self.preview_open(), |ui| self.properties(ui))
             });
         self.properties_open = properties_open;
 

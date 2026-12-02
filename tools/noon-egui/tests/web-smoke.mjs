@@ -443,11 +443,23 @@ async function motionSmoke() {
     await page.mouse.click(258, 335);
     await control("Undo edit animation").waitFor({ state: "attached", timeout: 5000 });
     await activate("Preview drawing");
-    await activate("Preview end");
+    const slider = control("Preview").and(page.locator('[role="slider"]'));
+    await activate("Play preview");
+    await page.waitForFunction(() => {
+      const time = Number(document.querySelector('#sketch [role="slider"]')?.getAttribute("aria-valuenow"));
+      return time > 0.06 && time < 1.5;
+    });
+    await activate("Pause preview");
+    await control("Play preview").waitFor({ state: "attached" });
+    const paused = await slider.getAttribute("aria-valuenow");
+    assert.ok(Number(paused) > 0 && Number(paused) < 1.5);
+    await page.waitForTimeout(120);
+    assert.equal(await slider.getAttribute("aria-valuenow"), paused, "the shared preview advanced while paused");
+    await activate("Play preview");
     await expectFrame(page, clip, frame => atSecondEnd(frame) === fill && atFirstEnd(frame) === blank,
       "the edited Move did not reach its new destination");
-    const slider = control("Preview").and(page.locator('[role="slider"]'));
     await slider.and(page.locator('[aria-valuenow="1.5"][aria-valuemax="1.5"]')).waitFor({ state: "attached" });
+    await control("Play preview").waitFor({ state: "attached" });
     await slider.focus();
     await page.keyboard.press("ArrowLeft");
     await page.waitForFunction(() => {
@@ -476,6 +488,22 @@ async function motionSmoke() {
     await activate("Return to layout");
     await expectFrame(page, clip, frame => atStart(frame) === fill && atSecondEnd(frame) === blank,
       "Layout did not restore the authored drawing independently of preview at time zero");
+
+    await activate("Drawing files");
+    const save = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const animatedProject = await readFile(await (await save).path());
+    await control("Download drawing").waitFor({ state: "detached" });
+    await activate("Drawing files");
+    const picker = page.waitForEvent("filechooser", { timeout: 5000 });
+    await activate("Open drawing…");
+    await (await picker).setFiles({ name: "animated.noon", mimeType: "application/json", buffer: animatedProject });
+    await control("Undo add animation").waitFor({ state: "detached" });
+    await activate("Preview timeline");
+    await activate("Play preview");
+    await slider.and(page.locator('[aria-valuenow="1"]')).waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => atFirstEnd(frame) === fill && atStart(frame) === blank,
+      "the reopened Reveal and Move did not replay together");
   } finally {
     await page.close();
   }

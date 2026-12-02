@@ -1,6 +1,9 @@
 use eframe::egui::{self, Align2, Pos2, Rect, StrokeKind};
-use noon::{DeclaredAnimation, EffectiveMobjectLayout, Mobject, PlanarAnimation};
+use noon::{
+    AuthoringPreviewStatus, DeclaredAnimation, EffectiveMobjectLayout, Mobject, PlanarAnimation,
+};
 use noon_core::{NativePointerCancellation, RateFunction, TrackTiming, Vec2};
+use noon_runtime::TimelineWakeState;
 
 use super::{Editor, Tool};
 use crate::theme;
@@ -10,7 +13,6 @@ const FIRST_ACTION: TrackTiming = TrackTiming::new(0.0, 1.0, RateFunction::Smoot
 #[derive(Default)]
 pub(super) struct Motion {
     pub(super) timeline_open: bool,
-    pub(super) duration: Option<f64>,
     pub(super) endpoint: Option<Endpoint>,
 }
 
@@ -20,39 +22,81 @@ pub(super) enum Endpoint {
 }
 
 impl Editor {
-    pub(super) fn enter_preview(&mut self) {
+    pub(super) fn preview_open(&self) -> bool {
+        self.document.execution.session().authoring_preview_active()
+    }
+
+    fn enter_preview(&mut self, ctx: &egui::Context) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         match self.document.execution.begin_drawing_preview() {
-            Ok(Some(duration)) => {
-                self.motion.duration = Some(duration);
-                self.seek_preview(0.0);
-            }
+            Ok(Some(_)) => self.seek_preview(ctx, 0.0),
             Ok(None) => self.status = "Add a Reveal or Move to preview this drawing.".to_owned(),
             Err(error) => self.status = error.to_string(),
         }
     }
 
-    pub(super) fn leave_preview(&mut self) {
+    pub(super) fn leave_preview(&mut self, ctx: &egui::Context) {
         match self.document.execution.show_authoring_layout() {
             Ok(()) => {
-                self.motion.duration = None;
                 self.status.clear();
+                ctx.request_repaint();
             }
             Err(error) => self.status = error.to_string(),
         }
     }
 
-    fn seek_preview(&mut self, time: f64) {
-        self.status = match self.document.execution.seek_authoring_preview(time) {
+    fn seek_preview(&mut self, ctx: &egui::Context, time: f64) {
+        let execution = &mut self.document.execution;
+        let result = (|| {
+            if execution
+                .authoring_preview_status()
+                .is_some_and(|status| status.playing)
+            {
+                execution.pause_authoring_preview(host_timestamp(ctx))?;
+            }
+            execution.seek_authoring_preview(time).map(|_| ())
+        })();
+        self.status = match result {
             Ok(_) => String::new(),
             Err(error) => error.to_string(),
         };
+        ctx.request_repaint();
+    }
+
+    pub(super) fn tick_preview(&mut self, ctx: &egui::Context) {
+        let execution = &mut self.document.execution;
+        if execution
+            .authoring_preview_status()
+            .is_some_and(|status| status.playing)
+        {
+            match execution.tick_authoring_preview(host_timestamp(ctx)) {
+                Ok(status) => request_preview_wake(ctx, status),
+                Err(error) => self.status = error.to_string(),
+            }
+        }
+    }
+
+    fn toggle_preview_playback(&mut self, ctx: &egui::Context, playing: bool) {
+        let execution = &mut self.document.execution;
+        let result = if playing {
+            execution.pause_authoring_preview(host_timestamp(ctx))
+        } else {
+            execution.play_authoring_preview()
+        };
+        match result {
+            Ok(status) => {
+                self.status.clear();
+                request_preview_wake(ctx, status);
+                ctx.request_repaint();
+            }
+            Err(error) => self.status = error.to_string(),
+        }
     }
 
     fn start_endpoint(&mut self, endpoint: Endpoint) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         self.tool = Tool::Select;
-        self.status = "Place the Move destination on the canvas. Esc cancels.".to_owned();
+        self.status.clear();
         self.motion.endpoint = Some(endpoint);
     }
 
@@ -145,7 +189,8 @@ impl Editor {
     }
 
     pub(super) fn motion_controls(&mut self, ctx: &egui::Context) {
-        if self.selected.is_none() && self.motion.duration.is_none() {
+        let preview = self.document.execution.authoring_preview_status();
+        if self.selected.is_none() && preview.is_none() {
             return;
         }
         egui::Area::new(egui::Id::unique("animation controls"))
@@ -155,17 +200,20 @@ impl Editor {
                 egui::Frame::popup(ui.style())
                     .inner_margin(egui::Margin::same(5))
                     .show(ui, |ui| {
-                        if let Some(duration) = self.motion.duration {
-                            self.preview_controls(ui, duration);
+                        if let Some(status) = preview {
+                            self.preview_controls(ui, status);
                         } else if self.motion.endpoint.is_some() {
-                            let close = theme::describe(
-                                ui.add(theme::icon(theme::CLOSE)),
-                                "Cancel Move destination",
-                                None,
-                            );
-                            if close.clicked() {
-                                self.cancel_gesture(NativePointerCancellation::Cancelled);
-                            }
+                            ui.horizontal(|ui| {
+                                let close = theme::describe(
+                                    ui.add(theme::icon(theme::CLOSE)),
+                                    "Cancel Move destination",
+                                    None,
+                                );
+                                if close.clicked() {
+                                    self.cancel_gesture(NativePointerCancellation::Cancelled);
+                                }
+                                ui.label("Place Move destination");
+                            });
                         } else if let Some(object) = self.selected.clone() {
                             ui.horizontal(|ui| self.selected_motion_controls(ui, &object));
                         }
@@ -198,7 +246,7 @@ impl Editor {
             if theme::describe(ui.add(theme::icon(theme::PREVIEW)), "Preview drawing", None)
                 .clicked()
             {
-                self.enter_preview();
+                self.enter_preview(ui.ctx());
             }
             if theme::describe(
                 ui.add(theme::icon(theme::TIMELINE).selected(self.motion.timeline_open)),
@@ -212,31 +260,43 @@ impl Editor {
         }
     }
 
-    fn preview_controls(&mut self, ui: &mut egui::Ui, duration: f64) {
-        let mut time = self.document.execution.session().frame().time;
+    fn preview_controls(&mut self, ui: &mut egui::Ui, status: AuthoringPreviewStatus) {
         ui.horizontal(|ui| {
             if theme::describe(ui.add(theme::icon(theme::LAYOUT)), "Return to layout", None)
                 .clicked()
             {
-                self.leave_preview();
+                self.leave_preview(ui.ctx());
                 return;
             }
-            if theme::describe(ui.add(theme::icon(theme::START)), "Preview start", None).clicked() {
-                self.seek_preview(0.0);
+            let (glyph, name) = if status.playing {
+                (theme::PAUSE, "Pause preview")
+            } else {
+                (theme::PLAY, "Play preview")
+            };
+            if theme::describe(ui.add(theme::icon(glyph)), name, None).clicked() {
+                self.toggle_preview_playback(ui.ctx(), status.playing);
             }
-            if theme::describe(ui.add(theme::icon(theme::END)), "Preview end", None).clicked() {
-                self.seek_preview(duration);
+            if ui.ctx().content_rect().width() >= 450.0 {
+                if theme::describe(ui.add(theme::icon(theme::START)), "Preview start", None)
+                    .clicked()
+                {
+                    self.seek_preview(ui.ctx(), 0.0);
+                }
+                if theme::describe(ui.add(theme::icon(theme::END)), "Preview end", None).clicked() {
+                    self.seek_preview(ui.ctx(), status.duration);
+                }
             }
+            let mut time = self.document.execution.session().frame().time;
             ui.spacing_mut().slider_width = 105.0;
             if ui
                 .add(
-                    egui::Slider::new(&mut time, 0.0..=duration)
+                    egui::Slider::new(&mut time, 0.0..=status.duration)
                         .suffix(" s")
                         .text("Preview"),
                 )
                 .changed()
             {
-                self.seek_preview(time);
+                self.seek_preview(ui.ctx(), time);
             }
         });
     }
@@ -255,10 +315,10 @@ impl Editor {
             .collapsible(false)
             .default_width(224.0)
             .show(ctx, |ui| {
-                if self.motion.duration.is_none() {
+                if !self.preview_open() {
                     let preview = ui.add(theme::icon(theme::PREVIEW));
                     if theme::describe(preview, "Preview timeline", None).clicked() {
-                        self.enter_preview();
+                        self.enter_preview(ui.ctx());
                     }
                 }
                 let Some(object) = self.selected.as_ref() else {
@@ -272,7 +332,7 @@ impl Editor {
                         return;
                     }
                 };
-                ui.add_enabled_ui(self.motion.duration.is_none(), |ui| {
+                ui.add_enabled_ui(!self.preview_open(), |ui| {
                     for track in tracks {
                         ui.push_id(egui::IdSalt::new(track.node_id()), |ui| {
                             self.track_row(ui, track)
@@ -344,5 +404,21 @@ impl Editor {
     fn update_track(&mut self, track: &DeclaredAnimation, timing: TrackTiming) {
         let result = self.document.edit_animation(track, timing, None);
         self.animation_result(result);
+    }
+}
+
+fn host_timestamp(ctx: &egui::Context) -> f64 {
+    ctx.input(|input| input.time * 1000.0)
+}
+
+fn request_preview_wake(ctx: &egui::Context, status: AuthoringPreviewStatus) {
+    match status.wake.timeline() {
+        TimelineWakeState::Continuous => ctx.request_repaint(),
+        TimelineWakeState::Deadline(time) => {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+                (time - status.time).clamp(0.0, 3600.0),
+            ));
+        }
+        TimelineWakeState::Quiescent => {}
     }
 }
