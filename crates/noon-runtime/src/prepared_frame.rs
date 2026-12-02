@@ -491,7 +491,7 @@ impl SceneInstance {
             None => Vec::new(),
         };
 
-        self.refresh_prepared_graph_dependencies(&mut rows);
+        self.refresh_prepared_graph_dependencies(&mut rows, time);
 
         Ok(PreparedFrameEvaluation {
             runtime: self.identity,

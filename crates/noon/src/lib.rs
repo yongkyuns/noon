@@ -224,9 +224,10 @@ mod spatial_composition;
 pub mod triangle_example;
 mod world_affine;
 pub use graph_authoring::{
-    DiGraph, Graph, GraphAuthoringError, GraphEdgeMobject, GraphEndpoint, GraphLayout,
-    GraphLayoutOptions, GraphMutationResult, GraphOptions, DEFAULT_GRAPH_EDGE_STROKE_WIDTH,
-    DEFAULT_GRAPH_VERTEX_RADIUS, DEFAULT_GRAPH_VERTEX_STROKE_WIDTH,
+    ConnectionKind, DiGraph, Graph, GraphAuthoringError, GraphEdgeMobject, GraphEndpoint,
+    GraphLayout, GraphLayoutOptions, GraphMutationResult, GraphOptions,
+    DEFAULT_GRAPH_EDGE_STROKE_WIDTH, DEFAULT_GRAPH_VERTEX_RADIUS,
+    DEFAULT_GRAPH_VERTEX_STROKE_WIDTH,
 };
 pub use spatial_composition::SpatialCompositionError;
 mod implicit_plotting;

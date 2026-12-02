@@ -376,6 +376,7 @@ fn materialize_semantic_projection(
             end_vertex_index,
             line_index,
             kind,
+            dependency.anchors,
         ));
         graph_incident_dependencies
             .entry(start_vertex_index)

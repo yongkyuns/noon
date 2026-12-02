@@ -973,3 +973,185 @@ fn late_graph_admission_and_topology_edits_keep_endpoint_dependencies_live() {
         .effective_semantic_object(&store.borrow(), shaft.node_id())
         .is_err());
 }
+
+#[test]
+fn an_anchored_line_follows_live_affine_edits_and_copies_its_anchors() {
+    let mut scene = Scene::new();
+    let left = scene.rectangle(2.0, 1.0).unwrap();
+    let right = scene.rectangle(2.0, 1.0).unwrap();
+    scene.set_translation(&left, -2.5, 0.5).unwrap();
+    scene.set_translation(&right, 3.0, 0.0).unwrap();
+    let before = scene.revision();
+    assert!(scene
+        .connect(&left, &left, (1.0, 0.0), (0.0, 0.0), ConnectionKind::Line)
+        .is_err());
+    assert!(scene
+        .connect(
+            &left,
+            &right,
+            (f64::NAN, 0.0),
+            (0.0, 0.0),
+            ConnectionKind::Line
+        )
+        .is_err());
+    assert_eq!(scene.revision(), before);
+    let family = scene
+        .connect(&left, &right, (1.0, 0.0), (-1.0, 0.0), ConnectionKind::Line)
+        .unwrap();
+
+    let line_for = |family: &MobjectFamily| {
+        let store = family.integration_store();
+        let line = {
+            let store = store.borrow();
+            let declaration = store
+                .semantic_graph_declaration(family.node_id())
+                .unwrap()
+                .unwrap();
+            let edge = declaration.edges().next().unwrap().1;
+            edge.line()
+        };
+        Mobject::from_node(std::rc::Rc::clone(store), line).unwrap()
+    };
+    let line = line_for(&family);
+    let copied = family.copy_family().unwrap();
+    let other_line = line_for(copied.root());
+    scene
+        .add_many(&[(&family).into(), copied.root().into()])
+        .unwrap();
+    let mut running = scene.into_execution().unwrap();
+    let initial = running.scene().effective_line_endpoints(&line).unwrap();
+    assert_eq!(initial.start, (-1.5, 0.5));
+    assert!((initial.end.0 - 2.0).abs() < 1e-6 && initial.end.1.abs() < 1e-6);
+
+    let scene = running.scene_mut();
+    scene.set_scale(&left, 1.5, 1.0).unwrap();
+    scene
+        .set_rotation(&right, std::f64::consts::FRAC_PI_2)
+        .unwrap();
+    let edited = scene.effective_line_endpoints(&line).unwrap();
+    assert!((edited.start.0 + 1.0).abs() < 1e-6);
+    assert!((edited.start.1 - 0.5).abs() < 1e-6);
+    assert!((edited.end.0 - 3.0).abs() < 1e-6);
+    assert!((edited.end.1 + 1.0).abs() < 1e-6);
+    assert_eq!(
+        scene.effective_line_endpoints(&other_line).unwrap(),
+        initial
+    );
+
+    let target = scene.target_editor(&left).unwrap();
+    scene.set_translation(&target, -2.5, 1.5).unwrap();
+    let mut live = running.live();
+    let segment = live
+        .declare_and_activate_transform_to(
+            &left,
+            &target,
+            crate::AnimationOptions::new()
+                .run_time(1.0)
+                .rate_func(crate::RateFunction::Linear),
+        )
+        .unwrap();
+    live.advance_segment_to(segment, 0.5).unwrap();
+    let halfway = running.scene().effective_line_endpoints(&line).unwrap();
+    assert!((halfway.start.0 + 1.0).abs() < 1e-6);
+    assert!((halfway.start.1 - 1.0).abs() < 1e-6);
+    assert!((halfway.end.1 + 1.0).abs() < 1e-6);
+}
+
+#[test]
+fn attached_arrow_tip_follows_rendered_anchors_through_live_edits_and_point_morphs() {
+    use noon_core::{GeometryRef, PathCommand};
+
+    let mut scene = Scene::new();
+    let start = scene.rectangle(2.0, 1.0).unwrap();
+    let end = scene.rectangle(2.0, 1.0).unwrap();
+    scene.set_translation(&start, -3.0, 0.0).unwrap();
+    scene.set_translation(&end, 3.0, 0.0).unwrap();
+    scene.add_many(&[(&start).into(), (&end).into()]).unwrap();
+    let mut running = scene.into_execution().unwrap();
+
+    let connection = running
+        .scene_mut()
+        .connect(
+            &start,
+            &end,
+            (1.0, 0.0),
+            (-1.0, 0.25),
+            ConnectionKind::Arrow,
+        )
+        .unwrap();
+    let store = std::rc::Rc::clone(running.scene().integration_store());
+    let tip = {
+        let store = store.borrow();
+        let graph = store
+            .semantic_graph_declaration(connection.node_id())
+            .unwrap()
+            .unwrap();
+        let binding = graph.edges().next().unwrap().1;
+        let noon_core::SemanticGraphEdgeDependency::Arrow { end_tip, .. } = binding.dependency()
+        else {
+            panic!("connection did not use a shared Arrow");
+        };
+        end_tip
+    };
+    running
+        .scene_mut()
+        .add_many(&[(&connection).into()])
+        .unwrap();
+    let check_tip = |running: &crate::SceneExecution, x: f32, y: f32| {
+        let store = store.borrow();
+        let observed = running
+            .session()
+            .effective_semantic_object(&store, tip)
+            .unwrap();
+        let Some(GeometryRef::VectorPath(path)) = observed.render_geometry else {
+            panic!("expected the retained Arrow tip basis");
+        };
+        let PathCommand::MoveTo { to: apex } = path.commands()[0] else {
+            panic!("Arrow tip basis must start at its apex");
+        };
+        let point = observed.render_transform.unwrap().transform_point(apex);
+        assert!(
+            (point.x - x).abs() < 1e-6 && (point.y - y).abs() < 1e-6,
+            "{point:?}"
+        );
+    };
+    check_tip(&running, 2.0, 0.25);
+
+    running.scene_mut().set_scale(&end, 0.5, 1.5).unwrap();
+    running
+        .scene_mut()
+        .set_rotation(&end, std::f64::consts::FRAC_PI_2)
+        .unwrap();
+    check_tip(&running, 2.625, -0.5);
+
+    let scene = running.scene_mut();
+    let target = scene.target_editor(&end).unwrap();
+    scene.set_scale(&target, 1.2, 1.0).unwrap();
+    scene.set_rotation(&target, 0.0).unwrap();
+    scene.set_translation(&target, 3.5, 0.0).unwrap();
+    let options = crate::AnimationOptions::new()
+        .run_time(1.0)
+        .rate_func(crate::RateFunction::Linear);
+    let mut live = running.live();
+    let segment = live
+        .declare_and_activate_composition(
+            &crate::AnimationCompositionRequest::TransformTo(
+                crate::TransformToRequest::point_correspondence(&end, &target, options),
+            ),
+            crate::AnimationOptions::new(),
+        )
+        .unwrap();
+    live.advance_segment_to(segment, 0.5).unwrap();
+    let store_ref = store.borrow();
+    let endpoint = running
+        .session()
+        .effective_semantic_object(&store_ref, end.node_id())
+        .unwrap();
+    assert!(
+        endpoint.render_transform.is_some(),
+        "this fixture must use the fixed render frame"
+    );
+    assert!((endpoint.morph - 0.5).abs() < 1e-6);
+    drop(store_ref);
+    check_tip(&running, (2.625 + 2.3) * 0.5, (-0.5 + 0.25) * 0.5);
+}

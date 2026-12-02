@@ -73,6 +73,7 @@ impl CompiledScene {
             resolve(definition.end_vertex)?,
             resolve(definition.line)?,
             kind,
+            definition.anchors,
         ))
     }
 
@@ -265,6 +266,7 @@ mod tests {
             end_vertex: ObjectId::new(end),
             line: ObjectId::new(line),
             kind: CompiledGraphDependencyKind::Line,
+            anchors: None,
         }
     }
 

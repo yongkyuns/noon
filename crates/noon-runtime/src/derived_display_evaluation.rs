@@ -545,6 +545,7 @@ mod tests {
                     to: 1.0,
                     geometry,
                     render_frame: None,
+                    anchor_bases: None,
                     source_transform: Transform2D::IDENTITY,
                 },
                 timing: TrackTiming::new(0.0, 2.0, RateFunction::Linear),
