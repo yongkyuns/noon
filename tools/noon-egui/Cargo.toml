@@ -1,0 +1,15 @@
+[package]
+name = "noon-egui-prototype"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.1"
+publish = false
+
+# Keep the experimental desktop UI outside the engine workspace and its CI.
+[workspace]
+
+[dependencies]
+eframe = { version = "=0.38.0", default-features = false, features = ["clipboard", "default_fonts", "wgpu", "x11", "wayland"] }
+noon = { path = "../../crates/noon", default-features = false }
+noon-core = { path = "../../crates/noon-core" }
+noon-render-wgpu = { path = "../../crates/noon-render-wgpu", default-features = false, features = ["native"] }
