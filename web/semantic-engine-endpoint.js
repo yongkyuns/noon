@@ -1900,7 +1900,7 @@ export async function attachSemanticEngine(
             samePublication(lastSentPublication, lastPresentedPublication) &&
             query.session === displayed.session && query.sequence === displayed.sequence &&
             Number.isSafeInteger(query.viewRevision) && query.viewRevision === lastPresentedPublication.pointerReceipt?.view_revision;
-          const feedbackTargets = prepared !== null && player !== null && matches
+          const feedbackTargets = prepared !== null && player !== null && !receiverFailed && matches
             ? JSON.parse(player.feedbackTargetsJson(context, JSON.stringify(query))) : null;
           post({ requestId: message.requestId, type: "feedback_targets", feedbackTargets });
           return;

@@ -332,6 +332,7 @@ mod tests {
         assert!((middle.bounds.unwrap().0[0] - start.bounds.unwrap().0[0] - 2.0).abs() < 1e-6);
     }
 
+    #[cfg(feature = "native-text")]
     #[test]
     fn text_diagnostics_follow_the_paused_frame_and_its_viewport() {
         let mut scene = Scene::new();
@@ -400,6 +401,7 @@ mod tests {
         assert!(back.overlapping_text.is_none());
     }
 
+    #[cfg(feature = "native-text")]
     #[test]
     fn only_an_opaque_foreground_rectangle_reports_text_coverage() {
         let mut scene = Scene::new();
