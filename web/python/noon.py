@@ -1547,6 +1547,15 @@ class Scene:
         return _membership_result(self._edit_membership("add", mobjects, key=key),
                                   leaves[0] if len(leaves) == 1 else self)
 
+    def connect(self, start, end, *, start_anchor=(0, 0), end_anchor=(0, 0), kind="line"):
+        """Create a detached VGroup whose first child is a line or arrow family.
+
+        Add the group to enroll the connection. The next two children are the
+        original endpoint objects. Each anchor uses local geometry coordinates.
+        Use ``kind="arrow"`` to place an arrow tip at the end anchor.
+        """
+        return _scene_operations()._canonical_connect(self, start, end, start_anchor, end_anchor, kind)
+
     def add_foreground_mobjects(self, *mobjects: object) -> Scene:
         if mobjects:
             return _membership_result(self._edit_membership("add_foreground", mobjects), self)

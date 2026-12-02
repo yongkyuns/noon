@@ -127,6 +127,44 @@ impl WasmGraphHandle {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 impl CanonicalAuthoringSceneContext {
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name = connect)]
+    pub fn connect(
+        &mut self,
+        start: &crate::WasmAuthoringMobjectHandle,
+        end: &crate::WasmAuthoringMobjectHandle,
+        start_x: f64,
+        start_y: f64,
+        end_x: f64,
+        end_y: f64,
+        kind: &str,
+    ) -> Result<crate::WasmAuthoringFamilyHandle, JsValue> {
+        let kind = kind.parse::<noon::ConnectionKind>().map_err(|error| {
+            js_error(crate::authoring_error::AuthoringFailure::new(
+                "invalid_input",
+                "graph.connection_kind",
+                error,
+            ))
+        })?;
+        self.inner
+            .local_authoring_scene()
+            .map_err(js_error)?
+            .connect(
+                start.semantic_mobject(),
+                end.semantic_mobject(),
+                (start_x, start_y),
+                (end_x, end_y),
+                kind,
+            )
+            .map(crate::WasmAuthoringFamilyHandle::from_semantic_family)
+            .map_err(|error| {
+                js_error(crate::authoring_error::AuthoringFailure::unclassified(
+                    "graph.connect",
+                    &error,
+                ))
+            })
+    }
+
     /// Build an opaque native Graph/DiGraph through the owning Scene.
     /// Key mapping belongs to the language facade; topology remains in Rust.
     #[wasm_bindgen(js_name = createGraph)]

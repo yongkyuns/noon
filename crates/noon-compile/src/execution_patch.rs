@@ -50,6 +50,7 @@ pub struct CompiledGraphDependencyDefinition {
     pub end_vertex: ObjectId,
     pub line: ObjectId,
     pub kind: CompiledGraphDependencyKind,
+    pub anchors: Option<[noon_core::Vec2; 2]>,
 }
 
 /// Renderer-independent mutations over the compiler-owned execution plan.

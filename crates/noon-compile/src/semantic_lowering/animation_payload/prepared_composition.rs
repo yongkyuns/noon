@@ -1329,6 +1329,7 @@ where
                             to,
                             geometry: noon_core::GeometryRef::MeshMorph(std::sync::Arc::new(pair)),
                             render_frame: None,
+                            anchor_bases: None,
                             source_transform: noon_core::Transform2D::IDENTITY,
                         };
                     } else if mesh.grid_cells().is_none()

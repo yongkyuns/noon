@@ -93,6 +93,18 @@ delivery. Playback uses bounded scratch and can fall back to sharp pictures
 for HDR or oversized views. Offline export samples scene time for more precise
 blur where moving edges uncover the background.
 
+### Attached connectors
+
+Use `scene.connect(start, end, start_anchor=(x, y), end_anchor=(x, y))`
+to connect two planar shapes at local points. The default is a line.
+Pass `kind="arrow"` to put an arrow tip at the end anchor. Add the returned group
+to enroll the connection. Its first child is the connector family, followed by
+both original shapes. A local point at half the width of a centered rectangle
+stays on that edge as the rectangle translates, scales, or rotates.
+
+Use a normal VGroup to move a card and its label together. See the
+[queue and worker example](examples/anchored_connectors.py).
+
 ### Native video objects
 
 Build the extension with `--video --audio` to import and preview local H.264

@@ -82,6 +82,27 @@ impl std::hash::Hash for SemanticGraphArrowPolicy {
     }
 }
 
+/// Two authored local points for a planar graph edge. The IEEE representation
+/// makes the value an exact, copyable binding key before renderer lowering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SemanticGraphAnchors([[u64; 2]; 2]);
+
+impl SemanticGraphAnchors {
+    pub fn new(start: (f64, f64), end: (f64, f64)) -> Self {
+        Self([start, end].map(|(x, y)| [x.to_bits(), y.to_bits()]))
+    }
+
+    pub fn points(self) -> [(f64, f64); 2] {
+        self.0.map(|[x, y]| (f64::from_bits(x), f64::from_bits(y)))
+    }
+
+    pub fn is_valid(self) -> bool {
+        self.points()
+            .into_iter()
+            .all(|(x, y)| x.is_finite() && y.is_finite())
+    }
+}
+
 /// Effective endpoint dependency carried by one Graph edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SemanticGraphEdgeDependency {
@@ -111,6 +132,7 @@ pub struct SemanticGraphEdgeBinding {
     family: SemanticNodeId,
     line: SemanticNodeId,
     dependency: SemanticGraphEdgeDependency,
+    anchors: Option<SemanticGraphAnchors>,
 }
 
 impl SemanticGraphEdgeBinding {
@@ -125,7 +147,17 @@ impl SemanticGraphEdgeBinding {
             family,
             line,
             dependency,
+            anchors: None,
         }
+    }
+
+    pub(crate) const fn with_anchors(mut self, anchors: Option<SemanticGraphAnchors>) -> Self {
+        self.anchors = anchors;
+        self
+    }
+
+    pub const fn anchors(self) -> Option<SemanticGraphAnchors> {
+        self.anchors
     }
 
     pub const fn id(self) -> GraphEdgeId {
@@ -333,6 +365,7 @@ pub struct SemanticTransactionGraphEdgeBinding {
     family: SemanticTransactionNodeRef,
     line: SemanticTransactionNodeRef,
     dependency: SemanticTransactionGraphEdgeDependency,
+    anchors: Option<SemanticGraphAnchors>,
 }
 
 impl SemanticTransactionGraphEdgeBinding {
@@ -347,6 +380,7 @@ impl SemanticTransactionGraphEdgeBinding {
             family,
             line,
             dependency: SemanticTransactionGraphEdgeDependency::Line,
+            anchors: None,
         }
     }
 
@@ -367,7 +401,42 @@ impl SemanticTransactionGraphEdgeBinding {
                 start_tip,
                 policy,
             },
+            anchors: None,
         }
+    }
+
+    /// Stage a retained graph edge under an existing or copied identity mapping.
+    pub fn map_existing(
+        binding: SemanticGraphEdgeBinding,
+        mut map: impl FnMut(SemanticNodeId) -> SemanticTransactionNodeRef,
+    ) -> Self {
+        let family = map(binding.family());
+        let line = map(binding.line());
+        let mapped = match binding.dependency() {
+            SemanticGraphEdgeDependency::Line => Self::new(binding.id(), family, line),
+            SemanticGraphEdgeDependency::Arrow {
+                end_tip,
+                start_tip,
+                policy,
+            } => Self::new_arrow(
+                binding.id(),
+                family,
+                line,
+                map(end_tip),
+                start_tip.map(map),
+                policy,
+            ),
+        };
+        mapped.with_anchors(binding.anchors())
+    }
+
+    pub const fn with_anchors(mut self, anchors: Option<SemanticGraphAnchors>) -> Self {
+        self.anchors = anchors;
+        self
+    }
+
+    pub const fn anchors(self) -> Option<SemanticGraphAnchors> {
+        self.anchors
     }
 
     pub const fn id(self) -> GraphEdgeId {
