@@ -498,9 +498,14 @@
 
         .preview-head {
           flex-wrap: wrap;
+          align-content: center;
           justify-content: flex-start;
           gap: 0.35rem;
           padding: 0.4rem 0.55rem;
+        }
+
+        .preview-head .secondary-button {
+          padding-inline: 0.3rem;
         }
 
         .actions button {
@@ -521,6 +526,12 @@
 
         .canvas-wrap {
           padding: 0.55rem;
+        }
+      }
+
+      @media (max-width: 24rem) {
+        .preview-head {
+          min-height: 5.25rem;
         }
       }
     </style>
