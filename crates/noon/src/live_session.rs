@@ -921,7 +921,7 @@ impl<'a> LiveSession<'a> {
             .map_err(Into::into)
     }
 
-    /// Atomically introduce one detached leaf and activate shared Create reveal semantics.
+    /// Reveal a mounted leaf in place or atomically introduce a detached leaf.
     pub fn declare_and_activate_create(
         &mut self,
         target: &Mobject,
@@ -2920,6 +2920,57 @@ mod tests {
         session.live().complete_segment(segment).unwrap();
         assert!(session.live().segment_state(segment).is_complete());
         assert_eq!(session.live().session.frame().objects.len(), 2);
+    }
+
+    #[test]
+    fn create_reveals_a_connected_leaf_in_place() {
+        let mut scene = Scene::new();
+        let left = scene.rectangle(1.0, 1.0).unwrap();
+        let right = scene.rectangle(1.0, 1.0).unwrap();
+        scene.set_translation(&right, 3.0, 0.0).unwrap();
+        let connection = scene
+            .connect(
+                &left,
+                &right,
+                (0.5, 0.0),
+                (-0.5, 0.0),
+                crate::ConnectionKind::Arrow,
+            )
+            .unwrap();
+        scene.add_many(&[(&connection).into()]).unwrap();
+        let mut execution = scene.into_execution().unwrap();
+        let roots = execution.scene().root_member_ids().unwrap();
+        let object = execution
+            .session()
+            .execution_object_id(left.node_id())
+            .unwrap();
+        let mut live = execution.live();
+        let segment = live
+            .declare_and_activate_create(
+                &left,
+                AnimationOptions::new()
+                    .run_time(1.0)
+                    .rate_func(RateFunction::Linear),
+            )
+            .unwrap();
+        let index = live
+            .session
+            .frame()
+            .objects
+            .iter()
+            .position(|row| row.id == object)
+            .unwrap();
+        assert_eq!(live.session.frame().reveals[index], 0.0);
+        live.advance_segment_to(segment, 0.5).unwrap();
+        assert_eq!(live.session.frame().reveals[index], 0.5);
+        live.advance_segment_to(segment, segment.end_time())
+            .unwrap();
+        live.complete_segment(segment).unwrap();
+        assert_eq!(execution.scene().root_member_ids().unwrap(), roots);
+        assert_eq!(
+            execution.session().execution_object_id(left.node_id()),
+            Some(object)
+        );
     }
 
     #[test]

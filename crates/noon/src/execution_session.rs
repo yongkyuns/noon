@@ -3365,9 +3365,18 @@ impl ExecutionSession {
                     .create_fade_animation_with_endpoint(*target, *direction, *endpoint, *options))
             }
             SemanticCompositionRequest::Create { target, options } => {
-                self.require_create_target(store, *target)?;
-                if !(reuse_compatible_admission && admitted.seen.contains(&(*target).into())) {
-                    admit(*target, admitted)?;
+                if self.reachability.is_object_reachable(*target) {
+                    self.require_reveal_safe(store, *target)?;
+                    if options.remover == Some(true) {
+                        return Err(ExecutionSessionAnimationError::InvalidComposition(
+                            "Create on a mounted leaf cannot remove it".into(),
+                        ));
+                    }
+                } else {
+                    self.require_create_target(store, *target)?;
+                    if !(reuse_compatible_admission && admitted.seen.contains(&(*target).into())) {
+                        admit(*target, admitted)?;
+                    }
                 }
                 Ok(declaration.create_create_animation(*target, *options))
             }
@@ -3640,7 +3649,7 @@ impl ExecutionSession {
         )
     }
 
-    /// Atomically introduce one detached leaf and activate its geometry reveal.
+    /// Reveal a mounted leaf or atomically introduce a detached leaf.
     pub(crate) fn declare_and_activate_create(
         &mut self,
         store: &mut SemanticStore,
@@ -3648,18 +3657,11 @@ impl ExecutionSession {
         target: SemanticNodeId,
         options: AnimationOptions,
     ) -> Result<ExecutionSegment, ExecutionSessionAnimationError> {
-        self.require_animation_declaration_context(store)?;
-        self.require_create_root(root, target)?;
-        self.require_create_target(store, target)?;
-        let mut declaration = SemanticMutationTransaction::new();
-        stage_animation_admissions(store, root, &[target.into()], &mut declaration)?;
-        let animation = declaration.create_create_animation(target, options);
-        self.declare_and_activate_prepared_animation(
+        self.declare_and_activate_composition(
             store,
-            declaration,
-            animation,
+            root,
+            &SemanticCompositionRequest::Create { target, options },
             AnimationOptions::new(),
-            Some(PreparedAnimationLifecycle::Introduce(root)),
         )
     }
 
@@ -3880,7 +3882,7 @@ impl ExecutionSession {
         false
     }
 
-    fn require_create_target(
+    fn require_reveal_safe(
         &self,
         store: &SemanticStore,
         target: SemanticNodeId,
@@ -3900,6 +3902,15 @@ impl ExecutionSession {
                 error: ExecutionSessionCreateError::ReactiveBindingsUnsupported,
             });
         }
+        Ok(())
+    }
+
+    fn require_create_target(
+        &self,
+        store: &SemanticStore,
+        target: SemanticNodeId,
+    ) -> Result<(), ExecutionSessionAnimationError> {
+        self.require_reveal_safe(store, target)?;
         let node = store
             .node(target)
             .expect("validated semantic object has a live node");
