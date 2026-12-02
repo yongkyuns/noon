@@ -9,7 +9,7 @@ use noon_compile::{
     SemanticInitialAnimationError,
 };
 use noon_core::{
-    AnimationOptions, Property, SemanticAnimationIntent, SemanticMutationTransaction,
+    AnimationOptions, Property, RateFunction, SemanticAnimationIntent, SemanticMutationTransaction,
     SemanticNodeId, SemanticObjectProperty, SemanticObjectTrackProperty, SemanticStore,
     SemanticVec3, TrackDefinition, TrackId, TrackTiming, TrackValues,
 };
@@ -228,7 +228,11 @@ pub(crate) fn supported_timing(timing: TrackTiming) -> bool {
         && !timing.reverse_rate_function
         && matches!(
             timing.easing,
-            noon_core::RateFunction::Linear | noon_core::RateFunction::Smooth
+            RateFunction::Linear
+                | RateFunction::Smooth
+                | RateFunction::EaseInSine
+                | RateFunction::EaseOutSine
+                | RateFunction::EaseInOutSine
         )
 }
 

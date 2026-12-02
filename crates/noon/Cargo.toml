@@ -41,6 +41,10 @@ required-features = ["diagnostics"]
 name = "glow_scene_playback"
 required-features = ["typst", "bundled-fonts"]
 
+[[example]]
+name = "visual_authoring"
+required-features = ["authoring-files", "native-text", "bundled-fonts"]
+
 [dependencies]
 num-bigint = { version = "=0.4.8", default-features = false }
 serde = { version = "1", features = ["derive"], optional = true }

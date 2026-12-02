@@ -352,7 +352,7 @@ impl Scene {
     pub fn to_authoring_python(&self) -> Result<String, SceneFileError> {
         let file = SceneFile::capture(self)?;
         let mut source = String::from(
-            "from noon import Circle, Color, Create, Group, Line, MathTypst, Path, Rectangle, Scene, SketchStroke, Text, Typst, VectorPath, linear, smooth\n\n\nclass Drawing(Scene):\n    def construct(self):\n",
+            "from noon import Circle, Color, Create, Group, Line, MathTypst, Path, Rectangle, Scene, SketchStroke, Text, Typst, VectorPath, rate_functions\n\n\nclass Drawing(Scene):\n    def construct(self):\n",
         );
         for (index, object) in file.objects.iter().enumerate() {
             object.write_python(index + 1, &mut source)?;
@@ -443,14 +443,10 @@ impl SceneFile {
                 };
                 actions.push(action);
             }
-            let rate = if easing == crate::RateFunction::Linear {
-                "linear"
-            } else {
-                "smooth"
-            };
+            let rate = easing.semantic_id();
             writeln!(
                 source,
-                "        self.play({}, run_time={duration}, rate_func={rate})",
+                "        self.play({}, run_time={duration}, rate_func=rate_functions.{rate})",
                 actions.join(", "),
             )
             .expect("writing to a string");
@@ -1175,7 +1171,11 @@ mod tests {
         execution.seek_authoring_preview(1.0).unwrap();
         execution
             .scene_mut()
-            .edit_planar_track(&movement, timing, Some((6.0, 2.0)))
+            .edit_planar_track(
+                &movement,
+                TrackTiming::new(0.0, 2.0, RateFunction::EaseInSine),
+                Some((6.0, 2.0)),
+            )
             .unwrap();
 
         let bytes = execution.scene().encode_authoring_file().unwrap();
@@ -1192,7 +1192,13 @@ mod tests {
         let tracks = reopened.scene().planar_tracks(&circle).unwrap();
         reopened.begin_authoring_preview(&[&tracks[0]]).unwrap();
         let saved_sample = reopened.seek_authoring_preview(1.0).unwrap().objects[0].transform;
-        assert_eq!(saved_sample.translation, Vec2::new(3.0, 1.0));
+        let fraction = RateFunction::EaseInSine.evaluate(0.5);
+        assert_eq!(saved_sample.translation, Vec2::new(6.0, 2.0) * fraction);
+        assert!(reopened
+            .scene()
+            .to_authoring_python()
+            .unwrap()
+            .contains("rate_func=rate_functions.ease_in_sine"));
     }
 
     #[cfg(all(feature = "native-text", feature = "bundled-fonts"))]
