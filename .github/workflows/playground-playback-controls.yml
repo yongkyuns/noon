@@ -55,6 +55,7 @@ on:
       - "crates/noon-web/**"
       - "web/playground-playback-controls*"
       - "web/playground-feedback*"
+      - "web/playground-scene-inspection*"
       - "scripts/playground-rectangle-feedback-smoke.mjs"
       - "web/semantic-engine-endpoint*"
       - "web/main.js"

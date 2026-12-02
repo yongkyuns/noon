@@ -233,8 +233,20 @@ try {
   await selectAt(0.9);
   await anchorLine.waitFor();
   assert.equal(await coverage.count(), 0);
-  assert.deepEqual(errors, []);
   console.log("The inspector linked the foreground cover and the hidden label, then cleared the warning after scrubbing back.");
+
+  await page.locator("#preview-fullscreen").click();
+  await page.waitForFunction(() => document.fullscreenElement === null);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const overflow = await page.locator(".preview-head").evaluate(header => {
+    const bounds = header.getBoundingClientRect();
+    return [...header.querySelectorAll("button:not([hidden])")].filter(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.left < bounds.left || rect.right > bounds.right;
+    }).map(button => button.textContent);
+  });
+  assert.deepEqual(overflow, [], "all preview actions must fit at phone width");
+  assert.deepEqual(errors, []);
 } finally {
   await browser?.close();
   await server.close();
