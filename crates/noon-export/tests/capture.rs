@@ -697,7 +697,10 @@ fn native_capture_retained_stroke_flow_and_packet_share_authored_time() {
         session.seek(time).unwrap();
         let frame = capture.capture(&mut session).unwrap();
         assert_eq!(frame.receipt.published_time, time);
-        assert_eq!(frame.rgba, samples[index], "packet and flow seek at t={time}");
+        assert_eq!(
+            frame.rgba, samples[index],
+            "packet and flow seek at t={time}"
+        );
     }
     scene_execution::borrow_uninstalled(&scene, &mut session)
         .complete_segment(segment)
