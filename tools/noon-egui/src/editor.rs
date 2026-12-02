@@ -11,8 +11,10 @@ mod grouping;
 mod label;
 pub(crate) use label::EDIT_LABEL;
 mod motion;
+mod stroke;
 use label::LabelDraft;
 use motion::Motion;
+use stroke::StrokeSamples;
 
 use crate::{
     canvas::Canvas,
@@ -31,6 +33,7 @@ const DUPLICATE: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, Key::D);
 const NUDGE_STEP: f64 = 0.1;
 const TWO_ROW_TOOLBAR_WIDTH: f32 = 368.0;
+const DEFAULT_INK: Color = Color::from_hex(0x7D7497);
 
 const PALETTE: [(&str, Color); 4] = [
     ("Iris", Color::from_hex(0x738DFF)),
@@ -43,6 +46,7 @@ const PALETTE: [(&str, Color); 4] = [
 enum Tool {
     Select,
     Draw(Shape),
+    Freehand,
     Text,
     Hand,
 }
@@ -64,7 +68,7 @@ impl Tool {
     fn cursor(self) -> egui::CursorIcon {
         match self {
             Self::Select => egui::CursorIcon::Default,
-            Self::Draw(_) | Self::Text => egui::CursorIcon::Crosshair,
+            Self::Draw(_) | Self::Freehand | Self::Text => egui::CursorIcon::Crosshair,
             Self::Hand => egui::CursorIcon::Grab,
         }
     }
@@ -76,6 +80,7 @@ enum Gesture {
         start: Vec2,
         end: Vec2,
     },
+    Freehand(StrokeSamples),
     Move {
         previous: Pos2,
     },
@@ -549,6 +554,9 @@ impl Editor {
                 self.change_tool(tool);
             }
         }
+        if plain(Key::P) {
+            self.change_tool(Tool::Freehand);
+        }
         self.selected_shortcuts(ctx);
     }
 
@@ -736,6 +744,7 @@ impl Editor {
                 self.change_tool(Tool::Draw(shape));
             }
         }
+        self.stroke_tool(ui, can_edit);
         ui.separator();
         let mut selected = None;
         let objects = match self.document.canvas_objects() {
@@ -1081,6 +1090,9 @@ impl Editor {
                         self.gesture = Some(Gesture::Draw { shape, start, end });
                     }
                 }
+                Tool::Freehand => {
+                    self.gesture = Some(Gesture::Freehand(StrokeSamples::new(origin)));
+                }
                 Tool::Select => {
                     self.select_at(origin, modifiers, true);
                     // The effective publication may change on press. Consume
@@ -1139,6 +1151,9 @@ impl Editor {
             return;
         }
         match gesture {
+            Gesture::Freehand(stroke) => {
+                self.freehand_input(stroke, &response.ctx, pointer, released)
+            }
             Gesture::Draw { shape, start, end } => {
                 let end = self.canvas.point(pointer).unwrap_or(end);
                 if released {
@@ -1333,7 +1348,9 @@ impl Editor {
         if self.preview_open() {
             return;
         }
-        if let Some(Gesture::Draw { shape, start, end }) = self.gesture {
+        if let Some(Gesture::Freehand(stroke)) = &self.gesture {
+            stroke.paint(ui);
+        } else if let Some(Gesture::Draw { shape, start, end }) = self.gesture {
             let center = (start + end) * 0.5;
             let half = shape.half_extents(start, end);
             match shape {
@@ -1362,6 +1379,7 @@ impl Editor {
         } else if let Some(hint) = match self.tool {
             Tool::Draw(Shape::Rectangle) => Some("Drag to draw a rectangle"),
             Tool::Draw(Shape::Circle) => Some("Drag diagonally to draw a circle"),
+            Tool::Freehand => Some("Drag to draw a stroke"),
             Tool::Text if self.label.is_none() => Some("Place a label on the canvas"),
             _ => None,
         }
@@ -1430,6 +1448,7 @@ fn object_kind(object: &Mobject) -> &'static str {
         Some(StoredGeometry::Rectangle { .. }) => "Rectangle",
         Some(StoredGeometry::Circle { .. }) => "Circle",
         Some(StoredGeometry::Line { .. }) => "Line",
+        Some(StoredGeometry::Resource(_)) => "Path",
         _ => "Object",
     }
 }
