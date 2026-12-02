@@ -12,7 +12,7 @@ use noon_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     fmt::Write,
 };
 
@@ -483,6 +483,12 @@ impl SceneFile {
         let mut tracks = Vec::new();
         let mut channels = BTreeSet::new();
         for (_, state) in store.animation_declarations() {
+            if state.intent().target().is_some_and(|target| {
+                !object_indices.contains_key(&target)
+                    && !attached_member(&store, scene.root(), target)
+            }) {
+                continue;
+            }
             let track = FileTrack::capture(state, &object_indices)?;
             if !channels.insert((track.object, matches!(track.action, FileAction::Reveal))) {
                 return Err(SceneFileError::Unsupported(
@@ -498,6 +504,24 @@ impl SceneFile {
             tracks,
         })
     }
+}
+
+// Edits can keep detached members for undo. Follow their parents only when a
+// declaration's target was absent from the already captured object indices.
+fn attached_member(store: &SemanticStore, root: SemanticNodeId, target: SemanticNodeId) -> bool {
+    let mut pending = vec![target];
+    let mut seen = HashSet::new();
+    while let Some(node) = pending.pop() {
+        if node == root {
+            return true;
+        }
+        if seen.insert(node) {
+            if let Some(node) = store.node(node) {
+                pending.extend_from_slice(node.parents());
+            }
+        }
+    }
+    false
 }
 
 fn capture_member(
@@ -1199,6 +1223,18 @@ mod tests {
             .to_authoring_python()
             .unwrap()
             .contains("rate_func=rate_functions.ease_in_sine"));
+
+        reopened.show_authoring_layout().unwrap();
+        let removal = reopened
+            .scene_mut()
+            .detach_root_member((&circle).into())
+            .unwrap()
+            .unwrap();
+        let empty = reopened.scene().encode_authoring_file().unwrap();
+        let empty = Scene::decode_authoring_file(&empty).unwrap();
+        assert!(empty.scene().root_member_ids().unwrap().is_empty());
+        removal.reverse(reopened.scene_mut()).unwrap();
+        assert_eq!(reopened.scene().encode_authoring_file().unwrap(), bytes);
     }
 
     #[cfg(all(feature = "native-text", feature = "bundled-fonts"))]
