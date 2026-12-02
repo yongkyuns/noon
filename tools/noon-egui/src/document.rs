@@ -9,8 +9,8 @@ use noon::{
     PlanarAnimation, Scene, SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError, Text,
 };
 use noon_core::{
-    Color, SemanticAuthoredText, SemanticNodeId, SemanticObjectRole, SemanticPaint, SemanticStore,
-    SemanticStyle, StrokeWidthMode, TrackTiming, Vec2, VectorPath,
+    Color, GeometryResource, SemanticAuthoredText, SemanticNodeId, SemanticObjectRole,
+    SemanticPaint, SemanticStore, SemanticStyle, StrokeWidthMode, TrackTiming, Vec2, VectorPath,
 };
 
 const STROKE: Color = Color::from_hex(0xA9BAFF);
@@ -85,6 +85,7 @@ impl Member {
 pub enum EditKind {
     Create(Shape),
     DrawStroke,
+    EditPath,
     AddLabel,
     EditLabel,
     Duplicate,
@@ -104,6 +105,7 @@ impl EditKind {
             Self::Create(Shape::Rectangle) => "draw rectangle",
             Self::Create(Shape::Circle) => "draw circle",
             Self::DrawStroke => "draw stroke",
+            Self::EditPath => "edit path",
             Self::AddLabel => "add label",
             Self::EditLabel => "edit label",
             Self::Duplicate => "duplicate object",
@@ -297,6 +299,31 @@ impl Document {
         let receipt = scene.place_root_member((&object).into(), None)?;
         self.record_edit(EditKind::DrawStroke, receipt);
         Ok(Some(object))
+    }
+
+    pub fn vector_path(&self, object: &Mobject) -> Option<Arc<VectorPath>> {
+        let state = object.state().ok()?;
+        let handle = state.content.geometry()?.resource_handle()?;
+        let store = self.execution.scene().integration_store().borrow();
+        let GeometryResource::VectorPath(path) = store.geometry_resources().get(handle)? else {
+            return None;
+        };
+        if path.manim_points().is_some() || path.morph_target().is_some() {
+            return None;
+        }
+        Some(path.clone())
+    }
+
+    pub fn replace_path(
+        &mut self,
+        object: &Mobject,
+        path: VectorPath,
+    ) -> Result<bool, SceneEditError> {
+        let receipt = self
+            .execution
+            .scene_mut()
+            .replace_authored_path(object, path)?;
+        Ok(self.record_edit(EditKind::EditPath, receipt))
     }
 
     pub fn drawing_object(&self, id: SemanticNodeId) -> Option<Mobject> {

@@ -742,7 +742,7 @@ async function labelsSmoke() {
   const agent = page.locator("input:focus, textarea:focus");
   const fieldValue = async (text) => {
     await page.waitForFunction((value) => Array.from(document.querySelectorAll("#sketch button")).some(
-      button => button.textContent === "Edit Label text" && button.getAttribute("aria-description") === value), text);
+      button => button.textContent === "Edit Label text" && (button.getAttribute("aria-description") ?? "") === value), text);
   };
   const command = process.platform === "darwin" ? "Meta" : "Control";
   try {
@@ -782,6 +782,8 @@ async function labelsSmoke() {
     await agent.waitFor({ state: "attached" });
     assert.equal(await field.getAttribute("aria-description"), "Café\nStep two");
     await page.keyboard.press(command + "+a");
+    await page.keyboard.press("Backspace");
+    await fieldValue("");
     await page.keyboard.insertText("Measure");
     await fieldValue("Measure");
     await page.keyboard.press(command + "+Enter");
@@ -875,6 +877,34 @@ async function freehandSmoke() {
     await control("Undo draw stroke").waitFor({ state: "detached" });
     await page.mouse.click(456, 278);
     await control("Animate").waitFor({ state: "attached" });
+
+    await activate("Edit path points");
+    await control("Finish editing path").waitFor({ state: "attached" });
+    const dragStart = async () => {
+      await page.mouse.move(380, 340);
+      await page.mouse.down();
+      await page.mouse.move(397, 315, { steps: 5 });
+      await page.screenshot();
+    };
+    await dragStart();
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    assert.equal(await control("Undo edit path").count(), 0);
+
+    await dragStart();
+    await page.mouse.up();
+    await control("Undo edit path").waitFor({ state: "attached" });
+    await activate("Finish editing path");
+    await activate("Drawing files");
+    const edited = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const [revised] = JSON.parse(await readFile(await (await edited).path())).objects;
+    assert.notDeepEqual(revised.content.path.commands[0], object.content.path.commands[0]);
+    assert.deepEqual(revised.content.path.commands.slice(1), object.content.path.commands.slice(1));
+    assert.deepEqual(revised.transform, object.transform);
+    assert.deepEqual(revised.style, object.style);
+    await activate("Undo edit path");
+    await control("Redo edit path").waitFor({ state: "attached" });
     await page.keyboard.press("ArrowRight");
     await control("Undo move object").waitFor({ state: "attached" });
   } finally {
