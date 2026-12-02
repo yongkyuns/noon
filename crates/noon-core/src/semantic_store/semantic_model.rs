@@ -346,6 +346,8 @@ pub struct SemanticStyle {
     pub stroke_cap: StrokeCap,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sketch_stroke: Option<crate::SketchStroke>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_flow: Option<crate::StrokeFlow>,
     pub object_opacity: f64,
     #[serde(default, skip_serializing_if = "crate::Emission::is_neutral")]
     pub emission: crate::Emission,
@@ -366,6 +368,7 @@ impl Default for SemanticStyle {
             stroke_join: StrokeJoin::Round,
             stroke_cap: StrokeCap::Round,
             sketch_stroke: None,
+            stroke_flow: None,
             object_opacity: 1.0,
             emission: crate::Emission::NONE,
         }
@@ -467,6 +470,7 @@ impl SemanticStyle {
             | None => true,
         };
         self.sketch_stroke.is_none_or(crate::SketchStroke::is_valid)
+            && self.stroke_flow.is_none_or(crate::StrokeFlow::is_valid)
             && paint(self.fill.as_ref())
             && paint(self.stroke.as_ref())
             && paint(self.background_stroke.as_ref())
@@ -494,6 +498,7 @@ impl SemanticStyle {
             stroke_join: style.stroke_join,
             stroke_cap: style.stroke_cap,
             sketch_stroke: style.sketch_stroke,
+            stroke_flow: style.stroke_flow,
             object_opacity: style.opacity as f64,
             emission: style.emission,
         }
@@ -519,6 +524,7 @@ impl SemanticStyle {
             stroke_join: StrokeJoin::Round,
             stroke_cap: StrokeCap::Auto,
             sketch_stroke: None,
+            stroke_flow: None,
             object_opacity: 1.0,
             emission: crate::Emission::NONE,
         }

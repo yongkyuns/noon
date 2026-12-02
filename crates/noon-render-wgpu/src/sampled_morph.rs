@@ -25,6 +25,7 @@ pub(super) fn prepare_sampled_path(
     path: &VectorPath,
     style: Style,
 ) -> Result<PreparedPathInterpolation, GeometryError> {
+    super::validate_stroke_flow_profile(path, style)?;
     let target = path
         .morph_target()
         .filter(|_| style.fill.is_some())
@@ -62,6 +63,7 @@ impl FramePreparer {
         owner: SampledMeshOwner,
         progress: f32,
     ) -> Result<(usize, bool), GeometryError> {
+        super::validate_stroke_flow_profile(path, style)?;
         // Validate before touching either cache or packed presentation state.
         if !progress.is_finite() || !(0.0..=1.0).contains(&progress) {
             return Err(GeometryError::Tessellation(
@@ -125,6 +127,7 @@ impl FramePreparer {
             stroke_cap: style.stroke_cap,
             sketch_stroke: super::sketch_stroke_key(style),
             fill_enabled: style.fill.is_some(),
+            stroke_flow: style.stroke_flow.is_some(),
             mesh,
             bounds: None,
             resident: None,

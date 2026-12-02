@@ -1,5 +1,6 @@
 """Exercise dependency setup without sudo, network, or package changes."""
 import json
+import hashlib
 import importlib.util
 import shutil
 import os
@@ -201,10 +202,15 @@ class PlaywrightDependencyInstallTests(unittest.TestCase):
                     '"main", "Dir::Etc::main", "fragment", "NoonFixture::Fragment",\n'
                     '"hostMain", "NoonFixture::Main", "bootstrap", "NoonFixture::Bootstrap"], {encoding:"utf8"});\n'
                     'const source = query.match(/^source=\x27(.*)\x27$/m)[1];\n'
+                    'const mirrors = [...fs.readFileSync(source,"utf8").matchAll(/^URIs: (mirror\\+file:\\S+)/gm)].map(([, uri]) => {\n'
+                    '  const path = require("node:url").fileURLToPath(uri.slice("mirror+".length));\n'
+                    '  return {uri, path, contents: fs.readFileSync(path,"utf8"), mode: fs.statSync(path).mode & 0o777};\n'
+                    '});\n'
                     'fs.writeFileSync(' + json.dumps(str(result_path)) + ', JSON.stringify({\n'
                     'args: process.argv.slice(2), aptConfig: process.env.APT_CONFIG, query,\n'
                     'configuration: fs.readFileSync(process.env.APT_CONFIG,"utf8"),\n'
-                    'source, sources: fs.readFileSync(source,"utf8")}));\n'
+                    'source, sources: fs.readFileSync(source,"utf8"), mirrors,\n'
+                    'directoryMode: fs.statSync(require("node:path").dirname(source)).mode & 0o777}));\n'
                     + ('setInterval(() => {}, 1000);\n' if hang else
                      'process.exit(' + str(status) + ');\n'))
             sudo = root / "sudo"
@@ -227,6 +233,9 @@ class PlaywrightDependencyInstallTests(unittest.TestCase):
             if evidence:
                 self.assertFalse(Path(evidence["aptConfig"]).exists())
                 self.assertFalse(Path(evidence["source"]).exists())
+                self.assertFalse(Path(evidence["source"]).parent.exists())
+                for mirror in evidence["mirrors"]:
+                    self.assertFalse(Path(mirror["path"]).exists())
             return result, calls, evidence
 
     def test_config_crosses_privilege_boundary_and_overrides_late_host_settings(self):
@@ -249,7 +258,13 @@ class PlaywrightDependencyInstallTests(unittest.TestCase):
             self.assertEqual(settings[key], "preserved")
         self.assertFalse(settings.get("parts"))
         self.assertFalse(settings.get("main"))
-        self.assertIn("URIs: https://archive.ubuntu.com/ubuntu/\n", evidence["sources"])
+        self.assertEqual(evidence["directoryMode"], 0o755)
+        self.assertEqual(len(evidence["mirrors"]), 1)
+        mirror = evidence["mirrors"][0]
+        self.assertEqual(mirror["mode"], 0o644)
+        self.assertEqual(mirror["contents"], "https://archive.ubuntu.com/ubuntu/\tpriority:1\n"
+                                          "https://azure.archive.ubuntu.com/ubuntu/\tpriority:2\n")
+        self.assertIn("URIs: " + mirror["uri"] + "\n", evidence["sources"])
         self.assertIn("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n", evidence["sources"])
         self.assertIn("Suites: noble noble-updates\n", evidence["sources"])
 
@@ -369,6 +384,79 @@ class OfficialUbuntuSourcesTests(unittest.TestCase):
         result = self.module.official_sources(self.source(), "arm64")
         self.assertEqual(result.count("URIs: https://ports.ubuntu.com/ubuntu-ports/"), 2)
         self.assertNotIn("https://archive.ubuntu.com", result)
+
+    def test_mirror_lists_preserve_sources_and_use_only_official_https_endpoints(self):
+        for architecture in ["amd64", "i386", "arm64", "armhf", "ppc64el", "riscv64", "s390x"]:
+            with self.subTest(architecture=architecture), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = self.source()
+                result = self.module.official_sources(source, architecture, root)
+                self.assertEqual(re.sub(r"(?m)^URIs:.*$", "URIs:", result),
+                                 re.sub(r"(?m)^URIs:.*$", "URIs:", source))
+                expected = {"archive": "https://ports.ubuntu.com/ubuntu-ports/\tpriority:1\n"}
+                if architecture in {"amd64", "i386"}:
+                    expected = {name: "https://" + host + "/ubuntu/\tpriority:1\n"
+                                "https://azure.archive.ubuntu.com/ubuntu/\tpriority:2\n"
+                                for name, host in [("archive", "archive.ubuntu.com"),
+                                                   ("security", "security.ubuntu.com")]}
+                self.assertEqual({path.name for path in root.iterdir()},
+                                 {name + ".mirrors" for name in expected})
+                for name, contents in expected.items():
+                    path = root / (name + ".mirrors")
+                    self.assertEqual(path.read_text(), contents)
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+                    self.assertIn("URIs: mirror+" + path.as_uri() + "\n", result)
+
+    def test_invalid_source_creates_no_mirror_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.assertRaises(ValueError):
+                self.module.official_sources(self.source() + "\nURIs: https://untrusted.example/ubuntu/\n",
+                                             "amd64", root)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_real_apt_prefers_primary_and_fails_over_without_ignoring_integrity(self):
+        # Exercise APT's actual mirror transport using only local files. Production
+        # endpoints are replaced only in this fixture; no trust/TLS setting changes.
+        payload = b"verified Noon dependency fixture\n"
+        digest = "SHA256:" + hashlib.sha256(payload).hexdigest()
+        for primary, fallback, success in [(payload, b"other", True), (None, payload, True),
+                                           (None, None, False), (None, b"tampered", False)]:
+            with self.subTest(primary=primary, fallback=fallback), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "ubuntu.sources"
+                source.write_text(self.module.official_sources(self.source(), "amd64", root))
+                mirrors = root / "archive.mirrors"
+                contents = mirrors.read_text()
+                for name, data, host in [("primary", primary, "archive"),
+                                         ("fallback", fallback, "azure.archive")]:
+                    mirror = root / name
+                    mirror.mkdir()
+                    if data is not None:
+                        (mirror / "payload").write_bytes(data)
+                    contents = contents.replace("https://" + host + ".ubuntu.com/ubuntu/", mirror.as_uri() + "/")
+                mirrors.write_text(contents)
+                empty = root / "empty"
+                empty.mkdir()
+                config = root / "apt.conf"
+                config.write_text('Dir::Etc::parts "' + str(empty) + '";\nDir::Etc::main "";\n'
+                                  'Dir::Etc::sourcelist "' + str(source) + '";\n'
+                                  'Dir::Etc::sourceparts "' + str(empty) + '";\n')
+                output = root / "download"
+                result = subprocess.run(["/usr/lib/apt/apt-helper", "download-file",
+                                         "mirror+" + mirrors.as_uri() + "/payload", str(output), digest],
+                                        env=dict(os.environ, APT_CONFIG=str(config)),
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0 if success else 100, result.stdout + result.stderr)
+                if success:
+                    self.assertEqual(output.read_bytes(), payload)
+                    self.assertEqual(result.stderr, "")
+                else:
+                    self.assertFalse(output.exists())
+                if primary is None and fallback == payload:
+                    self.assertIn("Ign:", result.stdout)
+                if fallback == b"tampered":
+                    self.assertIn("Hash Sum mismatch", result.stderr)
 
     def test_missing_empty_unknown_or_unsupported_sources_fail_closed(self):
         for source, architecture in [("Types: deb\n", "amd64"), ("URIs: \n", "amd64"),

@@ -12,6 +12,7 @@ import initNoonWeb, {
   WasmRadialGradient,
   WasmNoisePaint,
   WasmHatchPaint,
+  WasmStrokeFlow,
   WasmImageMapping,
   WasmImagePaintOptions,
   WasmAuthoringVectorPath,
@@ -285,6 +286,7 @@ async function initializePyodide() {
   self.noonRadialGradient = (...args) => new WasmRadialGradient(...args);
   self.noonNoisePaint = (...args) => new WasmNoisePaint(...args);
   self.noonHatchPaint = (...args) => new WasmHatchPaint(...args);
+  self.noonStrokeFlow = (...args) => new WasmStrokeFlow(...args);
   self.noonImageMapping = (...args) => new WasmImageMapping(...args);
   self.noonImagePaintOptions = WasmImagePaintOptions;
   self.noonAuthoringImageOptions = WasmImageMobjectOptions;

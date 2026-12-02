@@ -8,6 +8,8 @@ mod boolean;
 mod cairo_path;
 pub use cairo_path::{cairo_path_control_points, cairo_path_geometry, CairoPathGeometry};
 mod coordinates;
+mod dashed_outline;
+pub use dashed_outline::{dashed_outline_at_phase, DashedOutlineError};
 mod flatten;
 pub use boolean::{boolean_paths, BooleanOperation, BooleanPathError, BOOLEAN_FLATTEN_TOLERANCE};
 mod geometry_proportion;
@@ -48,7 +50,11 @@ pub use surface::{
     SurfaceCell, SurfaceCoordinates, SurfaceError, SurfaceGrid, SurfaceSample, UvSurfacePlan,
     CAIRO_SURFACE_HANDLE_SCALE, MAX_CAIRO_SURFACE_SAMPLES, MAX_SURFACE_CELLS, MAX_SURFACE_VERTICES,
 };
+mod stroke_flow;
 mod tessellation;
+pub use stroke_flow::{
+    validate_stroke_flow_geometry, StrokeFlowContour, StrokeFlowGeometry, StrokeFlowSegment,
+};
 mod vector_field;
 mod vector_field_defaults;
 

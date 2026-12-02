@@ -415,6 +415,7 @@ impl ExecutionSession {
                 &entry.completion,
                 SemanticAnimationCompletion::Fill { .. }
                     | SemanticAnimationCompletion::Stroke { .. }
+                    | SemanticAnimationCompletion::StrokeFlow { .. }
                     | SemanticAnimationCompletion::Property {
                         property: SemanticObjectProperty::ObjectOpacity
                             | SemanticObjectProperty::StrokeWidth
@@ -446,6 +447,7 @@ impl ExecutionSession {
                     style.stroke = paint.clone();
                     style.stroke_opacity = *opacity;
                 }
+                SemanticAnimationCompletion::StrokeFlow { value } => style.stroke_flow = *value,
                 SemanticAnimationCompletion::Property {
                     property: SemanticObjectProperty::ObjectOpacity,
                     value: SemanticSignalValue::Scalar(value),
@@ -596,6 +598,7 @@ impl ExecutionSession {
                 | SemanticAnimationCompletion::Visibility { .. }
                 | SemanticAnimationCompletion::Fill { .. }
                 | SemanticAnimationCompletion::Stroke { .. }
+                | SemanticAnimationCompletion::StrokeFlow { .. }
                 | SemanticAnimationCompletion::Fade { .. }
                 | SemanticAnimationCompletion::RevealLifecycle { .. }
                 | SemanticAnimationCompletion::Release => {}

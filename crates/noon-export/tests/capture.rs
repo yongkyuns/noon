@@ -451,3 +451,721 @@ fn native_capture_signal_trains_keep_rails_and_reproduce_pixels() {
         first[0]
     );
 }
+
+#[test]
+#[ignore = "requires software Vulkan; run by Native Host Smoke without DISPLAY"]
+fn native_capture_retained_stroke_flow_uses_physical_distance() {
+    use noon::integration::scene_execution;
+    use noon::{ManimGeometryOptions, StrokeFlow};
+    use noon_core::{Vec2, VectorPath};
+
+    const SIZE: u32 = 512;
+    let mut scene = Scene::new();
+    let path = VectorPath::new()
+        .move_to(Vec2::new(-2.0, -1.0))
+        .line_to(Vec2::new(0.0, -1.0))
+        .line_to(Vec2::new(0.0, 1.0));
+    let mut options = ManimGeometryOptions::path(path).unwrap();
+    options.disable_fill();
+    options.set_stroke_width_mode("scale_with_object").unwrap();
+    options.set_stroke_cap("butt").unwrap();
+    options.set_stroke_join("round").unwrap();
+    options.set_stroke_width(0.4).unwrap();
+    options.set_stroke(0.0, 0.0, 1.0, 1.0).unwrap();
+    let rail = scene.geometry(options.clone()).unwrap();
+    scene.add(&rail).unwrap();
+
+    options.set_stroke_width(0.2).unwrap();
+    options.set_stroke(1.0, 0.0, 0.0, 1.0).unwrap();
+    options.set_stroke_flow(Some(StrokeFlow::new(0.5, 0.5, -0.25).unwrap()));
+    let source = scene.geometry(options).unwrap();
+    scene.add(&source).unwrap();
+    let mut target = source.target_editor().unwrap();
+    target
+        .set_stroke_flow(Some(StrokeFlow::new(0.5, 0.5, 0.75).unwrap()))
+        .unwrap();
+
+    let mut session = scene_execution::lower(&scene).unwrap();
+    let segment = scene_execution::borrow_uninstalled(&scene, &mut session)
+        .declare_and_activate_transform_to(
+            &source,
+            &target,
+            AnimationOptions::new()
+                .run_time(1.0)
+                .rate_func(RateFunction::Linear),
+        )
+        .unwrap();
+    let mut capture = noon_export::SessionCapture::new(&session, software(SIZE, SIZE)).unwrap();
+
+    // Independent world-space probes: both straight segments have length two.
+    // Sample the centerline well inside ink or gap, away from caps and the bend.
+    // The default eight-unit camera gives 64 pixels per world unit.
+    let assert_pixels = |pixels: &[u8], time: f64| {
+        for step in 0..16 {
+            let distance = 0.125 + f64::from(step) * 0.25;
+            let (x, y) = if distance < 2.0 {
+                (-2.0 + distance, -1.0)
+            } else {
+                (0.0, -1.0 + distance - 2.0)
+            };
+            let phase = -0.25 + time;
+            let ink = (distance - phase).rem_euclid(1.0) < 0.5;
+            let expected = if ink {
+                [255, 0, 0, 255]
+            } else {
+                [0, 0, 255, 255]
+            };
+            let px = (256.0 + x * 64.0) as usize;
+            let py = (256.0 - y * 64.0) as usize;
+            let offset = (py * SIZE as usize + px) * 4;
+            assert_eq!(
+                &pixels[offset..offset + 4],
+                &expected,
+                "physical distance {distance}, signed phase {phase}, time {time}"
+            );
+        }
+    };
+
+    let mut samples = Vec::new();
+    for time in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        session.advance_segment_to(segment, time).unwrap();
+        let context = session.publication_context();
+        let frame = capture.capture(&mut session).unwrap();
+        assert_eq!(frame.receipt.published_time, time);
+        assert_pixels(frame.rgba, time);
+        let pixels = frame.rgba.to_vec();
+        proof(
+            &format!("retained-stroke-flow-{}", samples.len()),
+            &pixels,
+            SIZE as usize,
+            SIZE as usize,
+        );
+        assert_eq!(capture.capture(&mut session).unwrap().rgba, pixels);
+        assert_eq!(session.publication_context(), context);
+        samples.push(pixels);
+    }
+    assert_ne!(samples[0], samples[1], "the ink must visibly advance");
+    assert_eq!(samples[0], samples[4], "a full phase period must wrap");
+
+    for index in [2, 0, 3, 1, 4] {
+        let time = index as f64 * 0.25;
+        session.seek(time).unwrap();
+        let frame = capture.capture(&mut session).unwrap();
+        assert_eq!(frame.receipt.published_time, time);
+        assert_eq!(frame.rgba, samples[index], "retained seek at t={time}");
+    }
+    scene_execution::borrow_uninstalled(&scene, &mut session)
+        .complete_segment(segment)
+        .unwrap();
+    assert_eq!(capture.capture(&mut session).unwrap().rgba, samples[4]);
+}
+
+#[test]
+#[ignore = "requires software Vulkan; run by Native Host Smoke without DISPLAY"]
+fn native_capture_retained_stroke_flow_and_packet_share_authored_time() {
+    use noon::integration::scene_execution;
+    use noon::{
+        AnimationCompositionRequest as Animation, ManimGeometryOptions,
+        SemanticAnimationCompositionKind, StrokeFlow, TransformToRequest,
+    };
+    use noon_core::{Vec2, VectorPath};
+
+    const SIZE: u32 = 512;
+    let mut scene = Scene::new();
+    // Two equal-length segments give an independent arc-length position oracle,
+    // including the bend. The moving packet does not own or rebuild the path.
+    let path = VectorPath::new()
+        .move_to(Vec2::new(-2.0, -1.0))
+        .line_to(Vec2::new(0.0, -1.0))
+        .line_to(Vec2::new(0.0, 1.0));
+    let mut options = ManimGeometryOptions::path(path).unwrap();
+    options.disable_fill();
+    options.set_stroke_width_mode("scale_with_object").unwrap();
+    options.set_stroke_cap("butt").unwrap();
+    options.set_stroke_join("round").unwrap();
+    options.set_stroke_width(0.4).unwrap();
+    options.set_stroke(0.0, 0.0, 1.0, 1.0).unwrap();
+    let rail = scene.geometry(options.clone()).unwrap();
+    scene.add(&rail).unwrap();
+
+    options.set_stroke_width(0.2).unwrap();
+    options.set_stroke(1.0, 0.0, 0.0, 1.0).unwrap();
+    options.set_stroke_flow(Some(StrokeFlow::new(0.5, 0.5, -0.25).unwrap()));
+    let flow = scene.geometry(options).unwrap();
+    scene.add(&flow).unwrap();
+
+    let mut packet = scene.square(0.16).unwrap();
+    packet.set_fill(0.0, 1.0, 0.0, 1.0).unwrap();
+    packet.set_stroke_width(0.0).unwrap();
+    packet.set_translation(-2.0, -1.0).unwrap();
+    scene.add(&packet).unwrap();
+    let mut target = flow.target_editor().unwrap();
+    target
+        .set_stroke_flow(Some(StrokeFlow::new(0.5, 0.5, 0.75).unwrap()))
+        .unwrap();
+
+    let mut session = scene_execution::lower(&scene).unwrap();
+    let initial = session.frame().objects.clone();
+    assert_eq!(initial.len(), 3);
+    let timing = AnimationOptions::new()
+        .run_time(1.0)
+        .rate_func(RateFunction::Linear);
+    let segment = scene_execution::borrow_uninstalled(&scene, &mut session)
+        .declare_and_activate_composition(
+            &Animation::Composition {
+                kind: SemanticAnimationCompositionKind::Parallel,
+                children: vec![
+                    Animation::TransformTo(
+                        TransformToRequest::new(&flow, &target, timing).method_target(),
+                    ),
+                    Animation::MoveAlongPath {
+                        target: &packet,
+                        path: &flow,
+                        options: timing,
+                    },
+                ],
+                options: timing,
+            },
+            timing,
+        )
+        .unwrap();
+    let mut capture = noon_export::SessionCapture::new(&session, software(SIZE, SIZE)).unwrap();
+    let point_at_distance = |distance: f64| {
+        if distance < 2.0 {
+            (-2.0 + distance, -1.0)
+        } else {
+            (0.0, -1.0 + distance - 2.0)
+        }
+    };
+    let pixel = |pixels: &[u8], x: f64, y: f64| -> [u8; 4] {
+        let px = (256.0 + x * 64.0) as usize;
+        let py = (256.0 - y * 64.0) as usize;
+        let offset = (py * SIZE as usize + px) * 4;
+        pixels[offset..offset + 4].try_into().unwrap()
+    };
+
+    let mut samples = Vec::new();
+    for time in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        session.advance_segment_to(segment, time).unwrap();
+        let (x, y) = point_at_distance(time * 4.0);
+        let rows = &session.frame().objects;
+        assert_eq!(rows.len(), 3);
+        for (row, original) in rows.iter().zip(&initial) {
+            assert_eq!(row.id, original.id);
+            assert_eq!(row.geometry(), original.geometry());
+        }
+        let phase = -0.25 + time;
+        assert!((f64::from(rows[1].style.stroke_flow.unwrap().phase()) - phase).abs() < 1e-6);
+        assert!((f64::from(rows[2].transform.translation.x) - x).abs() < 1e-6);
+        assert!((f64::from(rows[2].transform.translation.y) - y).abs() < 1e-6);
+
+        let context = session.publication_context();
+        let frame = capture.capture(&mut session).unwrap();
+        assert_eq!(frame.receipt.published_time, time);
+        assert_eq!(pixel(frame.rgba, x, y), [0, 255, 0, 255]);
+        // These probes remain outside the packet at every sampled time.
+        for step in 0..16 {
+            let distance = 0.125 + f64::from(step) * 0.25;
+            let (px, py) = point_at_distance(distance);
+            let expected = if (distance - phase).rem_euclid(1.0) < 0.5 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 0, 255, 255]
+            };
+            assert_eq!(
+                pixel(frame.rgba, px, py),
+                expected,
+                "distance {distance}, time {time}"
+            );
+        }
+        let pixels = frame.rgba.to_vec();
+        proof(
+            &format!("retained-stroke-flow-packet-{}", samples.len()),
+            &pixels,
+            SIZE as usize,
+            SIZE as usize,
+        );
+        assert_eq!(capture.capture(&mut session).unwrap().rgba, pixels);
+        assert_eq!(session.publication_context(), context);
+        samples.push(pixels);
+    }
+    for pair in samples.windows(2) {
+        assert_ne!(pair[0], pair[1], "packet and flow must visibly advance");
+    }
+    for index in [4, 1, 3, 0, 2, 4] {
+        let time = index as f64 * 0.25;
+        session.seek(time).unwrap();
+        let frame = capture.capture(&mut session).unwrap();
+        assert_eq!(frame.receipt.published_time, time);
+        assert_eq!(
+            frame.rgba, samples[index],
+            "packet and flow seek at t={time}"
+        );
+    }
+    scene_execution::borrow_uninstalled(&scene, &mut session)
+        .complete_segment(segment)
+        .unwrap();
+    assert_eq!(capture.capture(&mut session).unwrap().rgba, samples[4]);
+}
+
+#[test]
+#[ignore = "requires software Vulkan; run by Native Host Smoke without DISPLAY"]
+fn native_capture_circular_dots_cross_closed_seams_without_duplicate_coverage() {
+    use noon::integration::scene_execution;
+    use noon::{ManimGeometryOptions, StrokeFlow};
+    use noon_core::{Color, SemanticPaint, Vec2, VectorPath};
+
+    const SIZE: u32 = 512;
+    const SPACING: f64 = 0.8;
+    const RADIUS: f64 = 0.1875;
+    let line = [(-3.0, 2.0), (3.0, 2.0)];
+    let large = [(-3.0, -0.5), (-0.5, -0.5), (-0.5, -2.5), (-3.0, -2.5)];
+    let small = [(1.0, -0.5), (2.5, -0.5), (2.5, -2.0), (1.0, -2.0)];
+    let contours: &[(&[(f64, f64)], bool)] = &[(&line, false), (&large, true), (&small, true)];
+    let mut path = VectorPath::new();
+    for &(points, closed) in contours {
+        path = path.move_to(Vec2::new(points[0].0 as f32, points[0].1 as f32));
+        for &(x, y) in &points[1..] {
+            path = path.line_to(Vec2::new(x as f32, y as f32));
+        }
+        if closed {
+            path = path.close();
+        }
+    }
+    let mut scene = Scene::new();
+    let mut options = ManimGeometryOptions::path(path).unwrap();
+    options.set_fill(0.0, 0.5, 0.0, 1.0).unwrap();
+    options.set_stroke_width_mode("scale_with_object").unwrap();
+    options.set_stroke_width(2.0 * RADIUS).unwrap();
+    options.set_stroke(1.0, 0.0, 0.0, 0.5).unwrap();
+    options.set_stroke_flow(Some(StrokeFlow::dots(SPACING as f32, -0.125).unwrap()));
+    let mut source = scene.geometry(options).unwrap();
+    let mut state = source.state().unwrap();
+    state.style.background_stroke = Some(SemanticPaint::Solid(Color::rgb(0.0, 0.0, 1.0)));
+    state.style.background_stroke_width = 0.55;
+    source.commit_state(state).unwrap();
+    scene.add(&source).unwrap();
+    let mut target = source.target_editor().unwrap();
+    target
+        .set_stroke_flow(Some(StrokeFlow::dots(SPACING as f32, 1.875).unwrap()))
+        .unwrap();
+    let mut session = scene_execution::lower(&scene).unwrap();
+    let segment = scene_execution::borrow_uninstalled(&scene, &mut session)
+        .declare_and_activate_transform_to(
+            &source,
+            &target,
+            AnimationOptions::new()
+                .run_time(2.0)
+                .rate_func(RateFunction::Linear),
+        )
+        .unwrap();
+    let mut capture = noon_export::SessionCapture::new(&session, software(SIZE, SIZE)).unwrap();
+
+    // Independent circle-union oracle over literal straight segments. It uses
+    // neither tessellation metadata nor the shader's longitudinal coordinates.
+    // The two closed perimeters are 9 and 6, so their fitted spacings differ.
+    let assert_pixels = |pixels: &[u8], time: f64| {
+        let phase = -0.125 + time;
+        let mut centers = Vec::new();
+        let mut origin = 0.0;
+        for &(points, closed) in contours {
+            let count = points.len() - usize::from(!closed);
+            let lengths: Vec<_> = (0..count)
+                .map(|index| {
+                    let from = points[index];
+                    let to = points[(index + 1) % points.len()];
+                    (to.0 - from.0).hypot(to.1 - from.1)
+                })
+                .collect();
+            let length: f64 = lengths.iter().sum();
+            let period = if closed {
+                length / (length / SPACING).round().max(1.0)
+            } else {
+                SPACING
+            };
+            let first = ((origin - phase) / period - 1e-9).ceil() as i32;
+            let last = ((origin + length - phase) / period + 1e-9).floor() as i32;
+            for index in first..=last {
+                let mut distance = (phase + f64::from(index) * period - origin).clamp(0.0, length);
+                if closed && distance >= length - 1e-9 {
+                    continue;
+                }
+                for (segment, &span) in lengths.iter().enumerate() {
+                    if distance <= span + 1e-9 {
+                        let from = points[segment];
+                        let to = points[(segment + 1) % points.len()];
+                        let fraction = distance / span;
+                        centers.push((
+                            from.0 + fraction * (to.0 - from.0),
+                            from.1 + fraction * (to.1 - from.1),
+                        ));
+                        break;
+                    }
+                    distance -= span;
+                }
+            }
+            origin += length;
+        }
+        let mut inside = 0;
+        let mut outside = 0;
+        for py in 0..SIZE {
+            for px in 0..SIZE {
+                let x = (f64::from(px) + 0.5 - 256.0) / 64.0;
+                let y = (256.0 - f64::from(py) - 0.5) / 64.0;
+                let distance = centers
+                    .iter()
+                    .map(|&(cx, cy)| (x - cx).hypot(y - cy))
+                    .fold(f64::INFINITY, f64::min);
+                let red = pixels[((py * SIZE + px) * 4) as usize];
+                // Omit a fixed 2.56-pixel boundary band; interior checks also
+                // detect square corners, clipped circles and doubled alpha.
+                if distance < RADIUS - 0.04 {
+                    assert!(
+                        (127..=129).contains(&red),
+                        "circle interior ({x}, {y}) at t={time}: red={red}, distance={distance}"
+                    );
+                    inside += 1;
+                } else if distance > RADIUS + 0.04 {
+                    assert!(
+                        red <= 1,
+                        "outside circle ({x}, {y}) at t={time}: red={red}, distance={distance}"
+                    );
+                    outside += 1;
+                }
+            }
+        }
+        assert!(inside > 2_000 && outside > 100_000);
+        let interior = (320 * SIZE as usize + 128) * 4;
+        assert_eq!(&pixels[interior..interior + 4], &[0, 128, 0, 255]);
+        let rail = (112 * SIZE as usize + 128) * 4;
+        assert_eq!(&pixels[rail..rail + 4], &[0, 0, 255, 255]);
+    };
+
+    // Include a center exactly on each closed seam and on an open endpoint.
+    let large_seam_time = 0.125 + 6.0_f64.rem_euclid(9.0 / 11.0);
+    let times = [0.0, 0.125, large_seam_time, 0.525, 0.75, 1.5, 2.0];
+    let mut samples = Vec::new();
+    for (index, &time) in times.iter().enumerate() {
+        session.advance_segment_to(segment, time).unwrap();
+        let context = session.publication_context();
+        let frame = capture.capture(&mut session).unwrap();
+        assert_eq!(frame.receipt.published_time, time);
+        assert_pixels(frame.rgba, time);
+        let pixels = frame.rgba.to_vec();
+        proof(
+            &format!("retained-circular-dots-{index}"),
+            &pixels,
+            SIZE as usize,
+            SIZE as usize,
+        );
+        assert_eq!(capture.capture(&mut session).unwrap().rgba, pixels);
+        assert_eq!(session.publication_context(), context);
+        if index > 0 {
+            assert_ne!(samples[index - 1], pixels);
+        }
+        samples.push(pixels);
+    }
+    for index in [2, 0, 5, 1, 4, 3, 6] {
+        session.seek(times[index]).unwrap();
+        let frame = capture.capture(&mut session).unwrap();
+        assert_eq!(frame.receipt.published_time, times[index]);
+        assert_eq!(frame.rgba, samples[index]);
+    }
+    scene_execution::borrow_uninstalled(&scene, &mut session)
+        .complete_segment(segment)
+        .unwrap();
+    assert_eq!(capture.capture(&mut session).unwrap().rgba, samples[6]);
+}
+
+#[test]
+#[ignore = "requires software Vulkan; run by Native Host Smoke without DISPLAY"]
+fn native_capture_dot_style_preserves_fill_only_create() {
+    use noon::integration::scene_execution;
+    use noon::{ManimGeometryOptions, StrokeFlow};
+    use noon_core::{Vec2, VectorPath};
+
+    let render = |flow| {
+        let mut scene = Scene::new();
+        let path = VectorPath::new()
+            .move_to(Vec2::new(-1.5, -1.0))
+            .line_to(Vec2::new(1.5, -1.0))
+            .line_to(Vec2::new(1.5, 1.0))
+            .line_to(Vec2::new(-1.5, 1.0))
+            .close();
+        let mut options = ManimGeometryOptions::path(path).unwrap();
+        options.set_stroke_width_mode("scale_with_object").unwrap();
+        options.set_stroke_width(0.2).unwrap();
+        options.disable_stroke();
+        options.set_fill(0.0, 1.0, 0.0, 1.0).unwrap();
+        options.set_stroke_flow(flow);
+        let source = scene.geometry(options).unwrap();
+        let mut session = scene_execution::lower(&scene).unwrap();
+        let segment = scene_execution::borrow_uninstalled(&scene, &mut session)
+            .declare_and_activate_create(
+                &source,
+                AnimationOptions::new()
+                    .run_time(1.0)
+                    .rate_func(RateFunction::Linear),
+            )
+            .unwrap();
+        let mut capture = noon_export::SessionCapture::new(&session, software(256, 256)).unwrap();
+        [0.15, 0.4, 0.8, 1.0].map(|time| {
+            session.advance_segment_to(segment, time).unwrap();
+            let frame = capture.capture(&mut session).unwrap();
+            assert_eq!(frame.receipt.published_time, time);
+            frame.rgba.to_vec()
+        })
+    };
+    let ordinary = render(None);
+    let dotted = render(StrokeFlow::dots(0.8, -0.2));
+    for (index, (plain, patterned)) in ordinary.iter().zip(&dotted).enumerate() {
+        let changed = plain.iter().zip(patterned).filter(|(a, b)| a != b).count();
+        assert_eq!(changed, 0, "fill-only Create sample {index}");
+        assert!(plain.as_chunks::<4>().0.iter().any(|pixel| pixel[1] > 0));
+    }
+}
+
+#[test]
+#[ignore = "requires software Vulkan; run by Native Host Smoke without DISPLAY"]
+fn native_capture_closed_dashes_use_each_contours_fitted_period() {
+    use noon::integration::scene_execution;
+    use noon::{ManimGeometryOptions, StrokeFlow};
+    use noon_core::{Color, SemanticPaint, Vec2, VectorPath};
+
+    const SIZE: u32 = 512;
+    let triangle: [(f64, f64); 3] = [(-3.0, -2.0), (0.0, -2.0), (0.0, 2.0)];
+    let square = [(1.0, -1.5), (3.0, -1.5), (3.0, 0.5), (1.0, 0.5)];
+    // Literal 3-4-5 triangle and side-two square: requested period 1.1 fits
+    // eleven and seven repeats respectively. The second starts at distance 12.
+    let contours = &[
+        (&triangle[..], 0.0, 12.0, 12.0 / 11.0),
+        (&square[..], 12.0, 8.0, 8.0 / 7.0),
+    ];
+    let mut path = VectorPath::new();
+    for &(points, _, _, _) in contours {
+        path = path.move_to(Vec2::new(points[0].0 as f32, points[0].1 as f32));
+        for &(x, y) in &points[1..] {
+            path = path.line_to(Vec2::new(x as f32, y as f32));
+        }
+        path = path.close();
+    }
+    let mut scene = Scene::new();
+    let mut options = ManimGeometryOptions::path(path).unwrap();
+    options.disable_fill();
+    options.set_stroke_width_mode("scale_with_object").unwrap();
+    options.set_stroke_join("round").unwrap();
+    options.set_stroke_cap("butt").unwrap();
+    options.set_stroke_width(0.2).unwrap();
+    options.set_stroke(1.0, 0.0, 0.0, 1.0).unwrap();
+    options.set_stroke_flow(StrokeFlow::new(0.5, 0.6, -0.2));
+    let mut source = scene.geometry(options).unwrap();
+    let mut state = source.state().unwrap();
+    state.style.background_stroke = Some(SemanticPaint::Solid(Color::rgb(0.0, 0.0, 1.0)));
+    state.style.background_stroke_width = 0.4;
+    source.commit_state(state).unwrap();
+    scene.add(&source).unwrap();
+    let mut target = source.target_editor().unwrap();
+    target
+        .set_stroke_flow(StrokeFlow::new(0.5, 0.6, 0.9))
+        .unwrap();
+    let mut session = scene_execution::lower(&scene).unwrap();
+    let segment = scene_execution::borrow_uninstalled(&scene, &mut session)
+        .declare_and_activate_transform_to(
+            &source,
+            &target,
+            AnimationOptions::new()
+                .run_time(1.0)
+                .rate_func(RateFunction::Linear),
+        )
+        .unwrap();
+    let mut capture = noon_export::SessionCapture::new(&session, software(SIZE, SIZE)).unwrap();
+    for (index, time) in [0.0, 0.2, 0.55, 1.0].into_iter().enumerate() {
+        session.advance_segment_to(segment, time).unwrap();
+        let frame = capture.capture(&mut session).unwrap();
+        assert_eq!(frame.receipt.published_time, time);
+        let phase = -0.2 + 1.1 * time;
+        let mut checked = 0;
+        for &(points, origin, length, period) in contours {
+            let dash = period * (5.0 / 11.0);
+            let away_from_edge = |distance: f64| {
+                let cycle = (origin + distance - phase).rem_euclid(period);
+                cycle.min(period - cycle) > 0.05 && (cycle - dash).abs() > 0.05
+            };
+            let assert_pixel = |x: f64, y: f64, distance: f64| {
+                let cycle = (origin + distance - phase).rem_euclid(period);
+                let px = (256.0 + 64.0 * x) as usize;
+                let py = (256.0 - 64.0 * y) as usize;
+                let offset = (py * SIZE as usize + px) * 4;
+                let expected = if cycle < dash {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 0, 255, 255]
+                };
+                assert_eq!(
+                    &frame.rgba[offset..offset + 4],
+                    &expected,
+                    "closed distance {distance}, contour origin {origin}, phase {phase}"
+                );
+            };
+            let mut distance = 0.03125;
+            while distance < length {
+                if away_from_edge(distance) {
+                    let mut remaining = distance;
+                    for segment in 0..points.len() {
+                        let from = points[segment];
+                        let to = points[(segment + 1) % points.len()];
+                        let span = (to.0 - from.0).hypot(to.1 - from.1);
+                        if remaining <= span {
+                            let x = from.0 + (to.0 - from.0) * remaining / span;
+                            let y = from.1 + (to.1 - from.1) * remaining / span;
+                            // Near an acute bend, a gap centerline can lie in
+                            // another segment's actual ink. Restrict these
+                            // scalar-mask probes to unambiguous single strips.
+                            let overlaps =
+                                (0..points.len())
+                                    .filter(|&other| other != segment)
+                                    .any(|other| {
+                                        let a = points[other];
+                                        let b = points[(other + 1) % points.len()];
+                                        let dx = b.0 - a.0;
+                                        let dy = b.1 - a.1;
+                                        let t = (((x - a.0) * dx + (y - a.1) * dy)
+                                            / (dx * dx + dy * dy))
+                                            .clamp(0.0, 1.0);
+                                        (x - a.0 - t * dx).hypot(y - a.1 - t * dy)
+                                            <= 0.1 + 2.0 / 64.0
+                                    });
+                            if overlaps {
+                                break;
+                            }
+                            assert_pixel(x, y, distance);
+                            checked += 1;
+                            break;
+                        }
+                        remaining -= span;
+                    }
+                }
+                distance += 0.0625;
+            }
+            // At the anchors themselves both incident segments share the
+            // same fitted phase. Include the actual closing seam explicitly.
+            let mut distance = 0.0;
+            for index in 0..points.len() {
+                let from = points[index];
+                let to = points[(index + 1) % points.len()];
+                if away_from_edge(distance) {
+                    assert_pixel(from.0, from.1, distance);
+                    checked += 1;
+                }
+                distance += (to.0 - from.0).hypot(to.1 - from.1);
+            }
+        }
+        assert!(checked > 100);
+        proof(
+            &format!("retained-closed-dashes-{index}"),
+            frame.rgba,
+            SIZE as usize,
+            SIZE as usize,
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires software Vulkan; run by Native Host Smoke without DISPLAY"]
+fn native_capture_large_signed_phase_matches_its_physical_remainder() {
+    use noon::integration::scene_execution;
+    use noon::{ManimGeometryOptions, StrokeFlow};
+    use noon_core::{Vec2, VectorPath};
+
+    let render = |phase| {
+        let mut scene = Scene::new();
+        // The one-unit prefix is deliberately not a multiple of the period.
+        // The closed perimeter is exactly nine, fitting twelve .75 repeats.
+        let path = VectorPath::new()
+            .move_to(Vec2::new(-3.0, 2.0))
+            .line_to(Vec2::new(-2.0, 2.0))
+            .move_to(Vec2::new(-1.25, -1.0))
+            .line_to(Vec2::new(1.25, -1.0))
+            .line_to(Vec2::new(1.25, 1.0))
+            .line_to(Vec2::new(-1.25, 1.0))
+            .close();
+        let mut options = ManimGeometryOptions::path(path).unwrap();
+        options.disable_fill();
+        options.set_stroke_width_mode("scale_with_object").unwrap();
+        options.set_stroke_width(0.25).unwrap();
+        options.set_stroke(1.0, 0.0, 0.0, 1.0).unwrap();
+        options.set_stroke_flow(StrokeFlow::dots(0.75, phase));
+        let source = scene.geometry(options).unwrap();
+        scene.add(&source).unwrap();
+        let mut session = scene_execution::lower(&scene).unwrap();
+        let mut capture = noon_export::SessionCapture::new(&session, software(256, 256)).unwrap();
+        capture.capture(&mut session).unwrap().rgba.to_vec()
+    };
+    let large = f32::from_bits(0x7f7f_fffe);
+    for phase in [large, -large, f32::MAX] {
+        let reduced = render(phase.rem_euclid(0.75));
+        let full = render(phase);
+        assert!(reduced.as_chunks::<4>().0.iter().any(|pixel| pixel[0] > 0));
+        let changed = reduced.iter().zip(&full).filter(|(a, b)| a != b).count();
+        assert_eq!(changed, 0, "finite phase {phase}");
+    }
+}
+
+#[test]
+#[ignore = "requires software Vulkan; run by Native Host Smoke without DISPLAY"]
+fn native_capture_curved_dots_match_independent_circle_centers() {
+    use noon::integration::scene_execution;
+    use noon::{ManimGeometryOptions, StrokeFlow};
+
+    const SIZE: u32 = 512;
+    const RADIUS: f64 = 1.5;
+    const DOT_RADIUS: f64 = 0.125;
+    // A 1.5-radius circle fits thirteen repeats at requested spacing .75.
+    // Use analytic angles rather than the production cubic/flattened metric.
+    // The fixed boundary exclusion also covers the .002 flattening tolerance.
+    for phase in [0.0, 0.23] {
+        let mut scene = Scene::new();
+        let mut options = ManimGeometryOptions::circle(RADIUS).unwrap();
+        options.disable_fill();
+        options.set_stroke_width_mode("scale_with_object").unwrap();
+        options.set_stroke_width(2.0 * DOT_RADIUS).unwrap();
+        options.set_stroke(1.0, 0.0, 0.0, 0.5).unwrap();
+        options.set_stroke_flow(StrokeFlow::dots(0.75, phase as f32));
+        let source = scene.geometry(options).unwrap();
+        scene.add(&source).unwrap();
+        let mut session = scene_execution::lower(&scene).unwrap();
+        let mut capture = noon_export::SessionCapture::new(&session, software(SIZE, SIZE)).unwrap();
+        let frame = capture.capture(&mut session).unwrap();
+        let centers: Vec<_> = (0..13)
+            .map(|index| {
+                let angle = phase / RADIUS + f64::from(index) * std::f64::consts::TAU / 13.0;
+                (RADIUS * angle.cos(), RADIUS * angle.sin())
+            })
+            .collect();
+        let mut inside = 0;
+        for py in 0..SIZE {
+            for px in 0..SIZE {
+                let x = (f64::from(px) + 0.5 - 256.0) / 64.0;
+                let y = (256.0 - f64::from(py) - 0.5) / 64.0;
+                let distance = centers
+                    .iter()
+                    .map(|&(cx, cy)| (x - cx).hypot(y - cy))
+                    .fold(f64::INFINITY, f64::min);
+                let red = frame.rgba[((py * SIZE + px) * 4) as usize];
+                if distance < DOT_RADIUS - 0.04 {
+                    assert!(
+                        (127..=129).contains(&red),
+                        "curved dot interior at ({x}, {y}), phase {phase}: {red}"
+                    );
+                    inside += 1;
+                } else if distance > DOT_RADIUS + 0.04 {
+                    assert!(
+                        red <= 1,
+                        "outside curved dot at ({x}, {y}), phase {phase}: {red}"
+                    );
+                }
+            }
+        }
+        assert!(inside > 500);
+    }
+}

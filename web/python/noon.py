@@ -1210,6 +1210,11 @@ class Mobject:
     def set_stroke(self, color: Color | None = None, width: float | None = None) -> Mobject:
         return _callback_operations()._canonical_set_stroke(self, color, width)
 
+    def set_stroke_flow(self, flow) -> Mobject:
+        """Set a retained StrokeFlow value, or None for a solid foreground."""
+        from _manim_semantic_handles import _set_stroke_flow
+        return _set_stroke_flow(self, flow)
+
     def set_opacity(self, opacity: float) -> Mobject:
         return _callback_operations()._canonical_set_opacity(self, opacity)
 
@@ -2088,6 +2093,7 @@ _PUBLIC_EXPORTS = {
     "NoisePaint": "_noon_paints",
     "HatchPaint": "_noon_paints",
     "SketchStroke": "_noon_paints",
+    "StrokeFlow": "_noon_paints",
     "ImagePaint": "_noon_paints",
     "ImageMapping": "_noon_paints",
     "GlowPulse": "_noon_effects",

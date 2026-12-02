@@ -222,7 +222,7 @@ pub use effect_options::{effect_color, effect_update, mask_parameters};
 
 mod paint_options;
 pub use paint_options::{
-    hatch_paint, image_mapping, linear_gradient, noise_paint, radial_gradient,
+    hatch_paint, image_mapping, linear_gradient, noise_paint, radial_gradient, stroke_flow,
 };
 
 mod plot_error;

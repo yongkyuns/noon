@@ -63,6 +63,9 @@ pub enum AuthoredPublicationError {
     FrameEpochExhausted(FrameEpoch),
     StaleEffectiveCarryForward,
     InvalidTransientGlowLifecycle,
+    StrokeFlowDriverConflict {
+        object: ObjectId,
+    },
     Evaluation(crate::EvaluationError),
     PreparedFrame(PreparedFrameCommitError),
     Compile(CompilePatchError),
@@ -117,6 +120,10 @@ impl std::fmt::Display for AuthoredPublicationError {
             ),
             Self::InvalidTransientGlowLifecycle => formatter.write_str(
                 "transient glow lifecycle requires neutral attachment enrollment or exact unadopted retirement",
+            ),
+            Self::StrokeFlowDriverConflict { object } => write!(
+                formatter,
+                "stroke flow on {object:?} conflicts with an active width or shape driver; complete the driver before editing the pattern or its width"
             ),
             Self::Evaluation(error) => error.fmt(formatter),
             Self::PreparedFrame(error) => error.fmt(formatter),
@@ -372,6 +379,7 @@ impl SceneInstance {
         }
         self.compiled
             .preflight_execution_transaction_with_resources(transaction, resource_additions)?;
+        self.preflight_stroke_flow_value_edits(transaction)?;
         self.compiled.preflight_object_appends(additional_objects)?;
         let execution_change_possible = structural_change_possible
             || final_value_writes(transaction)

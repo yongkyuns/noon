@@ -209,11 +209,11 @@ const LINE_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 10] = [
 ];
 
 const PATH_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
-    wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Uint32];
+    wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Uint32x2];
 const POLYGON_PATH_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
     0 => Float32x2,
     1 => Float32x2,
-    2 => Uint32,
+    2 => Uint32x2,
     11 => Float32x4,
     12 => Float32x4,
     13 => Float32x4
@@ -225,6 +225,7 @@ struct CompactPathVertex {
     position: [f32; 2],
     target_position: [f32; 2],
     surface: u32,
+    distance_bits: u32,
 }
 
 impl From<PathVertex> for CompactPathVertex {
@@ -233,6 +234,7 @@ impl From<PathVertex> for CompactPathVertex {
             position: vertex.position,
             target_position: vertex.target_position,
             surface: vertex.surface,
+            distance_bits: vertex.distance_bits,
         }
     }
 }
@@ -251,7 +253,7 @@ fn update_compact_path_vertices(
         }
     }
 }
-const PATH_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 9] = [
+const PATH_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 10] = [
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x2,
         offset: 0,
@@ -296,6 +298,11 @@ const PATH_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 9] = [
         format: wgpu::VertexFormat::Float32x4,
         offset: 80,
         shader_location: 14,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: 96,
+        shader_location: 15,
     },
 ];
 
@@ -2660,6 +2667,7 @@ mod tests {
                 position: [9.0, 9.0],
                 target_position: [9.0, 9.0],
                 surface: 9,
+                distance_bits: 0,
             };
             3
         ];
@@ -2668,6 +2676,7 @@ mod tests {
                 position: [value as f32, 0.0],
                 target_position: [value as f32, 1.0],
                 surface: value,
+                distance_bits: (value as f32).to_bits(),
                 polygon: [[[0.0; 2]; 2]; 3],
             })
             .collect::<Vec<_>>();
@@ -2675,6 +2684,7 @@ mod tests {
         update_compact_path_vertices(&mut compact, &source, std::slice::from_ref(&dirty_range));
         assert_eq!(compact[0].surface, 9);
         assert_eq!(compact[1].surface, 1);
+        assert_eq!(f32::from_bits(compact[1].distance_bits), 1.0);
         assert_eq!(compact[2].surface, 9);
     }
 
@@ -2868,7 +2878,7 @@ mod tests {
         assert_eq!(line_layout.attributes[9].shader_location, 10);
 
         let path_vertex_layout = path_vertex_layout();
-        assert_eq!(path_vertex_layout.array_stride, 20);
+        assert_eq!(path_vertex_layout.array_stride, 24);
         assert_eq!(path_vertex_layout.step_mode, wgpu::VertexStepMode::Vertex);
         assert_eq!(path_vertex_layout.attributes.len(), 3);
         assert_eq!(
@@ -2877,23 +2887,23 @@ mod tests {
         );
         assert_eq!(
             path_vertex_layout.attributes[2].format,
-            wgpu::VertexFormat::Uint32
+            wgpu::VertexFormat::Uint32x2
         );
         let triangle_layout = polygon_path_vertex_layout();
-        assert_eq!(triangle_layout.array_stride, 68);
+        assert_eq!(triangle_layout.array_stride, 72);
         assert_eq!(triangle_layout.attributes.len(), 6);
-        assert_eq!(triangle_layout.attributes[3].offset, 20);
-        assert_eq!(triangle_layout.attributes[5].offset, 52);
+        assert_eq!(triangle_layout.attributes[3].offset, 24);
+        assert_eq!(triangle_layout.attributes[5].offset, 56);
         assert_eq!(triangle_layout.attributes[3].shader_location, 11);
         assert_eq!(triangle_layout.attributes[5].shader_location, 13);
 
         let path_instance_layout = path_instance_layout();
-        assert_eq!(path_instance_layout.array_stride, 96);
+        assert_eq!(path_instance_layout.array_stride, 112);
         assert_eq!(
             path_instance_layout.step_mode,
             wgpu::VertexStepMode::Instance
         );
-        assert_eq!(path_instance_layout.attributes.len(), 9);
+        assert_eq!(path_instance_layout.attributes.len(), 10);
         assert_eq!(path_instance_layout.attributes[0].shader_location, 3);
         assert_eq!(path_instance_layout.attributes[6].shader_location, 9);
         assert_eq!(path_instance_layout.attributes[7].shader_location, 10);

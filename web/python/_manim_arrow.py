@@ -47,6 +47,7 @@ _ARROW_CONSTRUCTOR_OPTIONS = frozenset(
         "stroke_width_mode",
         "stroke_join",
         "stroke_cap",
+        "stroke_flow",
         "opacity",
         "z_index",
     }

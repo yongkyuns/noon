@@ -144,6 +144,20 @@ pub(super) fn validate_transform_payload_shape(
     target: &noon_core::SemanticObjectState,
     options: ResolvedAnimationOptions,
 ) -> Result<(), TransformPayloadValidationIssue> {
+    if source.style.stroke_flow.is_some() || target.style.stroke_flow.is_some() {
+        if source.content != target.content {
+            return Err(TransformPayloadValidationIssue::ContentChange);
+        }
+        super::super::validate_semantic_stroke_flow(target, store, Some(source))
+            .map_err(|_| TransformPayloadValidationIssue::StyleChange)?;
+        super::super::stroke_flow::validate_stroke_flow_width_animation(
+            source.style.stroke_flow,
+            source.style.stroke_width,
+            target.style.stroke_flow,
+            target.style.stroke_width,
+        )
+        .map_err(|_| TransformPayloadValidationIssue::StyleChange)?;
+    }
     if options.remover || options.introducer {
         return Err(TransformPayloadValidationIssue::Lifecycle {
             remover: options.remover,

@@ -3,6 +3,7 @@ use lyon_path::{
     math::point,
     AttributeStore, EndpointId, Event, IdEvent, Path,
 };
+use lyon_tessellation::geometry_builder::{FillVertexConstructor, StrokeVertexConstructor};
 use lyon_tessellation::{
     BuffersBuilder, FillOptions, FillTessellator, FillVertex, LineCap, LineJoin,
     StrokeGeometryBuilder, StrokeOptions, StrokeTessellator, StrokeVertex, VertexBuffers,
@@ -51,6 +52,9 @@ pub struct TessellatedPath {
     // Cached centerline measure used to place a procedural Create reveal head.
     // It is built only when geometry is tessellated, never per animation frame.
     reveal_points: Vec<RevealPoint>,
+    // Allocated only for an opted-in retained stroke pattern. Ordinary meshes
+    // keep their existing arrays, vertex layout and preparation work.
+    stroke_flow: Option<Box<crate::StrokeFlowGeometry>>,
 }
 
 /// Local centerline and screen-normal offsets for a retained screen-space stroke.
@@ -74,6 +78,9 @@ pub struct TessellatedScreenStroke {
 }
 
 impl TessellatedPath {
+    pub fn stroke_flow_geometry(&self) -> Option<&crate::StrokeFlowGeometry> {
+        self.stroke_flow.as_deref()
+    }
     /// Whether the retained stroke has straight centerlines and polygonal caps/joins.
     pub fn has_polygonal_stroke(&self) -> bool {
         self.polygonal_stroke
@@ -182,6 +189,40 @@ struct TessellationVertex {
     path_progress: f32,
 }
 
+struct PathVertexConstructor<'a> {
+    contours: Option<&'a mut Vec<u32>>,
+}
+
+impl FillVertexConstructor<TessellationVertex> for PathVertexConstructor<'_> {
+    fn new_vertex(&mut self, vertex: FillVertex<'_>) -> TessellationVertex {
+        if let Some(contours) = &mut self.contours {
+            contours.push(u32::MAX);
+        }
+        TessellationVertex {
+            position: vec2(vertex.position().x, vertex.position().y),
+            surface: PathSurface::Fill,
+            path_distance: 0.0,
+            path_progress: 1.0,
+        }
+    }
+}
+
+impl StrokeVertexConstructor<TessellationVertex> for PathVertexConstructor<'_> {
+    fn new_vertex(&mut self, mut vertex: StrokeVertex<'_, '_>) -> TessellationVertex {
+        let attributes = vertex.interpolated_attributes();
+        let path_progress = attributes.first().copied().unwrap_or(0.).clamp(0., 1.);
+        if let Some(contours) = &mut self.contours {
+            contours.push(attributes[1].round() as u32);
+        }
+        TessellationVertex {
+            position: vec2(vertex.position().x, vertex.position().y),
+            surface: PathSurface::Stroke,
+            path_distance: vertex.advancement(),
+            path_progress,
+        }
+    }
+}
+
 pub fn tessellate(path: &VectorPath, stroke_width: f32) -> Result<TessellatedPath, GeometryError> {
     tessellate_styled(path, stroke_width, StrokeJoin::Round, StrokeCap::Round)
 }
@@ -213,7 +254,7 @@ pub fn tessellate_styled_with_fill(
         stroke_join,
         stroke_cap,
         fill_enabled,
-        false,
+        (false, false),
     )
 }
 
@@ -249,6 +290,46 @@ pub fn tessellate_with_stroke_outline(
     stroke_cap: StrokeCap,
     fill_enabled: bool,
 ) -> Result<TessellatedPath, GeometryError> {
+    tessellate_with_stroke_outline_impl(
+        path,
+        outline,
+        (stroke_width, background_stroke_width),
+        stroke_join,
+        stroke_cap,
+        fill_enabled,
+        false,
+    )
+}
+
+/// Prepare immutable source measure and contour ownership for retained flow.
+pub fn tessellate_styled_with_stroke_flow(
+    path: &VectorPath,
+    stroke_width: f32,
+    background_stroke_width: f32,
+    stroke_join: StrokeJoin,
+    stroke_cap: StrokeCap,
+    fill_enabled: bool,
+) -> Result<TessellatedPath, GeometryError> {
+    tessellate_with_stroke_outline_impl(
+        path,
+        path,
+        (stroke_width, background_stroke_width),
+        stroke_join,
+        stroke_cap,
+        fill_enabled,
+        true,
+    )
+}
+
+fn tessellate_with_stroke_outline_impl(
+    path: &VectorPath,
+    outline: &VectorPath,
+    (stroke_width, background_stroke_width): (f32, f32),
+    stroke_join: StrokeJoin,
+    stroke_cap: StrokeCap,
+    fill_enabled: bool,
+    retain_flow: bool,
+) -> Result<TessellatedPath, GeometryError> {
     if !background_stroke_width.is_finite() || background_stroke_width < 0.0 {
         return Err(GeometryError::InvalidStrokeWidth(background_stroke_width));
     }
@@ -265,7 +346,7 @@ pub fn tessellate_with_stroke_outline(
             tessellate_styled_with_fill(path, width, stroke_join, stroke_cap, fill)
         }
     };
-    let mut foreground = if std::ptr::eq(path, outline) {
+    let mut foreground = if std::ptr::eq(path, outline) && !retain_flow {
         tessellate(stroke_width, fill_enabled)?
     } else {
         tessellate_styled_with_fill_impl(
@@ -275,7 +356,7 @@ pub fn tessellate_with_stroke_outline(
             stroke_join,
             stroke_cap,
             fill_enabled,
-            false,
+            (false, retain_flow),
         )?
     };
     if background_stroke_width == 0.0 {
@@ -292,6 +373,12 @@ pub fn tessellate_with_stroke_outline(
     let foreground_offset = u32::try_from(background.vertices.len()).map_err(|_| {
         GeometryError::Tessellation("background stroke vertex count overflow".to_owned())
     })?;
+    if let Some(flow) = &mut foreground.stroke_flow {
+        flow.vertex_contours.splice(
+            0..0,
+            std::iter::repeat_n(u32::MAX, background.vertices.len()),
+        );
+    }
     let mut vertices = background.vertices;
     vertices.append(&mut foreground.vertices);
     let mut indices = background.indices;
@@ -309,6 +396,7 @@ pub fn tessellate_with_stroke_outline(
         morphing: foreground.morphing,
         polygonal_stroke: foreground.polygonal_stroke,
         reveal_points: foreground.reveal_points,
+        stroke_flow: foreground.stroke_flow,
     })
 }
 
@@ -812,7 +900,7 @@ pub fn tessellate_styled_with_fill_preserving_morph_order(
         stroke_join,
         stroke_cap,
         fill_enabled,
-        true,
+        (true, false),
     )
 }
 
@@ -823,11 +911,19 @@ fn tessellate_styled_with_fill_impl(
     stroke_join: StrokeJoin,
     stroke_cap: StrokeCap,
     fill_enabled: bool,
-    preserve_morph_order: bool,
+    (preserve_morph_order, retain_flow): (bool, bool),
 ) -> Result<TessellatedPath, GeometryError> {
     if !stroke_width.is_finite() || stroke_width < 0.0 {
         return Err(GeometryError::InvalidStrokeWidth(stroke_width));
     }
+    let mut stroke_flow = if retain_flow {
+        Some(Box::new(crate::StrokeFlowGeometry::prepare(
+            outline,
+            stroke_width,
+        )?))
+    } else {
+        None
+    };
     if let Some(target) = path.morph_target() {
         return tessellate_morph_path(
             path,
@@ -841,7 +937,7 @@ fn tessellate_styled_with_fill_impl(
     }
     let reveal_points = build_reveal_points(outline)?;
     let fill_path = build_lyon_path(path)?;
-    let stroke_path = build_lyon_path_with_manim_progress(outline)?;
+    let stroke_path = build_lyon_path_with_progress_and_contours(outline, retain_flow)?;
     let mut buffers = VertexBuffers::new();
 
     if fill_enabled {
@@ -849,14 +945,12 @@ fn tessellate_styled_with_fill_impl(
             .tessellate_path(
                 &fill_path,
                 &FillOptions::non_zero().with_tolerance(PATH_TESSELLATION_TOLERANCE),
-                &mut BuffersBuilder::new(&mut buffers, |vertex: FillVertex<'_>| {
-                    TessellationVertex {
-                        position: vec2(vertex.position().x, vertex.position().y),
-                        surface: PathSurface::Fill,
-                        path_distance: 0.0,
-                        path_progress: 1.0,
-                    }
-                }),
+                &mut BuffersBuilder::new(
+                    &mut buffers,
+                    PathVertexConstructor {
+                        contours: stroke_flow.as_mut().map(|flow| &mut flow.vertex_contours),
+                    },
+                ),
             )
             .map_err(|error| GeometryError::Tessellation(error.to_string()))?;
     }
@@ -868,7 +962,12 @@ fn tessellate_styled_with_fill_impl(
             .with_miter_limit(STROKE_MITER_LIMIT)
             .with_line_cap(lyon_line_cap(stroke_cap))
             .with_line_join(lyon_line_join(stroke_join));
-        tessellate_stroke(&stroke_path, &options, &mut buffers)?;
+        tessellate_stroke(
+            &stroke_path,
+            &options,
+            &mut buffers,
+            stroke_flow.as_mut().map(|flow| &mut flow.vertex_contours),
+        )?;
     }
 
     let stroke_length = buffers
@@ -918,6 +1017,7 @@ fn tessellate_styled_with_fill_impl(
                 )
             }),
         reveal_points,
+        stroke_flow,
     })
 }
 
@@ -925,21 +1025,14 @@ fn tessellate_stroke(
     path: &Path,
     options: &StrokeOptions,
     buffers: &mut VertexBuffers<TessellationVertex, u32>,
+    contour_output: Option<&mut Vec<u32>>,
 ) -> Result<(), GeometryError> {
-    let mut output = BuffersBuilder::new(buffers, |mut vertex: StrokeVertex<'_, '_>| {
-        let path_progress = vertex
-            .interpolated_attributes()
-            .first()
-            .copied()
-            .unwrap_or(0.)
-            .clamp(0., 1.);
-        TessellationVertex {
-            position: vec2(vertex.position().x, vertex.position().y),
-            surface: PathSurface::Stroke,
-            path_distance: vertex.advancement(),
-            path_progress,
-        }
-    });
+    let mut output = BuffersBuilder::new(
+        buffers,
+        PathVertexConstructor {
+            contours: contour_output,
+        },
+    );
     tessellate_stroke_with_retrace_joins(path, options, &mut output)
 }
 
@@ -1381,6 +1474,7 @@ fn tessellate_morph_path(
             morphing: true,
             polygonal_stroke: false,
             reveal_points: source_reveal_points,
+            stroke_flow: None,
         });
     }
 
@@ -1567,6 +1661,7 @@ fn tessellate_morph_path(
         morphing: true,
         polygonal_stroke: false,
         reveal_points,
+        stroke_flow: None,
     })
 }
 
@@ -2037,12 +2132,22 @@ fn count_manim_curves(path: &VectorPath) -> Result<usize, GeometryError> {
 }
 
 fn build_lyon_path_with_manim_progress(path: &VectorPath) -> Result<Path, GeometryError> {
+    build_lyon_path_with_progress_and_contours(path, false)
+}
+
+fn build_lyon_path_with_progress_and_contours(
+    path: &VectorPath,
+    retain_contours: bool,
+) -> Result<Path, GeometryError> {
     let curve_count = count_manim_curves(path)?;
-    let mut builder = Path::builder_with_attributes(1);
+    let attribute_count = 1 + usize::from(retain_contours);
+    let mut builder = Path::builder_with_attributes(attribute_count);
     let mut active = false;
     let mut current = None;
     let mut contour_start = None;
     let mut curve_index = 0_usize;
+    let mut contour_index = 0_u32;
+    let mut first_contour = true;
     let progress = |index: usize| -> f32 {
         if curve_count == 0 {
             0.0
@@ -2058,7 +2163,14 @@ fn build_lyon_path_with_manim_progress(path: &VectorPath) -> Result<Path, Geomet
                 if active {
                     builder.end(false);
                 }
-                builder.begin(point(to.x, to.y), &[progress(curve_index)]);
+                if !first_contour {
+                    contour_index += 1;
+                }
+                first_contour = false;
+                builder.begin(
+                    point(to.x, to.y),
+                    &[progress(curve_index), contour_index as f32][..attribute_count],
+                );
                 active = true;
                 current = Some(to);
                 contour_start = Some(to);
@@ -2067,7 +2179,10 @@ fn build_lyon_path_with_manim_progress(path: &VectorPath) -> Result<Path, Geomet
                 require_active(active)?;
                 finite(to)?;
                 curve_index += 1;
-                builder.line_to(point(to.x, to.y), &[progress(curve_index)]);
+                builder.line_to(
+                    point(to.x, to.y),
+                    &[progress(curve_index), contour_index as f32][..attribute_count],
+                );
                 current = Some(to);
             }
             PathCommand::QuadraticTo { control, to } => {
@@ -2078,7 +2193,7 @@ fn build_lyon_path_with_manim_progress(path: &VectorPath) -> Result<Path, Geomet
                 builder.quadratic_bezier_to(
                     point(control.x, control.y),
                     point(to.x, to.y),
-                    &[progress(curve_index)],
+                    &[progress(curve_index), contour_index as f32][..attribute_count],
                 );
                 current = Some(to);
             }
@@ -2096,7 +2211,7 @@ fn build_lyon_path_with_manim_progress(path: &VectorPath) -> Result<Path, Geomet
                     point(control1.x, control1.y),
                     point(control2.x, control2.y),
                     point(to.x, to.y),
-                    &[progress(curve_index)],
+                    &[progress(curve_index), contour_index as f32][..attribute_count],
                 );
                 current = Some(to);
             }
@@ -2109,7 +2224,10 @@ fn build_lyon_path_with_manim_progress(path: &VectorPath) -> Result<Path, Geomet
                 // Manim's closing curve explicitly with the next global progress.
                 if (from.x - to.x).hypot(from.y - to.y) > f32::EPSILON {
                     curve_index += 1;
-                    builder.line_to(point(to.x, to.y), &[progress(curve_index)]);
+                    builder.line_to(
+                        point(to.x, to.y),
+                        &[progress(curve_index), contour_index as f32][..attribute_count],
+                    );
                 }
                 // The explicit closing edge already carries the final progress
                 // value. Close the contour as well so its first anchor receives

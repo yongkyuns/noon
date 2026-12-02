@@ -91,6 +91,7 @@ pub(crate) fn pack(mesh: &TessellatedPath) -> Option<(Vec<PathVertex>, Vec<u32>)
                 position: [v.position.x, v.position.y],
                 target_position: [v.target_position.x, v.target_position.y],
                 surface: pack_path_surface(v.surface, v.path_progress),
+                distance_bits: v.path_distance.to_bits(),
                 polygon: [[[0.0; 2]; 2]; 3],
             });
         }
@@ -129,6 +130,7 @@ pub(crate) fn pack(mesh: &TessellatedPath) -> Option<(Vec<PathVertex>, Vec<u32>)
                         0
                     }
                     | (u32::try_from(corner).expect("quad corner") << POLYGON_CORNER_SHIFT),
+                distance_bits: mesh.vertices[source_index as usize].path_distance.to_bits(),
                 polygon: [points[1], points[2], points[3]],
             });
         }

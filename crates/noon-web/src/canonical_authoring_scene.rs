@@ -10420,6 +10420,31 @@ mod wasm {
                 .map_err(typed_js_error)
         }
 
+        #[wasm_bindgen(js_name = setStrokeFlow)]
+        pub fn set_stroke_flow(
+            &mut self,
+            target: &crate::WasmAuthoringMobjectHandle,
+            flow: &crate::WasmStrokeFlow,
+        ) -> Result<(), JsValue> {
+            target.id_in_store(self.inner.scene.integration_store(), "stroke flow")?;
+            self.inner
+                .edit_scene(|scene| {
+                    scene.set_stroke_flow(target.semantic_mobject(), Some(flow.value))
+                })
+                .map_err(typed_js_error)
+        }
+
+        #[wasm_bindgen(js_name = clearStrokeFlow)]
+        pub fn clear_stroke_flow(
+            &mut self,
+            target: &crate::WasmAuthoringMobjectHandle,
+        ) -> Result<(), JsValue> {
+            target.id_in_store(self.inner.scene.integration_store(), "stroke flow")?;
+            self.inner
+                .edit_scene(|scene| scene.set_stroke_flow(target.semantic_mobject(), None))
+                .map_err(typed_js_error)
+        }
+
         #[wasm_bindgen(js_name = setSketchStroke)]
         #[allow(clippy::too_many_arguments)]
         pub fn set_sketch_stroke(

@@ -1434,6 +1434,7 @@ impl SceneInstance {
                         Property::Fill,
                         Property::Stroke,
                         Property::StrokeWidth,
+                        Property::StrokeFlow,
                         Property::Opacity,
                     ],
                 );
@@ -1610,6 +1611,10 @@ impl SceneInstance {
                 }
                 Property::Emission => {
                     self.frame.objects[object_index].style.emission = object.base_style.emission
+                }
+                Property::StrokeFlow => {
+                    self.frame.objects[object_index].style.stroke_flow =
+                        object.base_style.stroke_flow
                 }
                 Property::Opacity => {
                     self.frame.objects[object_index].style.opacity = object.base_style.opacity
@@ -2055,7 +2060,7 @@ fn reset_base_frame(compiled: &CompiledScene, frame: &mut FrameState, time: f64)
     frame.family_animation_plan_indices.resize(count, None);
 }
 
-const PROPERTY_ORDER: [Property; 16] = [
+const PROPERTY_ORDER: [Property; 17] = [
     Property::Presence,
     Property::ZIndex,
     Property::Transform,
@@ -2068,6 +2073,7 @@ const PROPERTY_ORDER: [Property; 16] = [
     Property::Stroke,
     Property::StrokeWidth,
     Property::Emission,
+    Property::StrokeFlow,
     Property::Opacity,
     Property::Appearance,
     Property::Reveal,
@@ -2625,6 +2631,17 @@ fn apply_group_to_row(
         // Coupled geometry tracks retain their source snapshot so an earlier
         // wait must recover it, just as affine channels recover their first `from`.
         if let Some(first) = tracks.first() {
+            if group.channel.property == Property::StrokeFlow && first.reconciled {
+                let TrackValues::StrokeFlow { from, .. } = first.values else {
+                    unreachable!("stroke flow channel has checked endpoints")
+                };
+                return apply_evaluated_value(
+                    &mut row,
+                    Property::StrokeFlow,
+                    EvaluatedValue::StrokeFlow(from),
+                    false,
+                );
+            }
             if group.channel.property == Property::Emission && first.reconciled {
                 let TrackValues::Emission { from, .. } = first.values else {
                     unreachable!("material channel has checked endpoints")
@@ -2782,6 +2799,18 @@ fn apply_group_to_row(
         Some((track, track_progress(track, time)))
     };
     let Some((track, progress)) = selected else {
+        if group.channel.property == Property::StrokeFlow {
+            if let Some(TrackValues::StrokeFlow { from, .. }) =
+                tracks.first().map(|first| &first.values)
+            {
+                return apply_evaluated_value(
+                    &mut row,
+                    Property::StrokeFlow,
+                    EvaluatedValue::StrokeFlow(*from),
+                    false,
+                );
+            }
+        }
         // A parent composition can start before its first mapped morph does.
         // Keep its source geometry just as we do before an unmapped track.
         if let Some(first) = tracks.first().filter(|track| {
@@ -2830,6 +2859,7 @@ fn apply_group_to_row(
             Property::Stroke => Some(EvaluatedValue::Color(base_style.stroke)),
             Property::StrokeWidth => Some(EvaluatedValue::Scalar(base_style.stroke_width)),
             Property::Emission => Some(EvaluatedValue::Emission(base_style.emission)),
+            Property::StrokeFlow => Some(EvaluatedValue::StrokeFlow(base_style.stroke_flow)),
             Property::Opacity => Some(EvaluatedValue::Scalar(base_style.opacity)),
             Property::Appearance | Property::Reveal => Some(EvaluatedValue::Scalar(1.0)),
             Property::Morph => Some(EvaluatedValue::Scalar(0.0)),
@@ -2975,6 +3005,11 @@ fn apply_evaluated_value(
             row.style.stroke_width = value;
             changed
         }
+        (Property::StrokeFlow, EvaluatedValue::StrokeFlow(value)) => {
+            let changed = row.style.stroke_flow != value;
+            row.style.stroke_flow = value;
+            changed
+        }
         (Property::Emission, EvaluatedValue::Emission(value)) => {
             let changed = row.style.emission != value;
             row.style.emission = value;
@@ -3020,6 +3055,7 @@ fn apply_evaluated_value(
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum EvaluatedValue {
+    StrokeFlow(Option<noon_core::StrokeFlow>),
     Emission(noon_core::Emission),
     Scalar(f32),
     Vec2(Vec2),
@@ -3583,11 +3619,24 @@ fn interpolate_style(from: Style, to: Style, progress: f32) -> Style {
         } else {
             from.sketch_stroke
         },
+        stroke_flow: interpolate_stroke_flow(from.stroke_flow, to.stroke_flow, progress),
         opacity: lerp(from.opacity, to.opacity, progress),
         emission: from
             .emission
             .interpolate(to.emission, f64::from(progress))
             .expect("finite style interpolation"),
+    }
+}
+
+fn interpolate_stroke_flow(
+    from: Option<noon_core::StrokeFlow>,
+    to: Option<noon_core::StrokeFlow>,
+    progress: f32,
+) -> Option<noon_core::StrokeFlow> {
+    match (from, to) {
+        (Some(source), Some(target)) => Some(source.interpolate(target, progress)),
+        (_, target) if progress >= 1.0 => target,
+        (source, _) => source,
     }
 }
 
@@ -3705,6 +3754,9 @@ fn interpolate_track_values_with_path_plan(
     path_plan: Option<&noon_geometry::PathProportionPlan>,
 ) -> Option<EvaluatedValue> {
     match values {
+        TrackValues::StrokeFlow { from, to } => Some(EvaluatedValue::StrokeFlow(
+            interpolate_stroke_flow(*from, *to, progress),
+        )),
         TrackValues::Emission { from, to } => Some(EvaluatedValue::Emission(
             from.interpolate(*to, f64::from(progress))
                 .expect("finite material interpolation"),
@@ -3901,6 +3953,61 @@ mod tests {
             time_map: CompositionTimeMap::identity(),
         });
         CompiledScene::compile_objects(objects, &tracks).expect("scene must compile")
+    }
+
+    #[test]
+    fn stroke_flow_phase_uses_authored_transform_time_and_survives_seeks() {
+        let object = ObjectId::new(0);
+        let geometry = GeometryRef::path(
+            VectorPath::new()
+                .move_to(Vec2::ZERO)
+                .line_to(Vec2::new(3.0, 0.0))
+                .line_to(Vec2::new(3.0, 2.0)),
+        );
+        let mut from = TransformTrackEndpoint::new(geometry.clone());
+        from.style.fill = None;
+        from.style.stroke = Some(noon_core::Color::WHITE);
+        from.style.stroke_flow = noon_core::StrokeFlow::new(0.25, 0.75, -0.5);
+        let mut to = from.clone();
+        to.style.stroke_flow = noon_core::StrokeFlow::new(0.25, 0.75, 1.5);
+        let track = TrackDefinition {
+            id: TrackId::new(0),
+            object,
+            property: Property::Transform,
+            values: TrackValues::Object {
+                from,
+                to: to.clone(),
+            },
+            timing: TrackTiming::new(0.25, 0.5, RateFunction::Linear),
+            time_map: CompositionTimeMap::identity(),
+        };
+        let compiled = CompiledScene::compile_objects(
+            vec![CompiledObject::new(
+                object,
+                geometry.clone(),
+                to.transform,
+                to.style,
+            )],
+            &[track],
+        )
+        .unwrap();
+        let mut instance = SceneInstance::new(compiled);
+        for (time, phase) in [
+            (0.0, -0.5),
+            (0.25, -0.5),
+            (0.375, 0.0),
+            (0.5, 0.5),
+            (0.75, 1.5),
+            (1.0, 1.5),
+            (0.375, 0.0),
+            (0.375, 0.0),
+        ] {
+            let frame = instance.seek(time).unwrap();
+            assert_eq!(frame.objects[0].id, object);
+            assert_eq!(frame.objects[0].geometry(), Some(&geometry));
+            assert_eq!(frame.objects[0].style.stroke_flow.unwrap().phase(), phase);
+            assert_eq!(frame.morph(0), 0.0);
+        }
     }
 
     #[test]

@@ -79,6 +79,7 @@ pub struct DynamicProperties {
     pub stroke: bool,
     pub stroke_width: bool,
     pub emission: bool,
+    pub stroke_flow: bool,
     pub opacity: bool,
     pub appearance: bool,
     pub reveal: bool,
@@ -110,6 +111,7 @@ impl DynamicProperties {
             Property::Stroke => self.stroke = true,
             Property::StrokeWidth => self.stroke_width = true,
             Property::Emission => self.emission = true,
+            Property::StrokeFlow => self.stroke_flow = true,
             Property::Opacity => self.opacity = true,
             Property::Appearance => self.appearance = true,
             Property::Reveal => self.reveal = true,
@@ -131,6 +133,7 @@ impl DynamicProperties {
             || self.stroke
             || self.stroke_width
             || self.emission
+            || self.stroke_flow
             || self.opacity
             || self.appearance
             || self.reveal
@@ -1624,6 +1627,7 @@ impl CompiledScene {
                         | Property::Stroke
                         | Property::StrokeWidth
                         | Property::Emission
+                        | Property::StrokeFlow
                         | Property::Opacity
                         | Property::Appearance
                         | Property::Reveal
@@ -3118,6 +3122,7 @@ impl CompiledScene {
                             | Property::Stroke
                             | Property::StrokeWidth
                             | Property::Emission
+                            | Property::StrokeFlow
                             | Property::Opacity
                             | Property::Appearance
                             | Property::Reveal
@@ -4050,6 +4055,7 @@ const fn property_rank(property: Property) -> u16 {
         Property::EffectSize => 22,
         Property::EffectThreshold => 23,
         Property::Emission => 24,
+        Property::StrokeFlow => 281,
         Property::EffectShader(index) => 25 + index as u16,
     }
 }
@@ -4387,6 +4393,7 @@ mod tests {
                 stroke: false,
                 stroke_width: false,
                 emission: false,
+                stroke_flow: false,
                 opacity: true,
                 appearance: false,
                 reveal: false,
@@ -4754,6 +4761,7 @@ mod tests {
                 stroke: false,
                 stroke_width: false,
                 emission: false,
+                stroke_flow: false,
                 opacity: false,
                 appearance: false,
                 reveal: true,

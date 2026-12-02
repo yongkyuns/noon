@@ -10,6 +10,9 @@ struct PaintPathOutput {
     @location(7) @interpolate(flat) polygon_d: vec2<f32>,
     @location(8) @interpolate(flat) polygon_count: u32,
     @location(9) paint: vec2<f32>,
+    @location(10) path_distance: f32,
+    @location(11) @interpolate(flat) stroke_flow: vec4<f32>,
+    @location(12) flow_local: vec2<f32>,
 };
 
 @vertex
@@ -19,6 +22,9 @@ fn vs_paint_path(input: PathVertexInput) -> PaintPathOutput {
     output.position = base.position;
     output.color = base.color;
     output.path_progress = base.path_progress;
+    output.path_distance = base.path_distance;
+    output.stroke_flow = base.stroke_flow;
+    output.flow_local = base.flow_local;
     output.reveal = base.reveal;
     output.is_stroke = base.is_stroke;
     output.polygon_a = base.polygon_a;
@@ -26,8 +32,8 @@ fn vs_paint_path(input: PathVertexInput) -> PaintPathOutput {
     output.polygon_c = base.polygon_c;
     output.polygon_d = base.polygon_d;
     output.polygon_count = base.polygon_count;
-    let stroke = (input.surface_and_progress & 1u) != 0u;
-    let background = (input.surface_and_progress & PATH_BACKGROUND_STROKE_FLAG) != 0u;
+    let stroke = (input.surface_and_progress.x & 1u) != 0u;
+    let background = (input.surface_and_progress.x & PATH_BACKGROUND_STROKE_FLAG) != 0u;
     let fill_enabled = (input.flags.x & 1u) != 0u;
     let derived_outline = base.reveal < 1.0 && fill_enabled && (input.flags.y & 1u) == 0u && !background;
     let painted = fill_enabled && !background && (!stroke || derived_outline);
@@ -42,6 +48,9 @@ fn paint_path_input(input: PaintPathOutput) -> PathVertexOutput {
     let color = paint_fill(paint_local_from_pixel(input.position.xy), vec4<f32>(1.0, 1.0, 1.0, input.paint.x));
     base.color = select(input.color, cairo_source_color(color, 1.0), input.paint.y > 0.5);
     base.path_progress = input.path_progress;
+    base.path_distance = input.path_distance;
+    base.stroke_flow = input.stroke_flow;
+    base.flow_local = input.flow_local;
     base.reveal = input.reveal;
     base.is_stroke = input.is_stroke;
     base.polygon_a = input.polygon_a;

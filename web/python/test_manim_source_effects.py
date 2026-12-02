@@ -1116,7 +1116,7 @@ class Example(Scene):
 
     def test_procedural_paint_examples_use_resource_free_rust_values(self):
         examples = Path(__file__).with_name("examples")
-        for name in ("radial_gradient.py", "noise_paint.py", "hatch_paint.py"):
+        for name in ("radial_gradient.py", "noise_paint.py", "hatch_paint.py", "stroke_flow.py"):
             with self.subTest(name=name):
                 source = examples.joinpath(name).read_text()
                 self.assertEqual(source_execution_proof(source), {"admitted": True, "reason": None})

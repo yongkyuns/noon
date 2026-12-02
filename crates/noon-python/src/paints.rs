@@ -4,6 +4,21 @@ use pyo3::prelude::*;
 use std::sync::Arc;
 
 #[pyclass(unsendable, module = "_noon_native")]
+pub struct StrokeFlow {
+    pub(crate) value: noon::StrokeFlow,
+}
+#[pymethods]
+impl StrokeFlow {
+    #[new]
+    #[pyo3(signature = (dash, interval, phase))]
+    fn new(dash: Option<f64>, interval: f64, phase: f64) -> PyResult<Self> {
+        noon::integration::stroke_flow(dash, interval, phase)
+            .map(|value| Self { value })
+            .map_err(engine_error)
+    }
+}
+
+#[pyclass(unsendable, module = "_noon_native")]
 pub struct LinearGradient {
     pub(crate) value: Arc<noon::LinearGradient>,
 }

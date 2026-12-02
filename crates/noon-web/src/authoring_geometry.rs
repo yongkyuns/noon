@@ -174,6 +174,16 @@ impl WasmManimGeometryOptions {
         self.options.set_stroke_join(join).map_err(js_error)
     }
 
+    #[wasm_bindgen(js_name = setStrokeFlow)]
+    pub fn set_stroke_flow(&mut self, flow: &crate::WasmStrokeFlow) {
+        self.options.set_stroke_flow(Some(flow.value));
+    }
+
+    #[wasm_bindgen(js_name = clearStrokeFlow)]
+    pub fn clear_stroke_flow(&mut self) {
+        self.options.set_stroke_flow(None);
+    }
+
     #[wasm_bindgen(js_name = setSketchStroke)]
     pub fn set_sketch_stroke(
         &mut self,

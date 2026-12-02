@@ -400,6 +400,12 @@ impl ManimGeometryOptions {
         Ok(())
     }
 
+    /// Set or clear a retained foreground dash pattern in local path-distance units.
+    /// This does not change the existing paint, rail, width, or geometry.
+    pub fn set_stroke_flow(&mut self, flow: Option<noon_core::StrokeFlow>) {
+        self.style.stroke_flow = flow;
+    }
+
     /// Configure the foreground stroke on this constructor without changing its shape.
     pub fn set_sketch_stroke(
         &mut self,
@@ -514,6 +520,7 @@ impl ManimGeometryOptions {
         self,
         transaction: &mut SemanticMutationTransaction,
     ) -> Result<SemanticLocalNodeToken, AuthoringError> {
+        self.validate_stroke_flow()?;
         if !self.geometry.is_finite()
             || !self.transform.translation.is_finite()
             || !self.transform.scale.is_finite()
@@ -565,6 +572,7 @@ impl ManimGeometryOptions {
     /// boundary rather than entering the store before the whole callback can
     /// commit.
     pub fn inline_state(&self) -> Result<Option<SemanticObjectState>, AuthoringError> {
+        self.validate_stroke_flow()?;
         if !self.geometry.is_finite()
             || !self.transform.translation.is_finite()
             || !self.transform.scale.is_finite()
@@ -599,6 +607,21 @@ impl ManimGeometryOptions {
         state.sheen_direction = self.sheen_direction;
         state.set_draw_enabled(self.draw_enabled);
         Ok(Some(state))
+    }
+
+    fn validate_stroke_flow(&self) -> Result<(), AuthoringError> {
+        if self.style.stroke_flow.is_some()
+            && (self.transform.translation.z != 0.0 || self.transform.scale.z != 1.0)
+        {
+            return Err(AuthoringError::Unsupported(
+                crate::UnsupportedAuthoringOperation::StrokeFlowContent,
+            ));
+        }
+        noon_compile::validate_stroke_flow_geometry_style(&self.geometry, &self.style).map_err(
+            |_| {
+                AuthoringError::Unsupported(crate::UnsupportedAuthoringOperation::StrokeFlowContent)
+            },
+        )
     }
 
     /// State-only materialization for remaining callers tracked by #1603.
@@ -718,11 +741,32 @@ impl Mobject {
         other.validate()
     }
 
+    /// Set or clear retained foreground dashes or dots on one static planar vector leaf.
+    /// Animate signed, unwrapped phase using ordinary authored transform targets;
+    /// the pattern follows local path distance and scales with the object.
+    /// Dot diameter is the local stroke width; validated instantaneous edits are supported,
+    /// but width animation and dotted flow cannot run together. Clear dots before
+    /// animating width, or apply them after that animation completes.
+    pub fn set_stroke_flow(
+        &mut self,
+        flow: Option<noon_core::StrokeFlow>,
+    ) -> Result<(), AuthoringError> {
+        let mut state = self.state()?;
+        state.style.stroke_flow = flow;
+        self.commit_state(state)
+    }
+
+    /// The currently authored pattern, not a sampled animation value.
+    pub fn stroke_flow(&self) -> Result<Option<noon_core::StrokeFlow>, AuthoringError> {
+        Ok(self.state()?.style.stroke_flow)
+    }
+
     /// Commit presentation changes atomically while retaining node-owned identity,
     /// source/painter metadata, role, bindings, and family membership.
     pub fn commit_state(&mut self, state: SemanticObjectState) -> Result<(), AuthoringError> {
         validate_content(&self.store.borrow(), state.content)?;
         let previous = self.state()?;
+        validate_stroke_flow_state(&state, &self.store.borrow(), Some(&previous))?;
         let mut transaction = SemanticMutationTransaction::new();
         stage_state_changes(&mut transaction, self.id, &previous, &state);
         transaction
@@ -1286,6 +1330,16 @@ impl Mobject {
     }
 }
 
+pub(crate) fn validate_stroke_flow_state(
+    state: &SemanticObjectState,
+    store: &SemanticStore,
+    previous: Option<&SemanticObjectState>,
+) -> Result<(), AuthoringError> {
+    noon_compile::validate_semantic_stroke_flow(state, store, previous).map_err(|_| {
+        AuthoringError::Unsupported(crate::UnsupportedAuthoringOperation::StrokeFlowContent)
+    })
+}
+
 fn line_endpoints_for_state(
     store: &SemanticStore,
     state: &SemanticObjectState,
@@ -1556,6 +1610,7 @@ fn manim_style(color: Color) -> SemanticStyle {
         // Preserve Manim's public AUTO value; Cairo resolves its untouched default to butt.
         stroke_cap: StrokeCap::Auto,
         sketch_stroke: None,
+        stroke_flow: None,
         object_opacity: 1.0,
         emission: noon_core::Emission::NONE,
     }

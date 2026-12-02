@@ -1132,6 +1132,7 @@ pub(super) fn preflight_transaction_with_resources(
                             | Property::Stroke
                             | Property::StrokeWidth
                             | Property::Emission
+                            | Property::StrokeFlow
                             | Property::Opacity
                             | Property::Appearance
                             | Property::Reveal

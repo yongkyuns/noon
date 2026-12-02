@@ -928,6 +928,14 @@ pub async fn create_direct_hatch_paint_smoke_renderer(
     WasmExecutionCanvasRenderer::create_from_live_program(canvas, program).await
 }
 
+#[wasm_bindgen(js_name = createDirectStrokeFlowSmokeRenderer)]
+pub async fn create_direct_stroke_flow_smoke_renderer(
+    canvas: OffscreenCanvas,
+) -> Result<WasmExecutionCanvasRenderer, JsValue> {
+    let program = noon::example_scenes::stroke_flow::program().map_err(js_error)?;
+    WasmExecutionCanvasRenderer::create_from_live_program(canvas, program).await
+}
+
 #[wasm_bindgen(js_name = createDirectHatchPaintProfileSmokeRenderer)]
 pub async fn create_direct_hatch_paint_profile_smoke_renderer(
     canvas: OffscreenCanvas,

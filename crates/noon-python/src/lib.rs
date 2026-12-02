@@ -145,6 +145,7 @@ fn _noon_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<paints::RadialGradient>()?;
     m.add_class::<paints::NoisePaint>()?;
     m.add_class::<paints::HatchPaint>()?;
+    m.add_class::<paints::StrokeFlow>()?;
     m.add_class::<composition::Composition>()?;
     m.add_class::<composition::DeclaredAnimation>()?;
     m.add_class::<signals::ValueTrackerHandle>()?;

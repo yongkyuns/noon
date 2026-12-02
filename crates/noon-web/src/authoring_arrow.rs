@@ -323,6 +323,18 @@ impl WasmManimArrowOptions {
             .map_err(js_error)
     }
 
+    #[wasm_bindgen(js_name = setStrokeFlow)]
+    pub fn set_stroke_flow(&mut self, flow: &crate::WasmStrokeFlow) -> Result<(), JsValue> {
+        self.arrow_options_mut()?.set_stroke_flow(Some(flow.value));
+        Ok(())
+    }
+
+    #[wasm_bindgen(js_name = clearStrokeFlow)]
+    pub fn clear_stroke_flow(&mut self) -> Result<(), JsValue> {
+        self.arrow_options_mut()?.set_stroke_flow(None);
+        Ok(())
+    }
+
     #[wasm_bindgen(js_name = setSketchStroke)]
     pub fn set_sketch_stroke(
         &mut self,

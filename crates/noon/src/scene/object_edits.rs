@@ -65,6 +65,19 @@ impl Scene {
         self.edit_object_style(object, |style| edit_stroke_width(style, width))
     }
 
+    /// Set or clear the retained foreground pattern through the Scene-owned
+    /// publication route, including when execution is installed.
+    pub fn set_stroke_flow(
+        &mut self,
+        object: &Mobject,
+        flow: Option<noon_core::StrokeFlow>,
+    ) -> Result<(), AuthoringError> {
+        self.require_object(object)?;
+        let mut state = object.state()?;
+        state.style.stroke_flow = flow;
+        self.publish_object_style(object, state.style)
+    }
+
     pub fn set_fill_rgb(
         &mut self,
         mobject: &Mobject,

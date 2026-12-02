@@ -266,6 +266,16 @@ impl ArrowOptions {
         self.0.set_stroke_join(value).map_err(engine_error)
     }
 
+    #[pyo3(name = "setStrokeFlow")]
+    fn set_stroke_flow(&mut self, flow: &crate::paints::StrokeFlow) {
+        self.0.set_stroke_flow(Some(flow.value));
+    }
+
+    #[pyo3(name = "clearStrokeFlow")]
+    fn clear_stroke_flow(&mut self) {
+        self.0.set_stroke_flow(None);
+    }
+
     #[pyo3(name = "setSketchStroke")]
     pub fn set_sketch_stroke(
         &mut self,

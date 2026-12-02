@@ -128,6 +128,7 @@ impl SceneInstance {
         // before retaining only the final value in each object/property lane.
         self.compiled
             .preflight_execution_transaction_with_resources(transaction, &resource_additions)?;
+        self.preflight_stroke_flow_value_edits(transaction)?;
         let mut writes = Vec::new();
         let mut execution_changed = !self.compiled.resources().contains_all(&resource_additions);
         for patch in final_value_writes(transaction) {
@@ -361,6 +362,7 @@ impl SceneInstance {
                             Property::Fill,
                             Property::Stroke,
                             Property::StrokeWidth,
+                            Property::StrokeFlow,
                             Property::Opacity,
                         ],
                     );
@@ -390,6 +392,67 @@ impl SceneInstance {
 }
 
 impl SceneInstance {
+    /// Local authored edits cannot introduce a pattern into a driver that was
+    /// prepared without its geometry/diameter constraints. Check the exact lanes
+    /// before semantic commit, using their final reconciliation marker rather
+    /// than replaying tracks or scanning historical samples.
+    pub(super) fn preflight_stroke_flow_value_edits(
+        &self,
+        transaction: &ExecutionMutationTransaction,
+    ) -> Result<(), AuthoredPublicationError> {
+        for patch in transaction.mutations() {
+            let ExecutionPatch::SetStyle { object, style, .. } = patch else {
+                continue;
+            };
+            let Some(index) = self.compiled.object_index(*object) else {
+                continue;
+            };
+            let pending = |property| {
+                self.compiled
+                    .channel_tracks(noon_compile::CompiledChannelKey::new(index, property))
+                    .last()
+                    .is_some_and(|track| {
+                        !track.reconciled
+                            || self.frame.time < track.timing.start_time + track.timing.duration
+                    })
+            };
+            let patterned = style.stroke_flow.is_some();
+            let dotted = style
+                .stroke_flow
+                .is_some_and(noon_core::StrokeFlow::is_dotted);
+            let width_changed = style.stroke_width
+                != self.compiled.objects()[index as usize]
+                    .base_style
+                    .stroke_width;
+            let dotted_driver = pending(Property::StrokeFlow)
+                && (self.frame.objects[index as usize]
+                    .style
+                    .stroke_flow
+                    .is_some_and(noon_core::StrokeFlow::is_dotted)
+                    || self
+                        .compiled
+                        .channel_tracks(noon_compile::CompiledChannelKey::new(
+                            index,
+                            Property::StrokeFlow,
+                        ))
+                        .last()
+                        .is_some_and(|track| match track.values {
+                            noon_core::TrackValues::StrokeFlow { from, to } => {
+                                from.is_some_and(noon_core::StrokeFlow::is_dotted)
+                                    || to.is_some_and(noon_core::StrokeFlow::is_dotted)
+                            }
+                            _ => false,
+                        }));
+            if (patterned && (pending(Property::Transform) || pending(Property::Morph)))
+                || (dotted && pending(Property::StrokeWidth))
+                || (width_changed && dotted_driver)
+            {
+                return Err(AuthoredPublicationError::StrokeFlowDriverConflict { object: *object });
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn prepare_effective_effect_values(
         &self,
         object_index: usize,

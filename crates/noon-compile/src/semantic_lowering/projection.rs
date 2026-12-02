@@ -590,6 +590,10 @@ pub enum SemanticLoweringError {
         node: SemanticNodeId,
         field: SemanticExecutionField,
     },
+    UnsupportedStrokeFlow {
+        node: SemanticNodeId,
+        reason: &'static str,
+    },
     Store(SemanticStoreError),
     SceneOperation(noon_core::SemanticSceneOperationError),
     /// A visible object leaf came from a migration-only legacy/state-less path
@@ -663,6 +667,9 @@ impl std::fmt::Display for SemanticLoweringError {
                 formatter,
                 "semantic object {}:{} has unsupported {field}; linear paint requires a finite planar geometry fill with at most 16 GPU-representable stops",
                 node.slot(), node.generation(),
+            ),
+            Self::UnsupportedStrokeFlow { node, reason } => write!(
+                formatter, "semantic object {}:{}: {reason}", node.slot(), node.generation(),
             ),
             Self::Store(error) => error.fmt(formatter),
             Self::SceneOperation(error) => error.fmt(formatter),
@@ -1092,6 +1099,12 @@ pub(super) fn lower_object_state(
     state: &SemanticObjectState,
     store: &SemanticStore,
 ) -> Result<LoweredObjectState, SemanticLoweringError> {
+    super::validate_semantic_stroke_flow(state, store, None).map_err(|reason| {
+        SemanticLoweringError::UnsupportedStrokeFlow {
+            node: semantic_id,
+            reason,
+        }
+    })?;
     let mesh = mesh_content(state, store);
     let mesh_content = mesh.is_some();
     if !state.world_path_style_is_supported(store.geometry_resources()) {
@@ -1369,6 +1382,7 @@ pub(crate) fn lower_semantic_style_value(
         stroke_join: state.style.stroke_join,
         stroke_cap: state.style.stroke_cap,
         sketch_stroke: state.style.sketch_stroke,
+        stroke_flow: state.style.stroke_flow,
         opacity,
         emission: state.style.emission,
     })

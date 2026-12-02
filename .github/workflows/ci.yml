@@ -112,6 +112,7 @@ on:
       - "scripts/noise-paint-reference.mjs"
       - "scripts/noise-paint-reference.test.mjs"
       - "scripts/hatch-paint-*.mjs"
+      - "scripts/stroke-flow-qualification.mjs"
       - "crates/noon-core/src/object_state/hatch_paint*"
       - "crates/noon-core/src/object_state/hatch_paint/**"
       - "crates/noon-render-wgpu/src/paint*.wgsl"
@@ -699,6 +700,8 @@ jobs:
           NOON_SPATIAL_SURFACE_BACKEND: webgpu
           NOON_SPATIAL_SURFACE_ARTIFACTS: browser-smoke-artifacts/webgpu/spatial-surface-light
         run: node scripts/spatial-surface-light-qualification.mjs
+      - name: Qualify retained stroke flow through Rust and Python
+        run: node scripts/stroke-flow-qualification.mjs
       - name: Qualify shared camera and surface-cell capability cases
         env:
           NOON_CAMERA_ARTIFACTS: browser-smoke-artifacts/webgpu/special-camera
@@ -802,5 +805,6 @@ jobs:
             browser-smoke-artifacts/effect-resource-recovery
             browser-smoke-artifacts/dissolve
             browser-smoke-artifacts/noise-dissolve
+            browser-smoke-artifacts/stroke-flow
           if-no-files-found: warn
           retention-days: 3

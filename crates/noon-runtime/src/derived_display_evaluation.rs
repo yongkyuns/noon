@@ -314,6 +314,7 @@ fn apply_derived_track(
         | Property::Fill
         | Property::Stroke
         | Property::StrokeWidth
+        | Property::StrokeFlow
         | Property::Opacity
         | Property::Appearance
         | Property::Reveal => {

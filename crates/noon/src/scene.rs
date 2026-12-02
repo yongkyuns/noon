@@ -128,6 +128,21 @@ pub(crate) fn publish_geometry_options(
     })
 }
 
+fn apply_cold_semantic_transaction(
+    store: &mut SemanticStore,
+    transaction: SemanticMutationTransaction,
+) -> Result<SemanticMutationTransactionResult, AuthoringError> {
+    let prepared = transaction.prepare(store)?;
+    for (node, state) in prepared.object_updates() {
+        crate::semantic_mobject::validate_stroke_flow_state(
+            &state,
+            prepared.store(),
+            prepared.store().semantic_object_state_checked(node).ok(),
+        )?;
+    }
+    Ok(prepared.commit())
+}
+
 pub(crate) fn click_indicate_declaration(
     indication: crate::IndicateOptions,
     options: AnimationOptions,
@@ -427,9 +442,7 @@ impl Scene {
             return Self::publish_running_transaction(store, root, execution, transaction)
                 .map_err(AuthoringError::from);
         }
-        transaction
-            .apply(&mut self.store.borrow_mut())
-            .map_err(AuthoringError::from)
+        apply_cold_semantic_transaction(&mut self.store.borrow_mut(), transaction)
     }
 
     pub(crate) fn require_resource_admission(&self) -> Result<(), AuthoringError> {
@@ -466,7 +479,7 @@ impl Scene {
                 Some(execution) => execution
                     .apply_semantic_transaction_at_root(store, root, transaction)
                     .map_err(AuthoringError::from),
-                None => transaction.apply(store).map_err(AuthoringError::from),
+                None => apply_cold_semantic_transaction(store, transaction),
             };
         operation(&mut store, &mut publish)
     }

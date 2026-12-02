@@ -2910,6 +2910,24 @@ impl Context {
         self.edit_scene(|scene| scene.set_family_own_stroke_cap(&source.family, cap))
     }
 
+    #[pyo3(name = "setStrokeFlow")]
+    fn set_stroke_flow(
+        &mut self,
+        target: &MobjectHandle,
+        flow: &crate::paints::StrokeFlow,
+    ) -> PyResult<()> {
+        self.available()?;
+        self.same_store(target)?;
+        self.edit_scene(|scene| scene.set_stroke_flow(&target.handle, Some(flow.value)))
+    }
+
+    #[pyo3(name = "clearStrokeFlow")]
+    fn clear_stroke_flow(&mut self, target: &MobjectHandle) -> PyResult<()> {
+        self.available()?;
+        self.same_store(target)?;
+        self.edit_scene(|scene| scene.set_stroke_flow(&target.handle, None))
+    }
+
     #[pyo3(name = "setSketchStroke", signature = (target, roughness, seed, width, opacity, red, green, blue, alpha))]
     #[allow(clippy::too_many_arguments)]
     fn set_sketch_stroke(
