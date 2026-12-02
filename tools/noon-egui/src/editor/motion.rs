@@ -268,8 +268,7 @@ impl Editor {
 
     fn preview_controls(&mut self, ui: &mut egui::Ui, status: AuthoringPreviewStatus) {
         ui.horizontal(|ui| {
-            if theme::describe(ui.add(theme::icon(theme::LAYOUT)), "Return to layout", None)
-                .clicked()
+            if theme::describe(ui.add(theme::icon(theme::EDIT)), "Return to layout", None).clicked()
             {
                 self.leave_preview(ui.ctx());
                 return;

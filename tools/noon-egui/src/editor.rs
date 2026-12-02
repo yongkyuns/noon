@@ -90,6 +90,7 @@ pub(crate) struct Editor {
     fill: usize,
     sketch: bool,
     scene_open: bool,
+    rename: Option<String>,
     properties_open: bool,
     source_open: bool,
     fit_requested: bool,
@@ -122,6 +123,7 @@ impl Editor {
             fill: 0,
             sketch: true,
             scene_open: false,
+            rename: None,
             properties_open: false,
             source_open: false,
             fit_requested: true,
@@ -168,6 +170,7 @@ impl Editor {
     fn select(&mut self, selected: Option<Mobject>) {
         if self.selected != selected {
             self.motion.endpoint = None;
+            self.rename = None;
         }
         self.selected = selected;
         if let Some(SemanticPaint::Solid(color)) = self
@@ -187,7 +190,7 @@ impl Editor {
         if let Some(object) = &self.selected {
             match self.document.remove(object) {
                 Ok(changed) => {
-                    self.selected = None;
+                    self.select(None);
                     if changed {
                         self.python = None;
                         self.refresh_drag_targets();
@@ -200,6 +203,7 @@ impl Editor {
 
     fn step_history(&mut self, direction: HistoryDirection) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
+        self.rename = None;
         match self.document.step_history(direction) {
             Ok(Some(kind)) => {
                 let selected = self
@@ -255,7 +259,7 @@ impl Editor {
 
     fn replace_document(&mut self, document: Document, name: String) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
-        self.selected = None;
+        self.select(None);
         self.python = None;
         self.canvas.reset_document();
         self.document = document;
@@ -393,10 +397,14 @@ impl Editor {
             self.cancel_gesture(NativePointerCancellation::CaptureLost);
             return;
         }
+        let plain = |key| ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
+        if self.replacement.is_none() && self.rename.is_some() && plain(Key::Escape) {
+            self.rename = None;
+            return;
+        }
         if self.replacement.is_some() || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
             return;
         }
-        let plain = |key| ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
         if self.preview_open() {
             if plain(Key::Escape) {
                 self.leave_preview(ctx);
@@ -532,13 +540,24 @@ impl Editor {
     fn workspace_controls(&mut self, ui: &mut egui::Ui) {
         let (view, _) = egui::containers::menu::MenuButton::from_button(theme::icon(theme::PANELS))
             .ui(ui, |ui| {
-                ui.checkbox(&mut self.focus_canvas, "Focus canvas");
+                if ui
+                    .checkbox(&mut self.focus_canvas, "Focus canvas")
+                    .changed()
+                {
+                    ui.close();
+                }
                 ui.separator();
                 ui.add_enabled_ui(!self.focus_canvas, |ui| {
-                    ui.checkbox(&mut self.scene_open, "Insert / Scene");
-                    ui.checkbox(&mut self.properties_open, "Properties");
-                    ui.checkbox(&mut self.source_open, "Source");
-                    ui.checkbox(&mut self.motion.timeline_open, "Timeline");
+                    for (open, label) in [
+                        (&mut self.scene_open, "Insert / Scene"),
+                        (&mut self.properties_open, "Properties"),
+                        (&mut self.source_open, "Source"),
+                        (&mut self.motion.timeline_open, "Timeline"),
+                    ] {
+                        if ui.checkbox(open, label).changed() {
+                            ui.close();
+                        }
+                    }
                 });
             });
         theme::describe(view, "View", None);
@@ -648,6 +667,74 @@ impl Editor {
         }
         if selected.is_some() {
             self.select(selected);
+        }
+        if can_edit && self.motion.endpoint.is_none() && ui.is_enabled() {
+            self.rename_controls(ui);
+        }
+    }
+
+    fn rename_controls(&mut self, ui: &mut egui::Ui) {
+        let Some(object) = self.selected.clone() else {
+            return;
+        };
+        ui.separator();
+        let opening = self.rename.is_none();
+        if opening {
+            let edit = ui.add(theme::icon(theme::EDIT));
+            if !theme::describe(edit, "Rename object", None).clicked() {
+                return;
+            }
+            match self
+                .document
+                .execution
+                .scene()
+                .authored_name((&object).into())
+            {
+                Ok(name) => {
+                    self.rename = Some(name.map_or_else(String::new, |name| name.to_string()))
+                }
+                Err(error) => {
+                    self.status = error.to_string();
+                    return;
+                }
+            }
+        }
+        let name = self.rename.as_mut().expect("open name editor has a draft");
+        let id = ui.make_persistent_id("scene object name");
+        let enter = ui.memory(|memory| memory.has_focus(id))
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Enter));
+        let field = ui.add(
+            egui::TextEdit::singleline(name)
+                .id(id)
+                .desired_width(170.0)
+                .hint_text("Object name"),
+        );
+        if opening {
+            field.request_focus();
+            ui.ctx().request_repaint();
+        }
+        let (apply, cancel) = ui
+            .horizontal(|ui| {
+                let apply = ui.add(theme::primary_icon(theme::CONFIRM, ui.visuals()));
+                let apply = theme::describe(apply, "Apply name", None).clicked();
+                let cancel = ui.add(theme::icon(theme::CLOSE));
+                let cancel = theme::describe(cancel, "Cancel rename", None).clicked();
+                (apply, cancel)
+            })
+            .inner;
+        if cancel {
+            self.rename = None;
+        } else if apply || enter {
+            match self.document.rename(&object, name) {
+                Ok(changed) => {
+                    self.rename = None;
+                    if changed {
+                        self.python = None;
+                    }
+                    self.status.clear();
+                }
+                Err(error) => self.status = error.to_string(),
+            }
         }
     }
 
@@ -1154,6 +1241,9 @@ impl Editor {
                 ui.add_enabled_ui(!self.preview_open(), |ui| self.scene_panel(ui))
             });
         self.scene_open = scene_open;
+        if !scene_open {
+            self.rename = None;
+        }
 
         let mut properties_open = self.properties_open;
         egui::Window::new("Properties")

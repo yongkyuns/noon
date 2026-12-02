@@ -32,6 +32,7 @@ pub enum EditKind {
     Create(Shape),
     Move,
     Fill,
+    Rename,
     Delete,
     Animate,
     EditAnimation,
@@ -44,6 +45,7 @@ impl EditKind {
             Self::Create(Shape::Circle) => "draw circle",
             Self::Move => "move object",
             Self::Fill => "change fill",
+            Self::Rename => "rename object",
             Self::Delete => "delete object",
             Self::Animate => "add animation",
             Self::EditAnimation => "edit animation",
@@ -208,6 +210,15 @@ impl Document {
             .scene_mut()
             .edit_fill(object, color, FILL_OPACITY)?;
         Ok(self.record_edit(EditKind::Fill, receipt))
+    }
+
+    pub fn rename(&mut self, object: &Mobject, name: &str) -> Result<bool, SceneEditError> {
+        let name = name.trim();
+        let receipt = self
+            .execution
+            .scene_mut()
+            .rename(object.into(), (!name.is_empty()).then_some(name))?;
+        Ok(self.record_edit(EditKind::Rename, receipt))
     }
 
     pub fn remove(&mut self, object: &Mobject) -> Result<bool, SceneEditError> {
@@ -452,6 +463,9 @@ mod tests {
             document.step_history(HistoryDirection::Redo).unwrap(),
             Some(EditKind::Animate)
         );
+        assert!(document.rename(&object, "Input").unwrap());
+        let renamed_tracks = document.execution.scene().planar_tracks(&object).unwrap();
+        assert_eq!(renamed_tracks[0].node_id(), tracks[0].node_id());
     }
 
     #[test]
@@ -467,6 +481,7 @@ mod tests {
             )
             .unwrap()
             .unwrap();
+        assert!(document.rename(&card, "Result").unwrap());
         let scene = document.execution.scene_mut();
         let child = scene
             .geometry(ManimGeometryOptions::circle(0.5).unwrap())
@@ -495,7 +510,17 @@ mod tests {
         let mut reopened = Document::open_project(&project).unwrap();
         reopened.refresh_drag_targets().unwrap();
         assert_eq!(reopened.project_bytes().unwrap(), project);
-        assert_eq!(reopened.root_objects().unwrap().len(), 1);
+        let roots = reopened.root_objects().unwrap();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(
+            reopened
+                .execution
+                .scene()
+                .authored_name((&roots[0]).into())
+                .unwrap()
+                .as_deref(),
+            Some("Result")
+        );
         assert!(!reopened.has_history());
         assert!(!reopened.is_dirty());
         assert!(matches!(

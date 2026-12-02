@@ -563,11 +563,37 @@ async function circleSmoke() {
     await expectFrame(page, clip, frame => center(frame) === center(drawn), "redo did not restore the circle");
 
     await activate("View");
+    await activate("Insert / Scene");
+    await control("Insert / Scene").waitFor({ state: "detached" });
+    await activate("Circle 1");
+    const nameField = control("Edit Object name");
+    const agent = page.locator("input:focus, textarea:focus");
+    await activate("Rename object");
+    await agent.waitFor({ state: "attached" });
+    await page.keyboard.insertText("Draft name");
+    await nameField.and(page.locator('[aria-description="Draft name"]')).waitFor({ state: "attached" });
+    await page.keyboard.press("Escape");
+    await nameField.waitFor({ state: "detached" });
+    assert.equal(await control("Undo rename object").count(), 0);
+    await activate("Rename object");
+    await agent.waitFor({ state: "attached" });
+    await page.keyboard.insertText("Orbit α");
+    await nameField.and(page.locator('[aria-description="Orbit α"]')).waitFor({ state: "attached" });
+    await page.keyboard.press("Enter");
+    await control("Orbit α").waitFor({ state: "attached" });
+    await activate("Undo rename object");
+    await control("Circle 1").waitFor({ state: "attached" });
+    await activate("Redo rename object");
+    await control("Orbit α").waitFor({ state: "attached" });
+
+    await activate("View");
     await activate("Source");
+    await control("Download .py").waitFor({ state: "attached" });
     const pending = page.waitForEvent("download", { timeout: 5000 });
     await activate("Download .py");
     const python = await readFile(await (await pending).path(), "utf8");
     assert.match(python, /Circle\(radius=/);
+    assert.match(python, /# "Orbit α"/);
   } finally {
     await page.close();
   }
