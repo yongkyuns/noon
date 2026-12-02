@@ -11,11 +11,11 @@ mod grouping;
 mod label;
 pub(crate) use label::EDIT_LABEL;
 mod motion;
-mod path;
+mod points;
 mod stroke;
 use label::LabelDraft;
 use motion::Motion;
-use path::PathEdit;
+use points::PointEdit;
 use stroke::StrokeSamples;
 
 use crate::{
@@ -85,10 +85,10 @@ enum Gesture {
         end: Vec2,
     },
     Freehand(StrokeSamples),
-    PathPoint {
+    PointDrag {
         handle: usize,
         origin: Vec2,
-        position: Vec2,
+        offset: Vec2,
     },
     Move {
         previous: Pos2,
@@ -111,7 +111,7 @@ pub(crate) struct Editor {
     gesture: Option<Gesture>,
     selected: Option<Mobject>,
     group_draft: Option<Vec<Mobject>>,
-    path_edit: Option<PathEdit>,
+    point_edit: Option<PointEdit>,
     label: Option<LabelDraft>,
     fill: usize,
     sketch: bool,
@@ -147,7 +147,7 @@ impl Editor {
             gesture: None,
             selected: None,
             group_draft: None,
-            path_edit: None,
+            point_edit: None,
             label: None,
             fill: 0,
             sketch: true,
@@ -194,7 +194,7 @@ impl Editor {
         if self.tool != tool {
             self.cancel_gesture(NativePointerCancellation::Cancelled);
             self.label = None;
-            self.path_edit = None;
+            self.point_edit = None;
             self.tool = tool;
         }
     }
@@ -203,7 +203,7 @@ impl Editor {
         if self.selected != selected {
             self.motion.endpoint = None;
             self.rename = None;
-            self.path_edit = None;
+            self.point_edit = None;
             self.status.clear();
         }
         self.selected = selected;
@@ -323,7 +323,7 @@ impl Editor {
         self.rename = None;
         match self.document.step_history(direction) {
             Ok(Some(kind)) => {
-                self.path_edit = None;
+                self.point_edit = None;
                 let selected = self
                     .selected
                     .as_ref()
@@ -556,13 +556,13 @@ impl Editor {
         if plain(Key::Escape) {
             if self.gesture.is_some() {
                 self.cancel_gesture(NativePointerCancellation::Cancelled);
-            } else if self.path_edit.is_some() {
-                self.path_edit = None;
+            } else if self.point_edit.is_some() {
+                self.point_edit = None;
             } else {
                 self.select(None);
             }
         }
-        if self.path_edit.is_some() {
+        if self.point_edit.is_some() {
             return;
         }
         if plain(Key::Delete) || plain(Key::Backspace) {
@@ -726,7 +726,7 @@ impl Editor {
             && self.label.is_none()
             && self.rename.is_none()
             && self.group_draft.is_none()
-            && self.path_edit.is_none()
+            && self.point_edit.is_none()
             && self.motion.endpoint.is_none();
         let preview = ui.add_enabled(can_preview, theme::icon(theme::PLAY));
         if theme::describe(preview, "Preview drawing", None).clicked() {
@@ -836,7 +836,7 @@ impl Editor {
         }
         if can_edit
             && self.group_draft.is_none()
-            && self.path_edit.is_none()
+            && self.point_edit.is_none()
             && self.motion.endpoint.is_none()
             && ui.is_enabled()
         {
@@ -1107,9 +1107,9 @@ impl Editor {
             });
         } else if !pan_mode && self.label.is_some() {
             return;
-        } else if !pan_mode && self.path_edit.is_some() {
+        } else if !pan_mode && self.point_edit.is_some() {
             if response.drag_started_by(primary) {
-                self.begin_path_drag(origin);
+                self.begin_point_drag(origin);
             }
         } else if !pan_mode && self.group_draft.is_some() {
             if response.clicked_by(primary) {
@@ -1146,7 +1146,7 @@ impl Editor {
         let Some(gesture) = self.gesture.take() else {
             if !self.preview_open()
                 && !pan_mode
-                && self.path_edit.is_none()
+                && self.point_edit.is_none()
                 && response.clicked_by(primary)
             {
                 match self.tool {
@@ -1198,8 +1198,8 @@ impl Editor {
             Gesture::Freehand(stroke) => {
                 self.freehand_input(stroke, &response.ctx, pointer, released)
             }
-            Gesture::PathPoint { handle, origin, .. } => {
-                self.path_drag(handle, origin, pointer, released)
+            Gesture::PointDrag { handle, origin, .. } => {
+                self.drag_point(handle, origin, pointer, released)
             }
             Gesture::Draw { shape, start, end } => {
                 let end = self.canvas.point(pointer).unwrap_or(end);
@@ -1331,7 +1331,7 @@ impl Editor {
                 egui::CursorIcon::Grabbing
             } else if self.motion.endpoint.is_some() {
                 egui::CursorIcon::Crosshair
-            } else if self.path_edit.is_some() {
+            } else if self.point_edit.is_some() {
                 egui::CursorIcon::Move
             } else if self.preview_open() && self.tool != Tool::Hand {
                 egui::CursorIcon::Default
@@ -1403,8 +1403,8 @@ impl Editor {
         if self.preview_open() {
             return;
         }
-        if self.path_edit.is_some() {
-            self.paint_path_handles(ui, rect);
+        if self.point_edit.is_some() {
+            self.paint_point_handles(ui, rect);
         } else if let Some(Gesture::Freehand(stroke)) = &self.gesture {
             stroke.paint(ui);
         } else if let Some(Gesture::Draw { shape, start, end }) = self.gesture {
@@ -1543,7 +1543,7 @@ impl Editor {
                 ui.add_enabled_ui(
                     !self.preview_open()
                         && self.group_draft.is_none()
-                        && self.path_edit.is_none()
+                        && self.point_edit.is_none()
                         && self.label.is_none(),
                     |ui| self.properties(ui),
                 )
