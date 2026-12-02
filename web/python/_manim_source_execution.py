@@ -76,12 +76,12 @@ sum tuple type zip ValueError RuntimeError
 _SOURCE_MEMBERS = frozenset("""
 add remove clear play wait audio video on_click set_drag_targets set_viewer_draggable next_section set_motion_blur
 add_foreground_mobject add_foreground_mobjects bring_to_front bring_to_back replace replace_content
-value_tracker bind_position bind_opacity bind_sampled connect bind_rig_2d retarget_rig_2d look_and_point
+value_tracker bind_position bind_opacity bind_sampled bind_rig_2d retarget_rig_2d look_and_point
 shift move_to scale rotate stretch to_edge to_corner next_to align_to arrange
 set_fill set_stroke set_color set_opacity set_emission set_object_opacity set_z_index set_glow remove_glow set_effect
 add_effect remove_effect get_center get_x get_y get_width get_height get_value get_left get_right
 set_fill_image_mapping set_value increment_value copy become add_updater remove_updater clear_updaters
-plot plot_samples
+connect plot plot_samples
 start_new_path add_line_to add_cubic_bezier_curve_to close_path set_points_as_corners
 line_to quadratic_to cubic_to close
 set_points set_object_opacity family_members_with_points get_subpaths get_arc_length

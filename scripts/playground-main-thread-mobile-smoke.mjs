@@ -96,6 +96,30 @@ function changedPixels(bytes, backgroundBytes) {
   return count;
 }
 
+// Capture the first successfully drawn semantic frame in either render host.
+async function observeFirstPresentation(context) {
+  await context.route("**/authoring-render-controller.js", async route => {
+    const response = await route.fetch();
+    let source = await response.text();
+    const initial = "let latestPresentationSample = null;";
+    const present = "acknowledgePresented(displayed);";
+    const metrics = 'respond(message.requestId, { type: "metrics", metrics });';
+    for (const [marker, replacement] of [
+      [initial, `${initial}\nlet mobileFirstPresentation = null;`],
+      [present, `${present}
+        if (latestPresentationSample !== null &&
+            mobileFirstPresentation?.session !== latestPresentationSample.session) {
+          mobileFirstPresentation = { ...latestPresentationSample, objectCount: renderer.objectCount(), presentedFrames };
+        }`],
+      [metrics, `metrics.mobileFirstPresentation = mobileFirstPresentation;\n${metrics}`],
+    ]) {
+      assert.equal(source.split(marker).length, 2, `expected one renderer observation marker: ${marker}`);
+      source = source.replace(marker, replacement);
+    }
+    await route.fulfill({ response, body: source });
+  });
+}
+
 let browser = null;
 let activeContext = null;
 let activePage = null;
@@ -111,6 +135,7 @@ try {
   ]) {
     const context = await browser.newContext({ ...devices["iPhone 13"] });
     activeContext = context;
+    await observeFirstPresentation(context);
     // Hold authoring startup while recording the empty canvas. Normal variants
     // delay the production worker response directly. The no-JSPI variant delays
     // a test-only bootstrap module, which disables JSPI before dynamically
@@ -182,6 +207,7 @@ try {
           backend: result.metrics.backend,
           objectCount: result.metrics.objectCount,
           presentedFrames: result.metrics.presentedFrames,
+          firstPresentation: result.metrics.mobileFirstPresentation,
           sourceRunExampleId: sourceRun?.exampleId ?? null,
           sourceRunGeneration: sourceRun?.runGeneration ?? null,
           sourceRunCompletedAtMs: sourceRun?.sourceRunCompletedAtMs ?? null,
@@ -194,7 +220,7 @@ try {
         assert.deepEqual({ exampleId: sample.sourceRunExampleId, runGeneration: sample.sourceRunGeneration },
           sourceRunIdentity, "first natural traversal changed Python run identity");
       }
-      if (sample?.presentedFrames > 0) firstPresentedFrame ??= sample;
+      firstPresentedFrame ??= sample?.firstPresentation ?? null;
       if (sample && previousTime !== null && sample.time > previousTime) madeForwardProgress = true;
       if (sample && previousTime !== null && sample.time < previousTime) {
         assert.ok(isSquareToCircleNaturalWrap(previousTime, sample.time, madeForwardProgress),
