@@ -5,14 +5,13 @@ use noon::{
 use noon_core::{NativePointerCancellation, RateFunction, TrackTiming, Vec2};
 use noon_runtime::TimelineWakeState;
 
-use super::{Editor, Tool, DUPLICATE, TWO_ROW_TOOLBAR_WIDTH};
+use super::{Editor, Panel, Tool, DUPLICATE, TWO_ROW_TOOLBAR_WIDTH};
 use crate::theme;
 
 const FIRST_ACTION: TrackTiming = TrackTiming::new(0.0, 1.0, RateFunction::Smooth);
 
 #[derive(Default)]
 pub(super) struct Motion {
-    pub(super) timeline_open: bool,
     pub(super) endpoint: Option<Endpoint>,
 }
 
@@ -93,11 +92,12 @@ impl Editor {
         }
     }
 
-    fn start_endpoint(&mut self, endpoint: Endpoint) {
+    fn start_endpoint(&mut self, ctx: &egui::Context, endpoint: Endpoint) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         self.tool = Tool::Select;
         self.status.clear();
         self.motion.endpoint = Some(endpoint);
+        ctx.request_repaint();
     }
 
     pub(super) fn place_endpoint(&mut self, pointer: Pos2) {
@@ -253,8 +253,9 @@ impl Editor {
         }
         let scene = self.document.execution.scene();
         let tracks = scene.planar_tracks(object).unwrap_or_default();
-        let (menu, _) = egui::containers::menu::MenuButton::from_button(theme::icon(
+        let (menu, _) = egui::containers::menu::MenuButton::from_button(theme::primary_icon(
             theme::ANIMATE,
+            ui.visuals(),
         ))
         .ui(ui, |ui| {
             ui.set_min_width(112.0);
@@ -269,7 +270,7 @@ impl Editor {
             }
             if ui.add_sized(size, egui::Button::new("Move")).clicked() {
                 ui.close();
-                self.start_endpoint(Endpoint::New);
+                self.start_endpoint(ui.ctx(), Endpoint::New);
             }
         });
         theme::describe(menu, "Animate", None);
@@ -285,19 +286,20 @@ impl Editor {
                 }
             }
         }
+        let timeline_open = self.panel_open(Panel::Timeline, ui.ctx());
         if !tracks.is_empty()
             && theme::describe(
                 ui.add(
                     theme::icon(theme::TIMELINE)
-                        .selected(self.motion.timeline_open)
-                        .frame_when_inactive(self.motion.timeline_open),
+                        .selected(timeline_open)
+                        .frame_when_inactive(timeline_open),
                 ),
                 "Timeline",
-                Some(self.motion.timeline_open),
+                Some(timeline_open),
             )
             .clicked()
         {
-            self.motion.timeline_open = !self.motion.timeline_open;
+            self.set_panel_open(Panel::Timeline, !timeline_open, ui.ctx());
         }
     }
 
@@ -357,51 +359,26 @@ impl Editor {
         }
     }
 
-    pub(super) fn timeline_available(&self, ctx: &egui::Context) -> bool {
-        !self.preview_open() || ctx.content_rect().width() >= TWO_ROW_TOOLBAR_WIDTH
-    }
-
-    pub(super) fn timeline(&mut self, ctx: &egui::Context) {
-        if !self.timeline_available(ctx)
-            || self.group_draft.is_some()
-            || self.point_edit.is_some()
-            || self.label.is_some()
-        {
+    pub(super) fn timeline(&mut self, ui: &mut egui::Ui) {
+        let Some(object) = self.selected.as_ref() else {
+            ui.label("Select an object to see its actions.");
             return;
-        }
-        let mut open = self.motion.timeline_open;
-        let bottom = if ctx.content_rect().width() < 570.0 {
-            -154.0
-        } else {
-            -78.0
         };
-        egui::Window::new("Timeline")
-            .id(egui::Id::unique("animation timeline"))
-            .open(&mut open)
-            .anchor(Align2::LEFT_BOTTOM, egui::vec2(14.0, bottom))
-            .collapsible(false)
-            .default_width(224.0)
-            .show(ctx, |ui| {
-                let Some(object) = self.selected.as_ref() else {
-                    ui.label("Select an object to see its actions.");
-                    return;
-                };
-                let tracks = match self.document.execution.scene().planar_tracks(object) {
-                    Ok(tracks) => tracks,
-                    Err(error) => {
-                        ui.label(error.to_string());
-                        return;
-                    }
-                };
-                ui.add_enabled_ui(!self.preview_open(), |ui| {
-                    for track in tracks {
-                        ui.push_id(egui::IdSalt::new(track.node_id()), |ui| {
-                            self.track_row(ui, track)
-                        });
-                    }
-                });
+        let tracks = match self.document.execution.scene().planar_tracks(object) {
+            Ok(tracks) => tracks,
+            Err(error) => {
+                ui.label(error.to_string());
+                return;
+            }
+        };
+        if tracks.is_empty() {
+            ui.label("Add a Reveal or Move from Animate.");
+        }
+        for track in tracks {
+            ui.push_id(egui::IdSalt::new(track.node_id()), |ui| {
+                self.track_row(ui, track)
             });
-        self.motion.timeline_open = open;
+        }
     }
 
     fn track_row(&mut self, ui: &mut egui::Ui, track: DeclaredAnimation) {
@@ -474,7 +451,7 @@ impl Editor {
             let result = self.document.remove_animation(&track);
             self.animation_result(result);
         } else if endpoint.is_some() && ui.button("Change destination").clicked() {
-            self.start_endpoint(Endpoint::Existing(track));
+            self.start_endpoint(ui.ctx(), Endpoint::Existing(track));
         }
         ui.separator();
     }

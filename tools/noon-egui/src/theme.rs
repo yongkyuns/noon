@@ -115,11 +115,17 @@ pub fn configure(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
     ctx.set_visuals_of(Theme::Light, LIGHT.visuals(Visuals::light()));
     ctx.set_visuals_of(Theme::Dark, DARK.visuals(Visuals::dark()));
-    ctx.global_style_mut(|style| {
-        style.spacing.button_padding = egui::vec2(10.0, 6.0);
-        style.spacing.item_spacing = egui::vec2(6.0, 7.0);
-        style.spacing.interact_size.y = 36.0;
-    });
+    for theme in [Theme::Light, Theme::Dark] {
+        ctx.style_mut_of(theme, |style| {
+            style
+                .text_styles
+                .insert(egui::TextStyle::Body, FontId::proportional(13.0));
+            style.spacing.window_margin = egui::Margin::same(11);
+            style.spacing.button_padding = egui::vec2(10.0, 6.0);
+            style.spacing.item_spacing = egui::vec2(6.0, 7.0);
+            style.spacing.interact_size.y = 36.0;
+        });
+    }
 }
 
 fn family() -> FontFamily {

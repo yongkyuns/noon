@@ -33,7 +33,7 @@ To create equations or open drawings that contain Typst, add `--features equatio
 - In the equations build, choose **Math equation** in a new label to enter Typst math, such as `frac(x, 2)`. Double-click a saved equation to edit its expression. Sketch preserves the expression in the drawing and includes it in generated Noon Python.
 - Press **P** or choose **Freehand** in the toolbar, then drag to draw a stroke. Release to smooth and save the curve as a Noon path. Use **Escape** to cancel while drawing. Click a saved stroke and use the arrow keys to move it. Choose **Edit path points** to drag its anchors individually. Release to apply each move and use the check icon to finish.
 - In an opened drawing with a connector, select either connected object and choose **Edit connector anchors**. Drag either anchor to a new attachment position. Use the check icon to finish. The connection follows its objects when you move or animate them.
-- **View** opens the scene list, properties, or source. **Focus canvas** hides the panels and restores the same arrangement when unchecked.
+- **View** opens Scene, Properties, Source, and Timeline. On a small screen, opening a panel replaces the current one. Preview hides editing panels until you return to layout. **Focus canvas** hides the panels.
 - Select a shape in **Scene** and use the pencil to name it. Press **Enter** or use the check icon to apply. An empty name restores the default label. The up and down arrows move the selection one place in scene order.
 - **Properties** offers fill colors and sets whether new shapes use a hand-drawn outline.
 - **Source** generates ordinary Noon Python from the committed scene for copy, native save, or browser download.

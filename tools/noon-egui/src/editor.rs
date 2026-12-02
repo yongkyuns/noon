@@ -10,10 +10,12 @@ use noon_core::{
 mod grouping;
 mod label;
 mod motion;
+mod panels;
 mod points;
 mod stroke;
 use label::LabelDraft;
 use motion::Motion;
+use panels::Panel;
 use points::PointEdit;
 use stroke::StrokeSamples;
 
@@ -114,10 +116,8 @@ pub(crate) struct Editor {
     label: Option<LabelDraft>,
     fill: usize,
     sketch: bool,
-    scene_open: bool,
+    open_panels: Vec<Panel>,
     rename: Option<String>,
-    properties_open: bool,
-    source_open: bool,
     fit_requested: bool,
     focus_canvas: bool,
     motion: Motion,
@@ -150,10 +150,8 @@ impl Editor {
             label: None,
             fill: 0,
             sketch: true,
-            scene_open: false,
+            open_panels: Vec::new(),
             rename: None,
-            properties_open: false,
-            source_open: false,
             fit_requested: true,
             focus_canvas: false,
             motion: Motion::default(),
@@ -660,28 +658,12 @@ impl Editor {
                     });
             });
         if !self.status.is_empty() {
-            let narrow = ctx.content_rect().width() < 570.0;
-            let (corner, offset) = if narrow {
-                (
-                    Align2::CENTER_TOP,
-                    egui::vec2(
-                        0.0,
-                        if separate_workspace {
-                            COMPACT_PANEL_TOP
-                        } else {
-                            83.0
-                        },
-                    ),
-                )
-            } else {
-                (Align2::LEFT_BOTTOM, egui::vec2(14.0, -14.0))
-            };
             egui::Area::new(egui::Id::unique("status"))
-                .anchor(corner, offset)
+                .anchor(Align2::LEFT_BOTTOM, egui::vec2(14.0, -14.0))
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_max_width((ctx.content_rect().width() - 40.0).max(0.0));
+                        ui.set_max_width((width - 194.0).clamp(110.0, 420.0));
                         ui.label(&self.status);
                     });
                 });
@@ -698,25 +680,17 @@ impl Editor {
                     ui.close();
                 }
                 ui.separator();
-                let timeline_available = self.timeline_available(ui.ctx());
-                ui.add_enabled_ui(!self.focus_canvas, |ui| {
-                    for (open, label) in [
-                        (&mut self.scene_open, "Scene"),
-                        (&mut self.properties_open, "Properties"),
-                        (&mut self.source_open, "Source"),
-                    ] {
-                        if ui.checkbox(open, label).changed() {
-                            ui.close();
-                        }
-                    }
-                    if timeline_available
-                        && ui
-                            .checkbox(&mut self.motion.timeline_open, "Timeline")
-                            .changed()
+                for panel in Panel::ALL {
+                    let mut open = self.panel_open(panel, ui.ctx());
+                    let check = egui::Checkbox::new(&mut open, panel.label());
+                    if ui
+                        .add_enabled(self.panel_available(panel, ui.ctx()), check)
+                        .changed()
                     {
+                        self.set_panel_open(panel, open, ui.ctx());
                         ui.close();
                     }
-                });
+                }
             });
         theme::describe(view, "View", None);
         self.file_menu(ui);
@@ -792,11 +766,9 @@ impl Editor {
             ui.label("No objects yet");
         } else {
             let row_height = ui.spacing().interact_size.y;
-            egui::ScrollArea::vertical().max_height(260.0).show_rows(
-                ui,
-                row_height,
-                objects.len(),
-                |ui, range| {
+            egui::ScrollArea::vertical()
+                .max_height((ui.available_height() - 59.0).clamp(36.0, 260.0))
+                .show_rows(ui, row_height, objects.len(), |ui, range| {
                     for index in range {
                         let object = &objects[index];
                         let current = self
@@ -816,15 +788,15 @@ impl Editor {
                             .flatten()
                             .map(|name| name.to_string())
                             .unwrap_or_else(|| format!("{} {}", object_kind(object), index + 1));
-                        if ui
-                            .add_enabled(available, Button::new(label).selected(current))
-                            .clicked()
-                        {
+                        let row = Button::new(label)
+                            .selected(current)
+                            .truncate()
+                            .min_size(egui::vec2(ui.available_width(), row_height));
+                        if ui.add_enabled(available, row).clicked() {
                             selected = Some(object.clone());
                         }
                     }
-                },
-            );
+                });
         }
         if let Some(object) = selected {
             if self.group_draft.is_some() {
@@ -938,44 +910,55 @@ impl Editor {
     }
 
     fn properties(&mut self, ui: &mut egui::Ui) {
-        let current = self.selected.as_ref().map_or(Some(self.fill), |object| {
-            let state = object.state().ok()?;
-            let SemanticPaint::Solid(fill) = state.style.fill? else {
-                return None;
-            };
-            PALETTE.iter().position(|(_, color)| *color == fill)
-        });
+        let fill = self
+            .selected
+            .as_ref()
+            .map_or(Some(PALETTE[self.fill].1), |object| {
+                match object.state().ok()?.style.fill {
+                    Some(SemanticPaint::Solid(fill)) => Some(fill),
+                    _ => None,
+                }
+            });
+        let current = fill.and_then(|fill| PALETTE.iter().position(|(_, color)| *color == fill));
         let mut chosen = None;
         let label = ui.label(self.selected.as_ref().map_or_else(
             || "New shape fill".to_owned(),
             |object| format!("{} fill", object_kind(object)),
         ));
-        egui::ComboBox::from_id_salt("shape-fill")
-            .width(116.0)
-            .selected_text(current.map_or("Custom", |index| PALETTE[index].0))
-            .show_ui(ui, |ui| {
-                for (index, (name, color)) in PALETTE.iter().enumerate() {
-                    let rgb =
-                        [color.red, color.green, color.blue].map(|v| (255.0 * v).round() as u8);
-                    let swatch = egui::Atom::paint(egui::vec2(14.0, 14.0), move |ui, args| {
-                        ui.painter().circle(
-                            args.rect.center(),
-                            6.0,
-                            Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
-                            ui.visuals().window_stroke,
-                        );
-                    });
-                    if ui
-                        .add(Button::selectable(current == Some(index), (swatch, *name)))
-                        .clicked()
-                    {
-                        chosen = Some(index);
-                        ui.close();
+        ui.horizontal(|ui| {
+            let name = current.map_or("Custom", |index| PALETTE[index].0);
+            let combo = egui::ComboBox::from_id_salt("shape-fill").width(116.0);
+            let combo = if let Some(fill) = fill {
+                combo.selected_text((fill_swatch(fill), name))
+            } else {
+                combo.selected_text(name)
+            };
+            combo
+                .show_ui(ui, |ui| {
+                    for (index, (name, color)) in PALETTE.iter().enumerate() {
+                        if ui
+                            .add(Button::selectable(
+                                current == Some(index),
+                                (fill_swatch(*color), *name),
+                            ))
+                            .clicked()
+                        {
+                            chosen = Some(index);
+                            ui.close();
+                        }
                     }
-                }
-            })
-            .response
-            .labelled_by(label.id);
+                })
+                .response
+                .labelled_by(label.id);
+            let deletable = self
+                .selected
+                .as_ref()
+                .is_some_and(|object| self.document.is_root_object(object));
+            let delete = ui.add_enabled(deletable, theme::icon(theme::DELETE));
+            if theme::describe(delete, "Delete object", None).clicked() {
+                self.delete_selection();
+            }
+        });
         if let Some(index) = chosen.filter(|index| Some(*index) != current) {
             let changed = self.selected.as_ref().map_or(Ok(false), |object| {
                 self.document.set_fill(object, PALETTE[index].1)
@@ -990,15 +973,6 @@ impl Editor {
                 }
                 Err(error) => self.status = error.to_string(),
             }
-        }
-        let delete = theme::icon(theme::DELETE).shortcut_text("Del");
-        let deletable = self
-            .selected
-            .as_ref()
-            .is_some_and(|object| self.document.is_root_object(object));
-        let response = ui.add_enabled(deletable, delete);
-        if theme::describe(response, "Delete object", None).clicked() {
-            self.delete_selection();
         }
         ui.separator();
         ui.checkbox(&mut self.sketch, "Hand-drawn outline for new shapes");
@@ -1040,6 +1014,7 @@ impl Editor {
                 };
             }
         });
+        ui.separator();
         egui::ScrollArea::both().show(ui, |ui| {
             ui.add(
                 egui::Label::new(egui::RichText::new(python).monospace())
@@ -1462,10 +1437,7 @@ impl eframe::App for Editor {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas_ui(ui));
 
-        if !self.focus_canvas {
-            self.panels(&ctx);
-            self.timeline(&ctx);
-        }
+        self.panels(&ctx);
         self.floating_controls(&ctx);
         self.motion_controls(&ctx);
         self.label_editor(&ctx);
@@ -1509,54 +1481,14 @@ fn object_kind(object: &Mobject) -> &'static str {
     }
 }
 
-impl Editor {
-    fn panels(&mut self, ctx: &egui::Context) {
-        let top = if ctx.content_rect().width() < TWO_ROW_TOOLBAR_WIDTH {
-            COMPACT_PANEL_TOP
-        } else {
-            80.0
-        };
-        let mut scene_open = self.scene_open;
-        egui::Window::new("Scene")
-            .open(&mut scene_open)
-            .anchor(Align2::LEFT_TOP, egui::vec2(14.0, top))
-            .collapsible(false)
-            .default_width(182.0)
-            .show(ctx, |ui| {
-                ui.add_enabled_ui(!self.preview_open() && self.label.is_none(), |ui| {
-                    self.scene_panel(ui)
-                })
-            });
-        self.scene_open = scene_open;
-        if !scene_open {
-            self.rename = None;
-        }
-
-        let mut properties_open = self.properties_open;
-        egui::Window::new("Properties")
-            .open(&mut properties_open)
-            .anchor(Align2::RIGHT_TOP, egui::vec2(-14.0, top))
-            .collapsible(false)
-            .default_width(214.0)
-            .show(ctx, |ui| {
-                ui.add_enabled_ui(
-                    !self.preview_open()
-                        && self.group_draft.is_none()
-                        && self.point_edit.is_none()
-                        && self.label.is_none(),
-                    |ui| self.properties(ui),
-                )
-            });
-        self.properties_open = properties_open;
-
-        let mut source_open = self.source_open;
-        egui::Window::new("Generated Python")
-            .open(&mut source_open)
-            .anchor(Align2::LEFT_BOTTOM, egui::vec2(14.0, -14.0))
-            .collapsible(false)
-            .default_size([360.0, 300.0])
-            .max_size(ctx.content_rect().size() - egui::vec2(28.0, 144.0))
-            .show(ctx, |ui| self.source(ui));
-        self.source_open = source_open;
-    }
+fn fill_swatch(color: Color) -> egui::Atom<'static> {
+    let [r, g, b] = [color.red, color.green, color.blue].map(|v| (255.0 * v).round() as u8);
+    egui::Atom::paint(egui::vec2(16.0, 16.0), move |ui, args| {
+        ui.painter().circle(
+            args.rect.center(),
+            7.0,
+            Color32::from_rgb(r, g, b),
+            ui.visuals().window_stroke,
+        );
+    })
 }
