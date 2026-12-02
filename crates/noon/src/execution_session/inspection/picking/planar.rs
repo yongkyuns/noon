@@ -67,6 +67,52 @@ pub struct PlanarPickFrame {
 }
 
 impl PlanarPickFrame {
+    /// The frontmost object under a point in the captured scene coordinates.
+    pub fn pick_object(&self, point: Vec2) -> Option<ObjectId> {
+        self.pick(point).map(|(object, _)| object)
+    }
+
+    /// Find one candidate from the same sparse bounds tree used for point picking.
+    /// Cap the traversal for dense overlapping layouts and report positive hits only.
+    pub(crate) fn find_overlapping<T>(
+        &self,
+        bounds: Rect,
+        minimum: f32,
+        mut accept: impl FnMut(ObjectId) -> Option<T>,
+    ) -> Option<T> {
+        fn visit<T>(
+            node: &PickNode<PlanarRow>,
+            bounds: Rect,
+            minimum: f32,
+            budget: &mut usize,
+            accept: &mut impl FnMut(ObjectId) -> Option<T>,
+        ) -> Option<T> {
+            *budget = budget.checked_sub(1)?;
+            let x = node.bounds.max.x.min(bounds.max.x) - node.bounds.min.x.max(bounds.min.x);
+            let y = node.bounds.max.y.min(bounds.max.y) - node.bounds.min.y.max(bounds.min.y);
+            if x <= minimum || y <= minimum {
+                return None;
+            }
+            match &node.contents {
+                PickContents::Branch(children) => children
+                    .iter()
+                    .rev()
+                    .flatten()
+                    .find_map(|child| visit(child, bounds, minimum, budget, accept)),
+                PickContents::Leaf(row) => accept(row.object),
+            }
+        }
+
+        let mut budget = 512;
+        visit(
+            self.root.as_deref()?,
+            bounds,
+            minimum,
+            &mut budget,
+            &mut accept,
+        )
+    }
+
     pub(in crate::execution_session::inspection) fn pick(
         &self,
         point: Vec2,

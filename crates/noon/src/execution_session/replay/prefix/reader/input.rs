@@ -251,6 +251,17 @@ impl PrefixReader {
         self.session.query_viewport(bounds)
     }
 
+    pub fn inspect_scene_object(
+        &self,
+        displayed: &PointerFrameSnapshot,
+        object: noon_core::ObjectId,
+        source: &noon_core::SemanticStore,
+        planar: Option<&crate::PlanarPickFrame>,
+    ) -> Option<crate::integration::SceneInspection> {
+        self.session
+            .inspect_scene_object(displayed, object, source, planar)
+    }
+
     pub fn feedback_targets(
         &self,
         displayed: &PointerFrameSnapshot,

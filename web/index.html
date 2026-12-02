@@ -377,6 +377,42 @@
         justify-self: center;
       }
 
+      .scene-inspection-target {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        background: transparent;
+        border: 0;
+        cursor: crosshair;
+      }
+
+      .scene-inspection {
+        flex: 0 0 min(12rem, 38%);
+        overflow: auto;
+        padding: 0.55rem 0.8rem;
+        border-top: 1px solid var(--border);
+        font-size: 0.8rem;
+      }
+
+      .scene-inspection ul {
+        margin: 0.35rem 0;
+        padding-inline-start: 1.2rem;
+      }
+
+      .scene-inspection dl {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: 0.2rem 0.65rem;
+        margin: 0.35rem 0;
+      }
+
+      .scene-inspection dd {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+
+      .scene-inspection .secondary-button { margin-inline-start: 0.45rem; }
+
       .canvas-frame::before {
         display: block;
         padding-top: 56.25%;
@@ -460,6 +496,18 @@
           padding: 0 0.6rem;
         }
 
+        .preview-head {
+          flex-wrap: wrap;
+          align-content: center;
+          justify-content: flex-start;
+          gap: 0.35rem;
+          padding: 0.4rem 0.55rem;
+        }
+
+        .preview-head .secondary-button {
+          padding-inline: 0.3rem;
+        }
+
         .actions button {
           min-width: 4.5rem;
         }
@@ -478,6 +526,12 @@
 
         .canvas-wrap {
           padding: 0.55rem;
+        }
+      }
+
+      @media (max-width: 24rem) {
+        .preview-head {
+          min-height: 5.25rem;
         }
       }
     </style>
@@ -552,6 +606,8 @@
           <div class="preview-head">
             <span class="preview-title">Preview</span>
             <button id="preview-recover" class="secondary-button" type="button" hidden title="Restore playback without running the source again">Recover preview</button>
+            <button id="preview-inspect" class="secondary-button" type="button" aria-expanded="false"
+              aria-controls="scene-inspection">Inspect</button>
             <button id="preview-comment" class="secondary-button" type="button" hidden>Comment</button>
             <button id="preview-reset-view" class="secondary-button" type="button" hidden
               title="Click to highlight, Shift-drag to pan, scroll to zoom, and double-click to reset. Drag to orbit in 3D.">Reset view</button>
@@ -560,8 +616,16 @@
           <div class="canvas-wrap">
             <div class="canvas-frame">
               <canvas id="scene" aria-label="Animated Noon scene"></canvas>
+              <button id="scene-inspection-target" class="scene-inspection-target" type="button"
+                aria-label="Inspect an object in the paused picture" hidden></button>
             </div>
           </div>
+
+          <section id="scene-inspection" class="scene-inspection" aria-label="Scene inspection" hidden>
+            <output id="scene-inspection-status" aria-live="polite"></output>
+            <ul id="scene-inspection-path" aria-label="Selected object hierarchy" hidden></ul>
+            <dl id="scene-inspection-values" hidden></dl>
+          </section>
 
           <!-- Runtime metrics are surfaced by the catalog presentation layer. -->
           <div class="metrics" hidden aria-hidden="true">

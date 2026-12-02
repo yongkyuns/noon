@@ -41,16 +41,41 @@ try {
     const controls = document.querySelector(".playback-controls");
     return controls?.dataset.playing === "false" && controls.dataset.busy === "false";
   });
-  await page.locator(".playback-scrubber").evaluate((input, time) => {
-    input.value = String(time);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  }, target);
-  await page.waitForFunction(time => {
-    const controls = document.querySelector(".playback-controls");
-    return controls?.dataset.busy === "false" && Math.abs(Number(controls.dataset.elapsedSeconds) - time) < 0.02;
-  }, target);
+  async function seek(time) {
+    await page.locator(".playback-scrubber").evaluate((input, seconds) => {
+      input.value = String(seconds);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }, time);
+    await page.waitForFunction(seconds => {
+      const controls = document.querySelector(".playback-controls");
+      return controls?.dataset.busy === "false" && Math.abs(Number(controls.dataset.elapsedSeconds) - seconds) < 0.02;
+    }, time);
+  }
+  await seek(target);
 
   const original = await page.locator("#python-scene-source").inputValue();
+  const subtitleLine = original.split("\n").findIndex(line =>
+    line.includes('meta = label("CUDA shared-memory transpose')) + 1;
+  const inspect = page.getByRole("button", { name: "Inspect", exact: true });
+  await inspect.click();
+  const inspector = page.getByRole("region", { name: "Scene inspection" });
+  const inspectTarget = page.locator("#scene-inspection-target");
+  await inspectTarget.waitFor();
+  const inspectBox = await inspectTarget.boundingBox();
+  // The subtitle is centered at world y=3.14 in the eight-unit frame.
+  await inspectTarget.click({ position: { x: inspectBox.width / 2, y: inspectBox.height * (0.5 - 3.14 / 8) } });
+  await inspector.getByRole("list", { name: "Selected object hierarchy" }).waitFor();
+  assert.ok((await inspector.innerText()).includes("Frame 1.25 s"));
+  assert.ok((await inspector.innerText()).includes("Bounds"));
+  await inspector.getByRole("button", { name: new RegExp(`line ${subtitleLine}$`, "i") }).click();
+  assert.ok((await page.locator("#python-scene-source").evaluate(textarea => {
+    const { from, to } = textarea.editorView.state.selection.main;
+    return textarea.value.slice(from, to);
+  })).includes("CUDA shared-memory transpose"));
+  await inspect.click();
+  await inspector.waitFor({ state: "hidden" });
+
+  console.log("The inspector read the paused subtitle and opened its Python call site.");
   await page.locator("#auto-run").uncheck();
   const editor = page.locator("#scene-editor-panel .cm-content");
   await editor.click();
@@ -106,7 +131,6 @@ try {
   const expected = [0.18, 0.08, 0.64, 0.055];
   assert.ok(expected.every((value, i) => Math.abs(Number(coordinates[i + 1]) - value) < 0.01),
     `rectangle misaligned in ${coordinates[0]}`);
-  const subtitleLine = original.split("\n").findIndex(line => line.includes('meta = label("CUDA shared-memory transpose')) + 1;
   const hints = note.split("\n").filter(line => line.startsWith("# Object hint "));
   assert.ok(hints.length <= 4);
   assert.ok(hints.some(line => line.includes('Text("CUDA shared-memory transpose') &&
@@ -122,8 +146,107 @@ try {
     "adding and saving feedback must leave Auto-run idle");
   await page.locator(".playback-toggle").click();
   await page.waitForFunction(() => document.querySelector(".playback-controls")?.dataset.playing === "true");
-  assert.deepEqual(errors, []);
   console.log(`Saved the rectangle comment in the Python source at ${target} s and resumed playback.`);
+
+  await page.locator("#auto-run").uncheck();
+  await page.locator("#python-scene-source").evaluate(textarea => {
+    textarea.value = [
+      "from noon import *",
+      "class MovingLabel(Scene):",
+      "    def construct(self):",
+      '        label = Text("A moving label", font_size=54)',
+      '        anchor = Text("Anchor", font_size=26, color=YELLOW).move_to((5.7, 0, 0))',
+      '        cover = Rectangle(width=2, height=0.85, stroke_width=0).set_fill(BLUE, opacity=1).move_to((-4.6, 0, 0))',
+      "        self.add(anchor)",
+      "        self.add(label, cover)",
+      "        self.play(label.animate.shift(12 * RIGHT), cover.animate.shift(10.3 * RIGHT), run_time=2, rate_func=linear)",
+      "        self.wait(0.2)",
+    ].join("\n");
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page.locator("#replace-scene").click();
+  await page.waitForFunction(priorRun => {
+    const patch = document.querySelector("#patch-status");
+    if (patch?.dataset.state === "error") throw new Error(patch.value);
+    return patch?.dataset.state === "applied" && Number(patch.dataset.runGeneration) > priorRun &&
+      window.__noonExampleGallery?.runInFlight === false;
+  }, runGeneration);
+  await inspect.click();
+  await inspectTarget.waitFor();
+  await seek(1);
+  const box = await inspectTarget.boundingBox();
+  await inspectTarget.click({ position: { x: box.width * 0.92, y: box.height / 2 } });
+  const clipping = inspector.getByText("Text bounds extend past the displayed frame.", { exact: true });
+  await clipping.waitFor();
+  const sourceLine = inspector.getByRole("button", { name: "Line 4", exact: true });
+  await sourceLine.waitFor();
+  const overlap = inspector.locator("dd").filter({ hasText: "Bounds overlap another label." });
+  await overlap.getByRole("button", { name: "Line 5", exact: true }).click();
+  assert.match(await page.locator("#python-scene-source").evaluate(textarea => {
+    const { from, to } = textarea.editorView.state.selection.main;
+    return textarea.value.slice(from, to);
+  }), /anchor = Text/);
+  await page.screenshot({ path: path.join(output, "text-overlap.png") });
+  await seek(0);
+  await clipping.waitFor({ state: "hidden" });
+  await inspectTarget.click({ position: { x: box.width / 2, y: box.height / 2 } });
+  await sourceLine.waitFor();
+  assert.equal(await clipping.count(), 0);
+  assert.equal(await overlap.count(), 0);
+  console.log("The inspector flagged clipping and linked the overlapping label, then cleared both after scrubbing back.");
+
+  const anchorLine = inspector.getByRole("button", { name: "Line 5", exact: true });
+  const smallText = inspector.getByText(/CSS px in this preview\. May be hard to read/);
+  async function selectAt(x) {
+    const current = await inspectTarget.boundingBox();
+    await inspectTarget.click({ position: { x: current.width * x, y: current.height / 2 } });
+  }
+  await selectAt(0.9);
+  await smallText.waitFor();
+  await page.screenshot({ path: path.join(output, "small-text.png") });
+  const viewRevision = await page.evaluate(async () =>
+    (await window.__noonExampleGallery.executionState()).presentationReceipt.viewRevision);
+  await page.locator("#preview-fullscreen").click();
+  await page.waitForFunction(async revision => document.fullscreenElement === document.querySelector(".preview-pane") &&
+    (await window.__noonExampleGallery.executionState()).presentationReceipt?.viewRevision > revision, viewRevision);
+  await smallText.waitFor({ state: "hidden" });
+  await selectAt(0.9);
+  await anchorLine.waitFor();
+  assert.equal(await smallText.count(), 0);
+  await page.screenshot({ path: path.join(output, "small-text-fullscreen.png") });
+  console.log("The same paused label was flagged in the smaller preview and passed in fullscreen.");
+
+  const coverage = inspector.locator("dd").filter({ hasText: /covers the visible bounds|may cover part/ });
+  await seek(1.8);
+  await selectAt(0.93);
+  await anchorLine.waitFor();
+  await coverage.getByRole("button", { name: "Line 6", exact: true }).waitFor();
+  assert.match(await coverage.innerText(), /may cover part of this label/);
+  await page.screenshot({ path: path.join(output, "text-partly-covered.png") });
+  await seek(2.1);
+  await selectAt(0.9);
+  await coverage.getByRole("button", { name: "Line 5", exact: true }).waitFor();
+  assert.match(await coverage.innerText(), /covers the visible bounds of a label/);
+  await page.screenshot({ path: path.join(output, "text-fully-covered.png") });
+  await seek(0);
+  await coverage.waitFor({ state: "hidden" });
+  await selectAt(0.9);
+  await anchorLine.waitFor();
+  assert.equal(await coverage.count(), 0);
+  console.log("The inspector linked the foreground cover and the hidden label, then cleared the warning after scrubbing back.");
+
+  await page.locator("#preview-fullscreen").click();
+  await page.waitForFunction(() => document.fullscreenElement === null);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const overflow = await page.locator(".preview-head").evaluate(header => {
+    const bounds = header.getBoundingClientRect();
+    return [...header.querySelectorAll("button:not([hidden])")].filter(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.left < bounds.left || rect.right > bounds.right;
+    }).map(button => button.textContent);
+  });
+  assert.deepEqual(overflow, [], "all preview actions must fit at phone width");
+  assert.deepEqual(errors, []);
 } finally {
   await browser?.close();
   await server.close();

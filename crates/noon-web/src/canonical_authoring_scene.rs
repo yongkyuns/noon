@@ -593,7 +593,7 @@ impl Default for CanonicalAuthoringScene {
 
 impl CanonicalAuthoringScene {
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn feedback_source(&self) -> std::cell::Ref<'_, noon_core::SemanticStore> {
+    pub(crate) fn source_site_store(&self) -> std::cell::Ref<'_, noon_core::SemanticStore> {
         self.scene.integration_store().borrow()
     }
 

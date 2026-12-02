@@ -664,6 +664,11 @@ export class ExecutionWorkerClient {
     return result.debugFrame;
   }
 
+  async inspectScenePoint(query) {
+    this.#requireStarted();
+    return (await this.#requestEngine("inspect_scene_point", { query })).sceneInspection;
+  }
+
   async feedbackTargets(query) {
     this.#requireStarted();
     return (await this.#requestEngine("feedback_targets", { query })).feedbackTargets;

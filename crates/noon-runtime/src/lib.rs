@@ -678,6 +678,13 @@ impl SceneInstance {
         self.painter_ranks.get(object_index).copied().flatten()
     }
 
+    /// Properties with authored timeline channels on this row in the selected execution revision.
+    pub fn object_timeline_properties(&self, index: u32) -> impl Iterator<Item = Property> + '_ {
+        self.compiled
+            .channels_for_object_index(index)
+            .map(|channel| channel.property)
+    }
+
     pub fn object_has_effective_driver(&self, id: ObjectId) -> bool {
         self.frame_index_for_object(id).is_some_and(|index| {
             self.effective_driver_rows.contains(&index)
