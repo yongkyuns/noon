@@ -1,16 +1,17 @@
 # API reference
 
-Look up a symbol after learning the basic scene model. Python declarations and
-Rustdoc are generated from the same source revision as this website.
+Find the API for the next operation in your scene. The Python and Rust guides map
+common tasks to the relevant types and methods. The generated references show
+signatures, defaults, and source for this version of Noon.
 
 ## Choose a reference
 
-| You are writing | Reference | Learn the model |
+| You are writing | API guide | Full index |
 | --- | --- | --- |
-| Python, in a browser or natively | [Python symbols](#python) | [Python walkthrough](python.html) |
-| Rust | [Generated Rust API](rust/noon/index.html) | [Rust walkthrough](rust.html) |
-| A native viewer | [Native host API](rust/noon_native/index.html) | [Rust library details](native-rust.html) |
-| A native export tool | [Export host API](rust/noon_export/index.html) | [Exporting visuals](export.html) |
+| Python, in a browser or natively | [Python API guide](python-api.html) | [Python symbols](#python) |
+| Rust | [Rust API guide](rust-api.html) | [Rust types, traits, and functions](rust/noon/all.html) |
+| A native viewer | [Rust hosts](rust-api.html#run-a-viewer-or-export-frames) | [Native host API](rust/noon_native/index.html) |
+| A native export tool | [Exporting visuals](export.html) | [Export host API](rust/noon_export/index.html) |
 
 ## Common starting points
 
@@ -28,18 +29,19 @@ page has a link back to this documentation. Host-specific setup is covered in
 
 ## Python
 
-Search below by class, function, constant, or source module. Each callable page
-lists its declared signature, defaults, annotations, documentation and source.
-Class pages identify bases and list declared members.
+Use **Find a symbol** below for classes, functions, constants, or source
+modules. To look up playback, open [`Scene`](python-Scene.html) and select
+`Scene.play` in **On this page**. Callable entries show the signature,
+defaults, and a link to the declaration.
 
 <!-- noon:python-index -->
 
 ## Coverage and host support
 
-The index resolves `noon.__all__`, `_PUBLIC_EXPORTS`, and local aliases without
-importing the runtime. Inherited or dynamically attached members are not expanded;
-unresolved external/runtime exports are listed explicitly. Presence in this
-reference is not a claim that every host and feature combination is supported.
+The index reads `noon.__all__` and its local declarations without importing the
+runtime. It links public base classes and shows methods inherited from local
+implementation bases. The coverage report lists unresolved exports. Methods
+attached only at runtime and external base classes are outside the static index.
 
 For behavior and restrictions, start with [scene authoring](guide.html),
 [playback](playback.html), or the [host references](reference.html).

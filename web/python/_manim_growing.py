@@ -24,6 +24,9 @@ class GrowArrow:
     """Introduce one retained Arrow from its Rust-queried start point."""
 
     def __init__(self, arrow: object, **kwargs: Any) -> None:
+        """Reveal a shared Arrow by growing it from its tail. A separate point_color is
+        unsupported.
+        """
         from _manim_arrow import Arrow
 
         if not isinstance(arrow, Arrow):
@@ -39,6 +42,7 @@ class GrowFromPoint:
     """Introduce one leaf mobject from an exact scene point."""
 
     def __init__(self, mobject: object, point: object, point_color: object | None = None, **kwargs: Any) -> None:
+        """Grow a single drawable from the specified scene point to its authored size."""
         if not isinstance(mobject, _base.Mobject) or isinstance(mobject, (_compat.Group, _compat.VGroup)):
             raise NotImplementedError("GrowFromPoint currently supports one leaf 2D Mobject; retained groups remain partial")
         self.mobject = mobject
@@ -52,6 +56,7 @@ class GrowFromCenter(GrowFromPoint):
     """Introduce one leaf mobject from its shared Rust center query."""
 
     def __init__(self, mobject: object, point_color: object | None = None, **kwargs: Any) -> None:
+        """Grow a single drawable from the center of its own bounds."""
         if not isinstance(mobject, _base.Mobject) or isinstance(mobject, (_compat.Group, _compat.VGroup)):
             raise NotImplementedError("GrowFromCenter currently supports one leaf 2D Mobject; retained groups remain partial")
         super().__init__(mobject, mobject.get_center(), point_color=point_color, **kwargs)
@@ -61,6 +66,7 @@ class GrowFromEdge(GrowFromPoint):
     """Introduce one leaf mobject from its shared Rust critical-point query."""
 
     def __init__(self, mobject: object, edge: object, point_color: object | None = None, **kwargs: Any) -> None:
+        """Grow a single drawable from the bounds point selected by edge."""
         if not isinstance(mobject, _base.Mobject) or isinstance(mobject, (_compat.Group, _compat.VGroup)):
             raise NotImplementedError("GrowFromEdge currently supports one leaf 2D Mobject; retained groups remain partial")
         direction = _base._as_vec2(edge)
@@ -72,6 +78,7 @@ class SpinInFromNothing(GrowFromCenter):
     """Grow one centered leaf with a shared Rust rotation channel."""
 
     def __init__(self, mobject: object, angle: float = math.pi / 2.0, point_color: object | None = None, **kwargs: Any) -> None:
+        """Grow a drawable from its center while rotating by an angle in radians."""
         value = float(angle)
         if not math.isfinite(value):
             raise ValueError("SpinInFromNothing angle must be finite")

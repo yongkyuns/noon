@@ -95,6 +95,9 @@ illustration or Manim render is substituted. Captures are not performance tests.
 
 ## Validation and regeneration
 
+Stage the docs on a case-sensitive filesystem. The generated Python reference
+has separate pages for symbols such as `Clip` and `clip`.
+
 After building the existing browser package, install the repository-pinned
 browser tools and FFmpeg, then run:
 

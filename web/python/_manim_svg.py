@@ -165,6 +165,7 @@ class SVGMobject(_compat.VGroup):
         _svg_string: str | None = None,
         **kwargs: Any,
     ) -> None:
+        """Import supported SVG geometry, optionally center it, and fit the requested dimensions."""
         if _create_svg_handle is None:
             raise RuntimeError("SVGMobject construction requires the shared Rust authoring host")
         if kwargs:

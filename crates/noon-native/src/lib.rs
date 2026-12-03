@@ -109,8 +109,11 @@ const CLEAR_COLOR: wgpu::Color = wgpu::Color {
 /// Minimal platform configuration for a native Noon viewport.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NativeViewportConfig {
+    /// Window title. The default is `Noon`.
     pub title: String,
+    /// Initial viewport width. The default is 960.
     pub width: u32,
+    /// Initial viewport height. The default is 540.
     pub height: u32,
     /// Opt in to session-owned cursor-anchored inspection zoom. Authored camera
     /// values and time remain unchanged; ordinary native viewports default off.
@@ -138,6 +141,7 @@ impl Default for NativeViewportConfig {
     }
 }
 
+/// An error starting a native viewport or running its scene, input, or audio.
 #[derive(Debug)]
 pub enum NativeHostError {
     AudioOutputUnavailable,

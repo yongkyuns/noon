@@ -85,6 +85,7 @@ class ShowIncreasingSubsets:
         reverse_rate_function: bool = False,
         **kwargs: Any,
     ) -> None:
+        """Reveal an increasing prefix of the group's members as the animation progresses."""
         if suspend_mobject_updating:
             raise NotImplementedError(
                 "suspend_mobject_updating=True is not yet supported for subset-display parity"
@@ -112,6 +113,7 @@ class ShowSubmobjectsOneByOne(ShowIncreasingSubsets):
         int_func: object = math.ceil,
         **kwargs: Any,
     ) -> None:
+        """Show one member of an iterable group at a time, in order."""
         try:
             members = list(group)  # type: ignore[arg-type]
         except TypeError as error:

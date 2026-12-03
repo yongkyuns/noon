@@ -10,42 +10,51 @@ U = TypeVar("U")
 
 
 def adjacent_n_tuples(objects, n):
+    """Yield consecutive windows of n entries, wrapping around the end of the input."""
     return zip(*([*objects[k:], *objects[:k]] for k in range(n)), strict=True)
 
 
 def adjacent_pairs(objects):
+    """Yield neighboring pairs, including the last and first elements as a pair."""
     return adjacent_n_tuples(objects, 2)
 
 
 def all_elements_are_instances(iterable, Class):
+    """Return whether every element is an instance of Class."""
     return all(isinstance(element, Class) for element in iterable)
 
 
 def concatenate_lists(*list_of_lists):
+    """Collect the elements of each input iterable in order into one list."""
     return [item for items in list_of_lists for item in items]
 
 
 def list_difference_update(l1, l2):
+    """Return the entries from l1 that are absent from l2."""
     return [element for element in l1 if element not in l2]
 
 
 def list_update(l1, l2):
+    """Keep entries of l1 absent from l2, then append all entries from l2."""
     return list_difference_update(l1, l2) + list(l2)
 
 
 def listify(obj):
+    """Convert an iterable to a list or wrap a single value. Strings stay whole."""
     if isinstance(obj, str):
         return [obj]
     return list(obj) if isinstance(obj, Iterable) else [obj]
 
 
 def tuplify(obj):
+    """Convert an iterable to a tuple or wrap a single value. Strings stay whole."""
     if isinstance(obj, str):
         return (obj,)
     return tuple(obj) if isinstance(obj, Iterable) else (obj,)
 
 
 def make_even(iterable_1, iterable_2):
+    """Return two lists of equal length by repeating elements at evenly spaced indices."""
     first, second = list(iterable_1), list(iterable_2)
     length = max(len(first), len(second))
     return ([first[(index * len(first)) // length] for index in range(length)],
@@ -53,12 +62,14 @@ def make_even(iterable_1, iterable_2):
 
 
 def make_even_by_cycling(iterable_1, iterable_2):
+    """Return two lists of equal length by cycling the shorter input."""
     length = max(len(iterable_1), len(iterable_2))
     first, second = cycle(iterable_1), cycle(iterable_2)
     return ([next(first) for _ in range(length)], [next(second) for _ in range(length)])
 
 
 def remove_list_redundancies(lst):
+    """Keep the last occurrence of each hashable value in its original relative order."""
     result, used = [], set()
     for value in reversed(lst):
         if value not in used:
@@ -139,6 +150,7 @@ def resize_with_interpolation(nparray, length):
 
 
 def stretch_array_to_length(nparray, length):
+    """Expand an array to the requested length by repeating rows. Shortening raises Warning."""
     import numpy as np
     current = len(nparray)
     if current > length:

@@ -21,6 +21,9 @@ class DashedLine(_compat.Line):
         dashed_ratio: float = 0.5,
         **kwargs: Any,
     ) -> None:
+        """Build a dashed segment between two points. dash_length is in scene units and
+        dashed_ratio sets the painted fraction.
+        """
         if _shared._create_geometry_handle is None:
             raise RuntimeError("DashedLine requires the shared browser geometry bridge")
 

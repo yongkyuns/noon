@@ -9,6 +9,9 @@ class VideoSource:
     __slots__ = ("_handle",)
 
     def __init__(self):
+        """Use await VideoSource.from_upload() to prepare a source. Direct construction
+        raises TypeError.
+        """
         raise TypeError("use await VideoSource.from_upload()")
 
     @classmethod

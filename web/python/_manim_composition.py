@@ -35,6 +35,7 @@ class Wait:
         rate_func: object = None,
         **kwargs: Any,
     ) -> None:
+        """Create a wait interval of run_time seconds. Callable stop conditions are unsupported."""
         if stop_condition is not None:
             raise NotImplementedError(
                 "Wait(stop_condition=...) requires runtime polling and is not deterministic"
@@ -66,6 +67,7 @@ class UpdateFromFunc:
         rate_func: object = None,
         **kwargs: Any,
     ) -> None:
+        """Run update_function on the specified mobject during this animation."""
         if not isinstance(mobject, _base.Mobject):
             raise TypeError("UpdateFromFunc target must be a Mobject")
         if not callable(update_function):
@@ -87,6 +89,7 @@ class Add:
     """Introduce one or more mobjects at an exact authored timeline instant."""
 
     def __init__(self, *mobjects: object, run_time: float = 0.0, **kwargs: Any) -> None:
+        """Create a timeline action to add the supplied mobjects, with zero duration by default."""
         if not mobjects:
             raise ValueError("Add requires at least one Mobject")
         for mobject in mobjects:
@@ -120,6 +123,9 @@ class AnimationGroup:
         lag_ratio: float = 0.0,
         **kwargs: Any,
     ) -> None:
+        """Compose animations with a shared duration or easing. lag_ratio controls the
+        relative delay between starts.
+        """
         if kwargs:
             unsupported = ", ".join(sorted(kwargs))
             raise NotImplementedError(
@@ -139,17 +145,21 @@ class AnimationGroup:
 
 
 class Succession(AnimationGroup):
+    """Compose animations in sequence by default."""
     def __init__(self, *animations: object, lag_ratio: float = 1.0, **kwargs: Any):
+        """Use a default lag ratio of one so each child starts when the preceding child finishes."""
         super().__init__(*animations, lag_ratio=lag_ratio, **kwargs)
 
 
 class LaggedStart(AnimationGroup):
+    """Compose animations with staggered start times."""
     def __init__(
         self,
         *animations: object,
         lag_ratio: float = DEFAULT_LAGGED_START_LAG_RATIO,
         **kwargs: Any,
     ) -> None:
+        """Create an animation group with a nonzero default lag ratio."""
         super().__init__(*animations, lag_ratio=lag_ratio, **kwargs)
 
 
@@ -165,6 +175,9 @@ class LaggedStartMap(LaggedStart):
         lag_ratio: float = DEFAULT_LAGGED_START_LAG_RATIO,
         **kwargs: Any,
     ) -> None:
+        """Build one animation per member, optionally using arg_creator to prepare its
+        arguments, then stagger their starts.
+        """
         if not callable(animation_class):
             raise TypeError("animation_class must be callable")
         try:

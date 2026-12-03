@@ -118,6 +118,7 @@ class Brace(_compat.VMobject):
         background_stroke_color: object = _base.BLACK,
         **kwargs: Any,
     ) -> None:
+        """Fit a brace to the target bounds on the given side with buff scene units of clearance."""
         _require_geometry_host("Brace")
         target = _brace_target_handle(mobject)
         direction_value = _base._as_vec2(direction)
@@ -213,6 +214,7 @@ class BraceBetweenPoints(Brace):
         direction: object = _base.ORIGIN,
         **kwargs: Any,
     ) -> None:
+        """Place a brace along the segment between two points, with an optional side direction."""
         _require_geometry_host("BraceBetweenPoints")
         first = _base._as_vec2(point_1)
         second = _base._as_vec2(point_2)
@@ -265,6 +267,7 @@ class BraceLabel(_compat.VGroup):
         brace_config: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> None:
+        """Group a fitted brace and a label created by label_constructor."""
         constructor = _explicit_label_constructor(label_constructor)
         font_size_value = _shared._ir._positive_number("font_size", font_size)
         group_options = dict(kwargs)
@@ -336,6 +339,7 @@ class BraceLabel(_compat.VGroup):
         self.brace, self.label = self.submobjects
 
     def creation_anim(self, label_anim=None, brace_anim=None):
+        """Build the brace and label entrance animations, using growth and fade by default."""
         if label_anim is None:
             label_anim = getattr(_base, "FadeIn")
         if brace_anim is None:
@@ -344,6 +348,9 @@ class BraceLabel(_compat.VGroup):
         return animation_group(brace_anim(self.brace), label_anim(self.label))
 
     def shift_brace(self, obj: _base.Mobject, **kwargs: Any) -> BraceLabel:
+        """Fit the existing brace and label to a new target. Additional option changes are
+        unsupported.
+        """
         if kwargs:
             raise NotImplementedError("shift_brace option changes are not yet supported")
         if isinstance(obj, list):
@@ -357,6 +364,7 @@ class BraceLabel(_compat.VGroup):
         return self
 
     def change_label(self, *text: str, **kwargs: Any) -> BraceLabel:
+        """Replace the label with one built by the configured label constructor."""
         label = self.label_constructor(*text, **kwargs)
         anchor = _shared._layout_anchor(label)
         if anchor is None:
@@ -367,6 +375,7 @@ class BraceLabel(_compat.VGroup):
         return self
 
     def change_brace_label(self, obj: _base.Mobject, *text: str, **kwargs: Any) -> BraceLabel:
+        """Fit the brace to a new target and replace its label in the same operation."""
         if isinstance(obj, list):
             obj = _compat.VGroup(*obj)
         target = _shared._layout_anchor(obj)
@@ -393,6 +402,7 @@ class BraceText(BraceLabel):
         label_constructor: object | None = None,
         **kwargs: Any,
     ) -> None:
+        """Create a brace label using the plain Text constructor by default."""
         constructor = (
             _required_text_constructor("Text", "BraceText")
             if label_constructor is None

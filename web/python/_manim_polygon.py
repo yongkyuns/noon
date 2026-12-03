@@ -34,6 +34,7 @@ def _finish(self, method, args, kwargs):
 class Polygram(_compat.VMobject):
     """Closed planar vertex groups; geometry is constructed by Rust."""
     def __init__(self, *vertex_groups, color=_base.BLUE, **kwargs):
+        """Create a vector shape from one or more vertex groups in scene coordinates."""
         from _noon_host import array_value as to_js
         groups = [[_base._as_vec2(point) for point in group] for group in vertex_groups]
         coordinates = to_js([component for group in groups for point in group for component in point])
@@ -41,20 +42,28 @@ class Polygram(_compat.VMobject):
         _finish(self, "polygram", (coordinates, lengths), dict(kwargs, color=color))
 
     def get_vertices(self):
+        """Return the starting anchors of the polygon segments."""
         return self.get_start_anchors()
 
     def get_vertex_groups(self):
+        """Return the vertices separated by polygon component."""
         from _manim_path_queries import vertex_groups
         return vertex_groups(self)
 
 
 class Polygon(Polygram):
+    """A single closed polygon with corners at the supplied scene points."""
     def __init__(self, *vertices, **kwargs):
+        """Create a closed polygon from an ordered sequence of vertices."""
         super().__init__(vertices, **kwargs)
 
 
 class RegularPolygram(Polygram):
+    """A regular figure that connects equally spaced points using a fixed vertex stride."""
     def __init__(self, num_vertices, *, density=2, radius=1, start_angle=None, **kwargs):
+        """Set the vertex count, connection stride, radius, and optional starting angle in
+        radians.
+        """
         resolved_start_angle = _finish(self, "regularPolygram", (
             _count("num_vertices", num_vertices), _count("density", density),
             _base._ir._finite_number("radius", radius), _optional_number("start_angle", start_angle),
@@ -63,13 +72,17 @@ class RegularPolygram(Polygram):
 
 
 class RegularPolygon(RegularPolygram):
+    """A closed polygon with equally spaced vertices on a circle."""
     def __init__(self, n=6, **kwargs):
+        """Construct an n-sided polygon by connecting consecutive vertices."""
         super().__init__(n, density=1, **kwargs)
 
 
 class Star(Polygon):
+    """A closed star outline with alternating outer and inner vertices."""
     def __init__(self, n=5, *, outer_radius=1, inner_radius=None, density=2,
                  start_angle=_base.TAU / 4, **kwargs):
+        """Construct an n-point star with the given radii and starting angle in radians."""
         resolved_start_angle = _finish(self, "star", (
             _count("n", n), _base._ir._finite_number("outer_radius", outer_radius),
             _optional_number("inner_radius", inner_radius), _count("density", density),

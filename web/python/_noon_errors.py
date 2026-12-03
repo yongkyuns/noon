@@ -12,6 +12,7 @@ from typing import NoReturn
 
 @dataclass(frozen=True)
 class NoonErrorCause:
+    """Structured engine diagnostic with a category, code, and message."""
     category: str
     code: str
     message: str
@@ -22,6 +23,7 @@ class NoonError(Exception):
     """A shared-engine failure, retaining the exact original JS exception."""
 
     def __init__(self, diagnostic: NoonErrorCause, js_error: object, operation: str | None):
+        """Preserve a structured diagnostic and the operation that raised it."""
         super().__init__(diagnostic.message)
         self.category = diagnostic.category
         self.code = diagnostic.code
@@ -31,6 +33,7 @@ class NoonError(Exception):
 
 
 class NoonValueError(NoonError, ValueError):
+    """The engine rejected an argument or value."""
     pass
 
 
@@ -39,34 +42,42 @@ class NoonIndexError(NoonError, IndexError):
 
 
 class NoonForeignHandleError(NoonError, ValueError):
+    """A handle belongs to a different scene or owner."""
     pass
 
 
 class NoonStaleHandleError(NoonError, ReferenceError):
+    """The handle no longer identifies a valid engine object."""
     pass
 
 
 class NoonMissingResourceError(NoonError, LookupError):
+    """The requested resource could not be found."""
     pass
 
 
 class NoonUnsupportedError(NoonError, NotImplementedError):
+    """The requested operation or options are unsupported by this path."""
     pass
 
 
 class NoonPendingError(NoonError, RuntimeError):
+    """The requested result is still pending."""
     pass
 
 
 class NoonStalePublicationError(NoonError, RuntimeError):
+    """The observation or operation refers to an outdated publication."""
     pass
 
 
 class NoonCallbackError(NoonError, RuntimeError):
+    """Authoring or execution through a host callback failed."""
     pass
 
 
 class NoonOwnershipError(NoonError, RuntimeError):
+    """The engine rejected an ownership transfer or recovery operation."""
     def take_player(self):
         """Consume the original Rust rejection and recover its exact player.
 

@@ -1,16 +1,15 @@
 # Troubleshooting
 
-Begin with an unchanged example on the exact host you intend to use. Record the
-source revision, operating system, browser or interpreter, and the full diagnostic
-when reporting a problem.
+Start with the matching symptom below. Try the unchanged example on the same
+host so you can tell whether the problem is in setup, playback, or your edits.
 
 ## The preview is blank
 
-On a phone or tablet, tap **Play scene**. The first execution needs network access for Pyodide
-and a supported graphics backend. A loading message is not proof of rendered
-output. A failed document load has a **Retry** action. For Python/runtime errors,
-switch to **Code** and inspect the existing gallery diagnostics; correcting the
-source runs it again automatically.
+If the preview shows **Play scene**, tap it. The first run needs a network
+connection and WebGPU or WebGL2. If **Retry** appears, use it to reload the
+preview. If the scene reports an error, open **Code** for the diagnostic and
+correct the draft. Try [the unchanged first scene](../../playground.html?catalog=showcase&example=showcase-first-scene)
+in the full playground to compare.
 
 ## Editing does not update the view
 
@@ -37,10 +36,11 @@ implicit asset or font behavior.
 
 ## Seek, restart, or export is unavailable
 
-A live callback, unrecorded input, unfinished source continuation or unsupported
-replay domain may prevent the operation. This is not solved by forcing a seek
-button to appear. Check [playback](playback.html), the source's dependencies, and
-the export profile's documented admission requirements.
+If the timeline shows a striped end, the scene is still preparing. Seek within
+the available range or wait for more of it to become ready. **Replay unavailable**
+means the viewer cannot use retained history for that run. Live callbacks and
+unrecorded input can cause this. See [how playback reports readiness](playback.html#run-replay-and-restart)
+and [what each export path supports](export.html).
 
 ## MP4 creation fails
 

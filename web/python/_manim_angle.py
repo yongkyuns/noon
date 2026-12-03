@@ -8,9 +8,13 @@ from _noon_errors import engine_call, NoonError, raise_engine_error
 
 
 class Angle(_compat.VMobject):
+    """A drawable marking the angle between two lines."""
     def __init__(self, line1, line2, radius=None, quadrant=(1, 1), other_angle=False,
                  dot=False, dot_radius=None, dot_distance=0.55, dot_color=_base.WHITE,
                  elbow=False, **kwargs):
+        """Construct an angle mark from two lines with an optional radius, quadrant, dot, or
+        elbow.
+        """
         _require_geometry_host("Angle")
         if not isinstance(line1, _compat.Line) or not isinstance(line2, _compat.Line):
             raise TypeError("Angle requires two Line objects")
@@ -49,9 +53,11 @@ class Angle(_compat.VMobject):
         return Angle(_compat.Line(B, A), _compat.Line(B, C), **kwargs)
 
     def get_lines(self):
+        """Return the original two lines as a vector group."""
         return _compat.VGroup(*self.lines)
 
     def get_value(self, degrees=False):
+        """Return the angle in radians, or in degrees when requested."""
         handle = _shared._handle_for(self)
         if handle is None:
             raise RuntimeError("Angle observation requires the shared Rust authoring host")
@@ -64,10 +70,12 @@ class Angle(_compat.VMobject):
 
     @property
     def angle_value(self):
+        """The currently stored angle in radians."""
         return self.get_value()
 
     @angle_value.setter
     def angle_value(self, value):
+        """Set the angle value from a finite radian measure."""
         radians = _shared._ir._finite_number("angle_value", value)
         context = _shared._path_authoring_context(self)
         handle = _shared._handle_for(self)
@@ -85,5 +93,7 @@ class Angle(_compat.VMobject):
 
 
 class RightAngle(Angle):
+    """An elbow-shaped mark for an angle between two lines."""
     def __init__(self, line1, line2, length=None, **kwargs):
+        """Create an elbow mark with optional arm length."""
         super().__init__(line1, line2, radius=length, elbow=True, **kwargs)

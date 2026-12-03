@@ -50,6 +50,9 @@ class ImplicitFunction(_plot._compat.VMobject):
 
     def __init__(self, func, x_range=None, y_range=None, min_depth=5,
                  max_quads=1500, use_smoothing=True, color=None, **kwargs):
+        """Sample the zero contour of func(x, y) over the given ranges with a bounded
+        subdivision budget.
+        """
         _plot._callable(func)
         if _plot._shared._geometry_options is None:
             raise RuntimeError("implicit curves require the shared Rust authoring host")

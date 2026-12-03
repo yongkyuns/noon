@@ -26,7 +26,7 @@
     <section class="wrap hero" aria-labelledby="intro-title">
       <div class="hero-copy">
         <h1 id="intro-title">Noon</h1>
-        <p class="lede">Noon is an experimental, open-source animation engine written in Rust and inspired by Manim. The browser playground runs Python scenes. The repository has examples in Python and Rust that run locally.</p>
+        <p class="lede">Write a scene in Python or Rust to animate a diagram, explain an idea, or build an interactive visual. Try Python in the browser, or run scenes locally with Noon's shared Rust engine. Noon is experimental and draws on Manim.</p>
         <div class="actions"><a class="button" href="./playground.html?catalog=showcase&amp;example=showcase-first-scene">Open the playground <span aria-hidden="true">↗</span></a><a class="button secondary" href="./site/docs/getting-started.html">Getting started <span aria-hidden="true">→</span></a></div>
       </div>
       <figure class="featured">
@@ -89,10 +89,10 @@
 cd noon
 python3 scripts/build-native-python.py --profile dev
 PYTHONPATH=build/python python3 -m noon_native \
-  web/python/examples/ordinary_affine_play.py</code></pre><p>This builds the native extension from source. It does not use a browser. <a href="./site/docs/native-python.html">Native Python setup and current limits ↗</a></p></div></details>
+  web/python/examples/first_lesson.py</code></pre><p>A native window shows two shapes moving together in two steps. <a href="./site/docs/installation.html#native-python">Native Python setup ↗</a></p></div></details>
         <details><summary>Native Rust <span>No Python dependency</span></summary><div class="details-body"><p>Clone the repository and run a native example with its pinned Rust toolchain:</p><pre><code>git clone https://github.com/yongkyuns/noon.git
 cd noon
-cargo run -p noon-native --example ordinary_affine_play</code></pre><p><a href="https://github.com/yongkyuns/noon/tree/master/crates/noon-native/examples">Browse Rust examples ↗</a> · <a href="./site/docs/reference.html#authoring">Rust authoring reference ↗</a></p></div></details>
+cargo run --locked -p noon-native --example first_lesson</code></pre><p>Run the same lesson through the native Rust host. <a href="./site/docs/rust.html">Rust walkthrough ↗</a></p></div></details>
       </div>
     </div></section>
     <section class="wrap section about" id="about" aria-labelledby="about-title">

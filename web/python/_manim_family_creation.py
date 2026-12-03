@@ -27,6 +27,7 @@ class Write:
         reverse: bool = False,
         **kwargs: Any,
     ) -> None:
+        """Reveal a drawable or group in writing order. Set reverse to change that order."""
         if not isinstance(vmobject, (_base.Mobject, _compat.Group)):
             raise TypeError("Write target must be a Mobject or Group")
 
@@ -75,6 +76,9 @@ class Unwrite(Write):
         reverse: bool = True,
         **kwargs: Any,
     ) -> None:
+        """Reverse the writing reveal. The animation supplies its own reverse_rate_function
+        option.
+        """
         if "reverse_rate_function" in kwargs:
             raise TypeError("Unwrite owns reverse_rate_function=True")
         animation_kwargs = dict(kwargs)

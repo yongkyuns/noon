@@ -129,6 +129,9 @@ class ImageMobject(_base.Mobject):
     def __init__(self, filename_or_array, scale_to_resolution=1080, invert=False,
                  image_mode="RGBA", *, resampling_algorithm=3, height=None,
                  opacity=1.0, z_index=0.0, pixel_array_dtype="uint8", **kwargs):
+        """Prepare an image from a supported file or pixel array. Set height for scene size
+        or choose scale_to_resolution for the default mapping.
+        """
         if kwargs:
             raise NotImplementedError("unsupported ImageMobject option(s): " + ", ".join(sorted(kwargs)))
         if invert or image_mode != "RGBA" or pixel_array_dtype != "uint8":
@@ -178,13 +181,18 @@ class ImageMobject(_base.Mobject):
 
     @property
     def pixel_width(self):
+        """The width of the retained source in pixels."""
         return int(engine_call(self._semantic_handle.imagePixelWidth))
 
     @property
     def pixel_height(self):
+        """The height of the retained source in pixels."""
         return int(engine_call(self._semantic_handle.imagePixelHeight))
 
     def set_resampling_algorithm(self, algorithm):
+        """Select the image sampling algorithm. Edits during an active callback overlay are
+        unsupported.
+        """
         sampler = _sampling(algorithm)
         handle = _handle_for(self)
         if handle is None:
@@ -199,10 +207,15 @@ class ImageMobject(_base.Mobject):
     def fade(self, darkness=0.5, family=True):
         # Manim resets opacity from original image alpha; vector fade multiplies
         # current paint alpha. Keep the image contract explicit until #79 owns it.
+        """The image fade compatibility method is unsupported and raises NotImplementedError."""
         raise NotImplementedError("ImageMobject.fade requires the shared image alpha reset operation")
 
     def set_color(self, *args, **kwargs):
+        """Retained image pixels are immutable. Use a new image to change their colors."""
         raise NotImplementedError("image pixels are immutable; construct a new image to replace colors")
 
     def get_pixel_array(self):
+        """This immutable image API does not expose a pixel-array view. The method raises
+        NotImplementedError.
+        """
         raise NotImplementedError("mutable pixel-array access is not supported by immutable retained images")

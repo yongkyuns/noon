@@ -1,18 +1,19 @@
 # Playback and interaction
 
-The website, full editor, and native viewer are hosts of the same engine, but not
-every source supports the same playback operations.
+Pause, seek, or restart a scene from the full playground. The controls show
+which parts are ready to replay. Availability depends on how the scene is authored.
 
 ## Run, replay, and restart
 
-**Run** executes a source program. Replay uses a qualified prepared scene or its
-retained history; it must not silently rerun source. Restart is available only
-when the viewer has a replayable owner. For a callback-dependent or input-driven
-source, the UI may truthfully report that seeking or replay is unavailable.
+**Run** executes the source again. **Restart** returns to the beginning using
+prepared history when replay is available. You can seek into prepared history
+on the first run as soon as it becomes available. For example, `0.00 / 4.00+ s`
+means the timeline is ready through four seconds and the total duration is
+still unknown.
 
-Use the full playground's status and diagnostics when a capability is gated.
-The embedded view uses the same execution path but hides the full playback
-toolbar. Open the playground for explicit playback and inspection controls.
+Some callback-dependent or input-driven scenes do not retain seekable history.
+If the controls stay disabled, check the playground status and
+[troubleshooting](troubleshooting.html#seek-restart-or-export-is-unavailable).
 
 ## Lesson sections
 
@@ -23,27 +24,32 @@ not interpolation keyframes.
 
 ## Keyboard controls
 
-Focus the playback panel, not the source editor, before using shortcuts. The
-canonical [browser integration guide](web-runtime.html#lesson-key-points)
-documents Space for play/pause, Left/Right for seeking, Page Up/Page Down for
-section navigation and Home for restart. Focused buttons, sliders and editors
-retain their normal keyboard behavior.
+Focus the playback panel to use **Space** for play or pause, **Left/Right** to
+seek five seconds, **Page Up/Page Down** to navigate lesson sections, and
+**Home** to restart. Buttons, sliders, and the source editor keep their own
+keyboard behavior. See [all playground shortcuts](web-runtime.html#lesson-key-points).
+
+In an embedded **View**, focus the scene and use **Space** to pause or play,
+**Home** to restart, and the arrow keys to seek when the scene supports playback.
+
+## Click and camera controls
+
+In the playground, click a drawable to briefly indicate it while the scene is
+playing or paused. A drawable in one mounted group can pulse with that group.
+In a 3D scene, drag to orbit, Shift-drag to pan, and scroll to zoom. Double-click
+to ease back to the scripted camera. These camera changes stay in the viewer.
+Scenes with [authored input actions](reference.html#source-declared-click-indication)
+can attach their own behavior to a click.
 
 ## Documentation preview lifecycle
 
-Embedded scenes start when the page loads. **View** shows the live canvas;
-**Code** exposes the same Python editor as the gallery. Source edits use the
-existing typing debounce, composition handling, run replacement and diagnostics.
-No second clock, source buffer or hot-reload implementation is involved.
+Embedded scenes start automatically with a mouse or trackpad. On touch devices,
+tap **Play scene** to start a preview. Up to two touch previews can run together.
+Close one to start another.
 
-View changes preserve source and runtime state, and examples do not close one
-another. Navigation retires the embedded contexts. Back/forward restoration
-retains the editor draft and resumes it using the ordinary gallery Run action.
-Code edits execute source again; changing View/Code does not.
-
-The website theme affects the controls, never authored scene colors. The code
-editor retains the gallery's syntax theme. Runtime loading and error messages
-appear only when necessary; the normal View shows the scene and View/Code switch.
+**Code** opens the Python editor. A pause in typing runs the revised source.
+Switching between **View** and **Code** keeps your draft and playback position.
+Open the full playground to see the timeline and playback toolbar.
 
 ## Audio and live input
 
@@ -52,7 +58,3 @@ produce sound; picture and audio share the engine's authored time. Supported
 finite audio declarations, callback restrictions and export combinations are
 listed in [browser integration](web-runtime.html#background-audio-and-scene-navigation).
 Native Python does not automatically inherit every browser audio capability.
-
-In an embedded **View**, focus the scene and use **Space** to pause or play,
-**Home** to restart, and the arrow keys to seek when the scene supports playback.
-These shortcuts use the same controller as the full gallery.

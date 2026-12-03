@@ -1,7 +1,8 @@
 # Scene authoring
 
-Start with the [Python](python.html) or [Rust](rust.html) walkthrough. This chapter
-connects the common authoring concepts to the reference and runnable examples.
+Group shapes so they move together, then decide which changes happen at the
+same time. The [Python](python.html) and [Rust](rust.html) walkthroughs introduce
+these ideas with a runnable scene.
 
 ## Scene, objects, and layout
 
@@ -14,6 +15,12 @@ Use families when several shapes should share an animation. Keep permanent
 scene edits distinct from effective values produced by an active animation or
 updater; this distinction matters when querying live state and adding callbacks.
 The [implementation reference](reference.html#authoring) explains these boundaries.
+
+To keep a line or arrow attached to moving 2D shapes, use `Scene.connect` and
+add the returned group to the scene. Anchors are points in each shape's local
+coordinates and follow the shape's transforms. See the
+[anchored connectors example](../../crates/noon-python/examples/anchored_connectors.py)
+and its [native Rust counterpart](../../crates/noon-native/examples/anchored_connectors.rs).
 
 ## Introduce and animate objects
 
@@ -57,12 +64,44 @@ wave fields and a shared shader material; it is not a numerical wave simulation.
 backdrop effects. Full details remain in
 [paints, effects and shader materials](reference.html#paints-effects-and-shader-materials).
 
+### Sketch strokes
+
+Use `stroke=SketchStroke(TEAL, roughness=1.25, seed=8)` when creating a shape,
+or `obj.set_stroke(SketchStroke(TEAL), width=3)` to style an existing object.
+Noon adapts [RoughJS](https://github.com/rough-stuff/rough) stroke algorithms
+to retained contours. The [hand-drawn diagram](../../web/python/examples/hand_drawn.py)
+pairs a seeded stroke with `HatchPaint` and `Create`. See also
+[open paths and filled contours](../../web/python/examples/hand_drawn_paths.py)
+and [text and equation outlines](../../web/python/examples/showcase_sketch_text.py).
+Run the paired native diagram from the checkout with
+`cargo run --locked -p noon-native --example hand_drawn`.
+
 ## Spatial scenes and cameras
 
 Spatial geometry, world transforms and cameras use the shared Rust operations,
 not a separate scene engine. Coverage differs by host and feature combination.
 Consult the spatial sections in [the reference](reference.html), then run the
 paired source example on the actual target before relying on a capability.
+
+- **Reveal geometry during an orbit.** The
+  [3D sketch paths](../../web/python/examples/sketch_paths_3d.py) draw strokes
+  while their fills appear. [Surface Create](../../web/python/examples/surface_create.py)
+  reveals a checkerboard saddle along its `u` parameter.
+- **Show edges or the outline.** [Cube](../../web/python/examples/cube_sketch_wireframe.py)
+  and [prism](../../web/python/examples/prism_sketch_wireframe.py) sketch their edges.
+  [Mesh creases](../../web/python/examples/mesh_sketch_creases.py) omit shared coplanar
+  edges of a closed mesh. The [mesh silhouette](../../web/python/examples/mesh_sketch_silhouette.py)
+  uses `silhouette=True` to keep the contour as the camera moves.
+- **Follow smooth silhouettes.** Compare the
+  [sphere](../../web/python/examples/sphere_sketch_silhouette.py),
+  [capped cylinder](../../web/python/examples/cylinder_sketch_silhouette.py),
+  [capped cone](../../web/python/examples/cone_sketch_silhouette.py),
+  [torus](../../web/python/examples/torus_sketch_silhouette.py), and
+  [Line3D](../../web/python/examples/line3d_sketch_silhouette.py) examples.
+  For Line3D, `thickness` is the tube radius.
+
+The [native examples directory](../../crates/noon-native/examples) includes
+the matching scenes for these sketch and reveal techniques.
 
 ## Callbacks and interaction
 

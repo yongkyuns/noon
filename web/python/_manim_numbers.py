@@ -17,6 +17,7 @@ except ImportError:
     _create_variable = None
 
 class DecimalNumber(_RetainedTextMobject):
+    """A retained numeric display that keeps its formatting when the value changes."""
     @classmethod
     def _from_numeric_handle(cls, handle, context, *, color=None, presentation_applied=False):
         number = object.__new__(cls)
@@ -37,6 +38,7 @@ class DecimalNumber(_RetainedTextMobject):
         if _from_mobject is None: raise RuntimeError("DecimalNumber requires Noon's shared Rust authoring runtime")
         self._numeric_handle = engine_call(_from_mobject, self._semantic_handle)
     def __init__(self, number: float = 0, *, num_decimal_places: int = 2, include_sign: bool = False, group_with_commas: bool = True, show_ellipsis: bool = False, unit: str | None = None, font_size: float = 48.0, color: _base.Color = _base.WHITE, **kwargs):
+        """Format a number as text with configurable decimal places, sign, grouping, and unit."""
         opacity = float(kwargs.pop("opacity", 1.0))
         sketch = _text_sketch_arguments(kwargs)
         if kwargs: raise NotImplementedError("unsupported DecimalNumber option(s): " + ", ".join(sorted(kwargs)))
@@ -56,26 +58,35 @@ class DecimalNumber(_RetainedTextMobject):
             self.set_stroke(*sketch)
     @property
     def font_size(self) -> float:
+        """The current font size of the numeric display."""
         context = _semantic._object_authoring_context(self) if self._scene is not None else None
         return float(engine_call(self._numeric_handle.fontSize, context))
     def get_value(self) -> float:
+        """Return the numeric value before display formatting."""
         context = _semantic._object_authoring_context(self) if self._scene is not None else None
         return float(engine_call(self._numeric_handle.value, context))
     def set_value(self, number: float):
+        """Update the value and regenerate the formatted text."""
         context = _semantic._path_authoring_context(self)
         engine_call(self._numeric_handle.setValue, float(number), context)
         self._source = str(engine_call(self._numeric_handle.text))
         return self
 
     def increment_value(self, delta: float):
+        """Add delta to the stored value and refresh the formatted text."""
         context = _semantic._path_authoring_context(self)
         engine_call(self._numeric_handle.incrementValue, float(delta), context)
         self._source = str(engine_call(self._numeric_handle.text))
         return self
 
 class Integer(DecimalNumber):
-    def __init__(self, number: float = 0, **kwargs): kwargs["num_decimal_places"] = 0; super().__init__(number, **kwargs)
+    """A numeric display with zero decimal places."""
+    def __init__(self, number: float = 0, **kwargs):
+        """Create a numeric display using integer formatting."""
+        kwargs["num_decimal_places"] = 0
+        super().__init__(number, **kwargs)
     def get_value(self) -> int:
+        """Return the value using the display's integer conversion."""
         context = _semantic._object_authoring_context(self) if self._scene is not None else None
         return int(engine_call(self._numeric_handle.integerValue, context))
 
@@ -84,6 +95,9 @@ class Variable(_compat.VGroup):
     """Shared Rust `label = value` composite driven by one ValueTracker."""
 
     def __init__(self, var, label, var_type=DecimalNumber, **kwargs):
+        """Create a label and value display backed by a ValueTracker. Use var_type to select
+        the display class.
+        """
         from _manim_latex import MathTex
         from _manim_reactive import ValueTracker, _current_authoring_scene
         from _manim_semantic_handles import (

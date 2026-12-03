@@ -53,6 +53,9 @@ class AudioSource:
     __slots__ = ("_handle",)
 
     def __init__(self):
+        """Construct sources with small_discovery or from_interleaved. Direct construction
+        raises TypeError.
+        """
         raise TypeError("use AudioSource.small_discovery() or AudioSource.from_interleaved()")
 
     @classmethod
@@ -90,14 +93,17 @@ class AudioSource:
 
     @property
     def sample_rate(self):
+        """The number of audio frames per second."""
         return int(self._handle.sampleRate)
 
     @property
     def channels(self):
+        """The number of channels in each frame."""
         return int(self._handle.channels)
 
     @property
     def frames(self):
+        """The number of multichannel frames in the source."""
         return int(self._handle.frames)
 
     def __copy__(self):
@@ -113,6 +119,7 @@ class AudioClip:
     __slots__ = ("_handle",)
 
     def __init__(self):
+        """Use Scene.audio to schedule and obtain a clip. Direct construction raises TypeError."""
         raise TypeError("obtain an AudioClip from Scene.audio()")
 
     @classmethod
@@ -123,14 +130,17 @@ class AudioClip:
 
     @property
     def start_time(self):
+        """The clip's start on the authored timeline in seconds."""
         return float(engine_call(lambda: self._handle.startTime, operation="AudioClip.start_time"))
 
     @property
     def end_time(self):
+        """The clip's end on the authored timeline in seconds."""
         return float(engine_call(lambda: self._handle.endTime, operation="AudioClip.end_time"))
 
     @property
     def duration(self):
+        """The scheduled clip duration in seconds."""
         return float(engine_call(lambda: self._handle.duration, operation="AudioClip.duration"))
 
     def __copy__(self):

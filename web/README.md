@@ -1,6 +1,15 @@
 # Noon WebGPU demo
 
-The direct Rust/WASM examples author, lower, execute, and render through typed Rust boundaries in one WASM context. The optional Pyodide authoring worker uses the same shared semantic operations; its separate execution worker is an explicit cross-context transport boundary.
+Use the browser playground to edit and run Python scenes, or build the direct
+Rust/WASM examples to test Rust authoring on a browser canvas. The Python
+playground uses WebGPU or WebGL2. GPU-specific examples may require WebGPU.
+
+The direct Rust/WASM path keeps authoring, execution, and rendering inside one
+typed WASM context. The Python playground runs Pyodide beside the shared Rust
+scene and execution session in the authoring worker. A separate render owner
+receives derived rendering data. See the
+[worker architecture](../docs/architecture.md#host-language-or-multi-worker-topology)
+for the boundary.
 
 From the repository root:
 
@@ -9,7 +18,10 @@ bash scripts/build-web-demo.sh
 python3 -m http.server --directory web 8080
 ```
 
-Then open <http://localhost:8080> in a WebGPU-capable browser. The JavaScript `requestAnimationFrame` timestamp is converted to deterministic scene time in Rust; JavaScript only owns browser scheduling and canvas sizing.
+Open <http://localhost:8080> and run an example. The first Python run downloads
+Pyodide. When a frame is displayed, use the timeline to check that the scene is
+advancing. Direct Rust/WASM examples use the browser's animation callbacks for
+scheduling and evaluate scene time in Rust.
 
 ## Visual design and animated explanations
 

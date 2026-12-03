@@ -25,4 +25,5 @@ def update_dict_recursively(current_dict: dict[Any, Any], *others: dict[Any, Any
 class DictAsObject:
     """Expose the original dictionary through ordinary Python attributes."""
     def __init__(self, dictin: dict[str, Any]):
+        """Expose the supplied dictionary as attributes. Attribute writes update that dictionary."""
         self.__dict__ = dictin

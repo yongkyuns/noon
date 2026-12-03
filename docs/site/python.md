@@ -1,8 +1,9 @@
 # Python walkthrough
 
-This complete lesson is the checked-in source used by the native package example.
-It is paired with the Rust lesson, rather than being a separate demonstration of
-an imagined API.
+Move a square and a circle together in two timed steps. This lesson uses a
+`VGroup`, a helper function, and an ordinary Python loop. Run the checked-in
+source with [native Python setup](installation.html#native-python), or compare
+it with the [same lesson in Rust](rust.html).
 
 ## The complete scene
 
@@ -11,9 +12,8 @@ an imagined API.
 ## Objects, families, and membership
 
 `Text`, `MathTypst`, `Square` and `Circle` construct visual objects. `shift` places
-them in scene coordinates, not CSS pixels. `VGroup` makes the two shapes a family,
-so a single animation can move both. `self.add` makes those objects visible
-without introducing a `Create` animation.
+them in scene coordinates. `VGroup` makes the shapes a family so a single
+animation can move both. `self.add` puts them in the scene immediately.
 
 The small `step` helper receives the scene and the family. It calls the same
 `play` method you would use inside `construct`; a helper function and an ordinary
@@ -37,6 +37,10 @@ rerunning its source, especially when source has side effects.
 PYTHONPATH=build/python python3 -m noon_native web/python/examples/first_lesson.py
 ```
 
+Run from the checkout root after [building the native extension](installation.html#native-python).
+The window shows a title, an equation, the two shapes moving twice to the
+right, and a final caption.
+
 For an installed wheel, `python -m noon_native first_lesson.py` or
 `noon first_lesson.py` uses the installed facade without `PYTHONPATH`.
 Follow [native Python details](native-python.html) for the wheel-build procedure;
@@ -49,5 +53,6 @@ numeric parameter is ordinary source authoring. For interactive changes driven
 by input during playback, use the appropriate input/reactive APIs and consult
 [playback and interaction](playback.html).
 
-Use the generated [Python API index](api.html#python) to find the actual signatures
-and declared methods of `Scene`, `Mobject`, `VGroup` and `Text` in this revision.
+Use the [Python API guide](python-api.html) to find the operation you need. The
+generated [Python index](api.html#python) provides the exact signatures and
+methods of `Scene`, `Mobject`, `VGroup` and `Text` in this revision.

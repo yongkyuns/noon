@@ -50,6 +50,7 @@ class Vec2(tuple):
     __slots__ = ()
 
     def __new__(cls, x: float = 0.0, y: float = 0.0) -> Vec2:
+        """Create an immutable planar vector from two components converted to floats."""
         return tuple.__new__(cls, (float(x), float(y)))
 
     def __getnewargs__(self) -> tuple[float, float]:
@@ -70,10 +71,12 @@ class Vec2(tuple):
 
     @property
     def x(self) -> float:
+        """The horizontal component."""
         return self[0]
 
     @property
     def y(self) -> float:
+        """The vertical component."""
         return self[1]
 
     def __add__(self, other: object) -> Vec2:
@@ -101,9 +104,11 @@ class Vec2(tuple):
         return Vec2(self.x / divisor, self.y / divisor)
 
     def length(self) -> float:
+        """Return the Euclidean magnitude of this vector."""
         return math.hypot(self.x, self.y)
 
     def normalized(self) -> Vec2:
+        """Return a unit vector in the same direction. A zero vector raises ValueError."""
         length = self.length()
         if length == 0.0:
             raise ValueError("direction must be non-zero")
@@ -369,6 +374,9 @@ class Mobject:
         self, color: Color = WHITE, name: str | None = None, dim: int = 3,
         target: Mobject | None = None, z_index: float = 0,
     ) -> None:
+        """Initialize an empty mobject, then call its point and color initialization hooks.
+        The supported dimensions are 2 and 3.
+        """
         from operator import index
         if isinstance(dim, bool):
             raise TypeError("Mobject dimension must be an integer")
@@ -391,6 +399,9 @@ class Mobject:
 
     @submobjects.setter
     def submobjects(self, members):
+        """Replace the direct children with the supplied sequence through the scene
+        membership API.
+        """
         _semantic_operations()._replace_submobjects(self, members)
 
     def _assert_valid_submobjects(self, submobjects):
@@ -410,18 +421,23 @@ class Mobject:
         return self
 
     def add(self, *mobjects):
+        """Append mobjects to this object's direct children. Return self."""
         return _semantic_operations()._group_add(self, *mobjects)
 
     def add_to_back(self, *mobjects):
+        """Prepend mobjects to this object's direct children. Return self."""
         return _semantic_operations()._group_add_to_back(self, *mobjects)
 
     def insert(self, index, mobject):
+        """Insert one mobject at the given position in the direct children. Return self."""
         return _semantic_operations()._group_insert(self, index, mobject)
 
     def remove(self, *mobjects):
+        """Remove the given mobjects from the direct children. Return self."""
         return _semantic_operations()._group_remove(self, *mobjects)
 
     def get_group_class(self):
+        """Return Group, the container used for collections of base mobjects."""
         from _manim_compat import Group
         return Group
 
@@ -438,6 +454,7 @@ class Mobject:
         return _group_slice(self, value) if isinstance(value, slice) else _group_indexed_member(self, value)
 
     def set(self, **kwargs: Any) -> Mobject:
+        """Assign each keyword as an attribute and return self for chaining."""
         for attr, value in kwargs.items():
             setattr(self, attr, value)
         return self
@@ -460,12 +477,21 @@ class Mobject:
         return _interpolate_manim(self, mobject1, mobject2, alpha, path_func)
 
     def point_from_proportion(self, alpha: float) -> Any:
+        """Query a point at a normalized path parameter. Subclasses with a path must
+        implement this operation.
+        """
         raise NotImplementedError("Please override in a child class.")
 
     def proportion_from_point(self, point: object) -> float:
+        """Query the normalized path parameter for a point. The base mobject raises
+        NotImplementedError.
+        """
         raise NotImplementedError("Please override in a child class.")
 
     def get_point_mobject(self, center: object | None = None) -> Mobject:
+        """Create a point placeholder at center for a subclass that supports it. The base
+        mobject raises NotImplementedError.
+        """
         message = f"get_point_mobject not implemented for {self.__class__.__name__}"
         raise NotImplementedError(message)
 
@@ -474,6 +500,9 @@ class Mobject:
         return submob.copy()
 
     def align_points(self, mobject: Mobject) -> Mobject:
+        """Ask the object with fewer points to align its point data to the larger object.
+        Either object may be edited.
+        """
         count = self.get_num_points()
         other_count = mobject.get_num_points()
         if count < other_count:
@@ -483,6 +512,9 @@ class Mobject:
         return self
 
     def align_submobjects(self, mobject: Mobject) -> Self:
+        """Pad the shorter direct-child list to match the other object. Raises
+        NotImplementedError if the object cannot add placeholders.
+        """
         own_members = getattr(self, "submobjects", ())
         other_members = getattr(mobject, "submobjects", ())
         own_growth = max(0, len(other_members) - len(own_members))
@@ -502,6 +534,9 @@ class Mobject:
         return self
 
     def null_point_align(self, mobject: Mobject) -> Self:
+        """When just one object owns points, move that geometry into its children so both
+        roots can align.
+        """
         for left, right in ((self, mobject), (mobject, self)):
             if left.has_no_points() and right.has_points():
                 right.push_self_into_submobjects()
@@ -515,6 +550,9 @@ class Mobject:
     def align_data(
         self, mobject: Mobject, skip_point_alignment: bool = False
     ) -> Self:
+        """Align both objects' root and child data recursively. Pass skip_point_alignment to
+        skip point alignment at this level.
+        """
         self.null_point_align(mobject)
         self.align_submobjects(mobject)
         if not skip_point_alignment:
@@ -526,10 +564,14 @@ class Mobject:
         return self
 
     def align_points_with_larger(self, larger_mobject: Mobject) -> Mobject:
+        """Extend point data for alignment with a larger object. The base class requires a
+        subclass implementation.
+        """
         raise NotImplementedError("Please override in a child class.")
 
     @staticmethod
     def get_mobject_type_class():
+        """Return Mobject as the base type accepted by generic mobject operations."""
         return Mobject
 
     _original__init__ = __init__
@@ -542,6 +584,7 @@ class Mobject:
 
     @classmethod
     def animation_override_for(cls, animation_class: type[Any]) -> Callable[..., Any] | None:
+        """Return this class's override for an animation class, or None if it has none."""
         return cls.animation_overrides.get(animation_class)
 
     @classmethod
@@ -550,6 +593,9 @@ class Mobject:
         animation_class: type[Any],
         override_func: Callable[..., Any],
     ) -> None:
+        """Register the function for an animation class. A second registration for the same
+        class raises MultiAnimationOverrideException.
+        """
         if animation_class not in cls.animation_overrides:
             cls.animation_overrides[animation_class] = override_func
         else:
@@ -576,26 +622,32 @@ class Mobject:
 
     @property
     def geometry(self) -> dict[str, Any]:
+        """The geometry in the object's current raw representation."""
         return self._current_raw().geometry
 
     @property
     def transform(self) -> dict[str, Any]:
+        """The transform in the object's current raw representation."""
         return self._current_raw().transform
 
     @property
     def style(self) -> dict[str, Any]:
+        """The style in the object's current raw representation."""
         return self._current_raw().style
 
     @property
     def id(self) -> int:
+        """The mounted object's identity. A detached object raises AttributeError."""
         if self._object is None:
             raise AttributeError("detached Mobject has no scene object id")
         return self._object.id
 
     def to_ir(self) -> dict[str, Any]:
+        """Serialize the current raw representation to an intermediate-representation record."""
         return self._current_raw().to_ir()
 
     def copy(self) -> Mobject:
+        """Return a detached copy that can be edited and added independently."""
         return _semantic_operations()._copy_mobject(self)
 
     def _bind(self, scene: Scene, obj: _ir.Object) -> None:
@@ -614,32 +666,45 @@ class Mobject:
         return _callback_operations()._canonical_apply(self, raw)
 
     def get_edge_center(self: Mobject, direction: object) -> Any:
+        """Return the bounds point selected by direction, centered along axes with a zero
+        component.
+        """
         return self.get_critical_point(direction)
 
     def get_corner(self: Mobject, direction: object) -> Any:
+        """Return the bounds corner selected by the signs in direction."""
         return self.get_critical_point(direction)
 
     def get_left(self: Mobject) -> Any:
+        """Return the midpoint of the left edge of the bounds."""
         return self.get_critical_point(LEFT)
 
     def get_right(self: Mobject) -> Any:
+        """Return the midpoint of the right edge of the bounds."""
         return self.get_critical_point(RIGHT)
 
     def get_top(self: Mobject) -> Any:
+        """Return the midpoint of the top edge of the bounds."""
         return self.get_critical_point(UP)
 
     def get_bottom(self: Mobject) -> Any:
+        """Return the midpoint of the bottom edge of the bounds."""
         return self.get_critical_point(DOWN)
 
     def get_zenith(self: Mobject) -> Any:
+        """Return the center of the bounds face at the greatest z coordinate."""
         return self.get_critical_point((0., 0., 1.))
 
     def get_nadir(self: Mobject) -> Any:
+        """Return the center of the bounds face at the least z coordinate."""
         return self.get_critical_point((0., 0., -1.))
 
     def get_coord(
         self: Mobject, dim: int, direction: object = ORIGIN
     ) -> float:
+        """Return the midpoint or extreme coordinate on one axis, selected by the
+        corresponding sign in direction. Supports negative axis indices.
+        """
         dim = operator.index(dim)
         normalized_dim = dim if dim >= 0 else 3 + dim
         if not 0 <= normalized_dim < 3:
@@ -651,75 +716,101 @@ class Mobject:
         return self.get_extremum_along_dim(dim=normalized_dim, key=key)
 
     def get_x(self: Mobject, direction: object = ORIGIN) -> float:
+        """Return the x coordinate selected by direction. The default selects the midpoint of
+        the bounds.
+        """
         return self.get_coord(0, direction)
 
     def get_y(self: Mobject, direction: object = ORIGIN) -> float:
+        """Return the y coordinate selected by direction. The default selects the midpoint of
+        the bounds.
+        """
         return self.get_coord(1, direction)
 
     def get_z(self: Mobject, direction: object = ORIGIN) -> float:
+        """Return the z coordinate selected by direction. The default selects the midpoint of
+        the bounds.
+        """
         return self.get_coord(2, direction)
 
     def scale_to_fit_width(self: Mobject, width: float, **kwargs: Any) -> Mobject:
+        """Scale proportionally to match the given width in scene units."""
         return self.rescale_to_fit(width, 0, stretch=False, **kwargs)
 
     def scale_to_fit_height(self: Mobject, height: float, **kwargs: Any) -> Mobject:
+        """Scale proportionally to match the given height in scene units."""
         return self.rescale_to_fit(height, 1, stretch=False, **kwargs)
 
     def scale_to_fit_depth(self: Mobject, depth: float, **kwargs: Any) -> Mobject:
+        """Scale proportionally to match the given depth in scene units."""
         return self.rescale_to_fit(depth, 2, stretch=False, **kwargs)
 
     def stretch(self, factor: float, dim: int, *, about_point=None, about_edge=None) -> Mobject:
+        """Scale a single axis by factor about an optional point or bounds edge."""
         from _manim_semantic_handles import _stretch
         return _stretch(self, factor, dim, about_point=about_point, about_edge=about_edge)
 
     def stretch_about_point(self, factor: float, dim: int, point: object) -> Mobject:
+        """Scale the selected axis by factor while keeping the given point fixed."""
         return self.stretch(factor, dim, about_point=point)
 
     def stretch_to_fit_width(self: Mobject, width: float, **kwargs: Any) -> Mobject:
+        """Match the given width by scaling along x only."""
         return self.rescale_to_fit(width, 0, stretch=True, **kwargs)
 
     def stretch_to_fit_height(self: Mobject, height: float, **kwargs: Any) -> Mobject:
+        """Match the given height by scaling along y only."""
         return self.rescale_to_fit(height, 1, stretch=True, **kwargs)
 
     def stretch_to_fit_depth(self: Mobject, depth: float, **kwargs: Any) -> Mobject:
+        """Match the given depth by scaling along z only."""
         return self.rescale_to_fit(depth, 2, stretch=True, **kwargs)
 
     def match_width(
         self: Mobject, mobject: Mobject, **kwargs: Any
     ) -> Mobject:
+        """Scale to match another mobject's width."""
         return self.match_dim_size(mobject, 0, **kwargs)
 
     def match_height(
         self: Mobject, mobject: Mobject, **kwargs: Any
     ) -> Mobject:
+        """Scale to match another mobject's height."""
         return self.match_dim_size(mobject, 1, **kwargs)
 
     def match_depth(
         self: Mobject, mobject: Mobject, **kwargs: Any
     ) -> Mobject:
+        """Scale to match another mobject's depth."""
         return self.match_dim_size(mobject, 2, **kwargs)
 
     def rescale_to_fit(self, length: float, dim: int, stretch: bool = False, **kwargs: Any) -> Mobject:
+        """Fit the selected bounds dimension to length. Set stretch=True to scale just that axis."""
         from _manim_semantic_handles import _rescale_to_fit
         return _rescale_to_fit(self, length, dim, stretch, **kwargs)
 
     def match_dim_size(self, mobject: Mobject, dim: int, **kwargs: Any) -> Mobject:
+        """Fit the selected bounds dimension to the corresponding dimension of mobject."""
         from _manim_semantic_handles import _match_dim_size
         return _match_dim_size(self, mobject, dim, **kwargs)
 
     def generate_target(self, use_deepcopy: bool = False) -> Mobject:
+        """Store and return a detached target for MoveToTarget. use_deepcopy is ignored."""
         from _manim_compat import _mobject_generate_target
         return _mobject_generate_target(self, use_deepcopy)
 
     def save_state(self) -> Mobject:
+        """Save a copy of the current mobject state for restore or Restore."""
         from _manim_compat import _mobject_save_state
         return _mobject_save_state(self)
 
     def restore(self) -> Mobject:
+        """Apply the last saved state to this mobject. Call save_state first."""
         from _manim_compat import _mobject_restore
         return _mobject_restore(self)
 
     def get_color(self) -> Color:
+        """Return the mobject's representative color."""
         from _manim_geometry import _mobject_get_color
         return _mobject_get_color(self)
 
@@ -778,9 +869,13 @@ class Mobject:
         return self.set_color(color)
 
     def set_color_by_gradient(self, *colors: object) -> Mobject:
+        """Distribute a color ramp across the point-bearing family in order."""
         return self.set_submobject_colors_by_gradient(*colors)
 
     def set_submobject_colors_by_gradient(self, *colors: object) -> Mobject:
+        """Distribute colors across point-bearing family members. One color applies
+        uniformly. An empty list raises ValueError.
+        """
         from _manim_compat import _as_color
         if not colors:
             raise ValueError("Need at least one color")
@@ -799,6 +894,9 @@ class Mobject:
         inner_color: object = WHITE,
         outer_color: object = BLACK,
     ) -> Mobject:
+        """Color members by distance from center using inner_color, outer_color, and radius
+        in scene units.
+        """
         from _manim_semantic_handles import _set_color_by_radial_gradient
         return _set_color_by_radial_gradient(
             self, center, radius, inner_color, outer_color
@@ -811,15 +909,22 @@ class Mobject:
         inner_color: object = WHITE,
         outer_color: object = BLACK,
     ) -> Mobject:
+        """Apply the same radial family color ramp as set_colors_by_radial_gradient."""
         return self.set_colors_by_radial_gradient(
             center, radius, inner_color, outer_color
         )
 
     def match_points(self, mobject: object) -> Mobject:
+        """Copy point geometry from another supported mobject while keeping this object's
+        identity.
+        """
         from _manim_geometry import match_points
         return match_points(self, mobject)
 
     def get_center(self) -> Any:
+        """Return the center of the bounds in scene coordinates. During a staged callback,
+        read the callback's effective center.
+        """
         return _callback_operations()._canonical_get_center(self)
 
     def get_z_index_reference_point(self) -> Any:
@@ -861,6 +966,7 @@ class Mobject:
         return self
 
     def sort_submobjects(self, *args: Any, **kwargs: Any) -> Self:
+        """Reorder direct children using the same sort options as sort."""
         return self.sort(*args, **kwargs)
 
     def shuffle(self, recursive: bool = False) -> Self:
@@ -868,6 +974,7 @@ class Mobject:
         return self
 
     def shuffle_submobjects(self, *args: Any, **kwargs: Any) -> Self:
+        """Randomize the order of direct children using shuffle."""
         return self.shuffle(*args, **kwargs)
 
     def arrange(
@@ -888,13 +995,16 @@ class Mobject:
         return self
 
     def arrange_submobjects(self, *args: Any, **kwargs: Any) -> Self:
+        """Lay out direct children using the same arguments as arrange."""
         return self.arrange(*args, **kwargs)
 
     def has_points(self) -> bool:
+        """Return whether this object's own geometry contains points."""
         from _manim_path_queries import point_count
         return point_count(self) > 0
 
     def has_no_points(self) -> bool:
+        """Return whether this object has no points of its own, regardless of its children."""
         return not self.has_points()
 
     def reset_points(self) -> Mobject:
@@ -912,6 +1022,7 @@ class Mobject:
         return self
 
     def throw_error_if_no_points(self) -> None:
+        """Raise an exception naming the calling method when this object has no points."""
         if self.has_no_points():
             import sys
             caller_name = sys._getframe(1).f_code.co_name
@@ -920,6 +1031,7 @@ class Mobject:
             )
 
     def nonempty_submobjects(self) -> list[Mobject]:
+        """Return direct children with their own points or children."""
         return [
             submobject
             for submobject in getattr(self, "submobjects", ())
@@ -975,6 +1087,7 @@ class Mobject:
         return set_points(self, points)
 
     def get_array_attrs(self) -> list[str]:
+        """Return the names of point-array attributes used by geometry compatibility methods."""
         return ["points"]
 
     def apply_over_attr_arrays(self, func: Callable[[Any], Any]) -> Self:
@@ -988,6 +1101,7 @@ class Mobject:
         about_point: object | None = None,
         about_edge: object | None = None,
     ) -> Self:
+        """Apply a point-array function around an optional pivot point or bounds edge."""
         from _manim_path_editing import apply_points_function_about_point
         return apply_points_function_about_point(
             self, func, about_point=about_point, about_edge=about_edge
@@ -1000,6 +1114,7 @@ class Mobject:
         about_point: object | None = None,
         about_edge: object | None = None,
     ) -> Self:
+        """Apply a coordinate function to each point about an optional point or bounds edge."""
         from _manim_path_editing import apply_function
         return apply_function(
             self, function, about_point=about_point, about_edge=about_edge
@@ -1012,6 +1127,9 @@ class Mobject:
         about_point: object | None = None,
         about_edge: object | None = None,
     ) -> Self:
+        """Map each planar point through a complex-valued function, with x as the real part
+        and y as the imaginary part.
+        """
         from _manim_path_editing import apply_complex_function
         return apply_complex_function(
             self, function, about_point=about_point, about_edge=about_edge
@@ -1024,53 +1142,68 @@ class Mobject:
         about_point: object | None = None,
         about_edge: object | None = None,
     ) -> Self:
+        """Apply a linear transformation to points about an optional point or bounds edge."""
         from _manim_path_editing import apply_matrix
         return apply_matrix(
             self, matrix, about_point=about_point, about_edge=about_edge
         )
 
     def get_merged_array(self, array_attr: str):
+        """Collect the named array from this mobject and its family."""
         from _manim_path_queries import merged_array
         return merged_array(self, array_attr)
 
     def get_points_defining_boundary(self):
+        """Return the family points used by boundary queries."""
         return self.get_all_points()
 
     @property
     def width(self) -> float:
+        """The bounding width in scene units."""
         return _semantic_operations()._width(self)
 
     @width.setter
     def width(self, value: float) -> None:
+        """Resize the mobject to the requested bounding width."""
         _semantic_operations()._set_width_property(self, value)
 
     @property
     def height(self) -> float:
+        """The bounding height in scene units."""
         return _semantic_operations()._height(self)
 
     @height.setter
     def height(self, value: float) -> None:
+        """Resize the mobject to the requested bounding height."""
         _semantic_operations()._set_height_property(self, value)
 
     @property
     def depth(self) -> float:
+        """The extent of the bounds along z in scene units."""
         return _semantic_operations()._layout_dimension(self, 2)
 
     @depth.setter
     def depth(self, value: float) -> None:
+        """Scale proportionally to the requested depth."""
         self.scale_to_fit_depth(value)
 
     def shift(self, direction: object) -> Mobject:
+        """Translate by a displacement vector in scene units and return self."""
         return _callback_operations()._canonical_shift(self, direction)
 
     def move_to(self, point_or_mobject: object, *args: object, **kwargs: object) -> Mobject:
+        """Translate to a point or another mobject's center by default. Staged callbacks only
+        support placement by center point.
+        """
         return _callback_operations()._canonical_move_to(self, point_or_mobject, *args, **kwargs)
 
     def put_start_and_end_on(self, start: object, end: object) -> Self:
+        """Reposition the object's endpoints at the two supplied scene points."""
         from _manim_shared_geometry import _put_start_and_end_on
         return _put_start_and_end_on(self, start, end)
 
     def center(self) -> Mobject:
+        """Move the center of the bounds to the scene origin."""
         return self.move_to(ORIGIN)
 
     def align_on_border(
@@ -1078,6 +1211,9 @@ class Mobject:
         direction: object,
         buff: float = DEFAULT_MOBJECT_TO_EDGE_BUFFER,
     ) -> Mobject:
+        """Place the selected edge or corner inside the frame by buff scene units.
+        Unavailable in staged callbacks.
+        """
         from _manim_updaters import canonical_callback_phase_active
         if canonical_callback_phase_active():
             raise NotImplementedError("frame alignment queries are unavailable during staged callbacks")
@@ -1105,9 +1241,15 @@ class Mobject:
         return self
 
     def set_x(self, x: float, direction: object = ORIGIN) -> Mobject:
+        """Translate horizontally to place the selected bounds point at x. Staged callbacks
+        accept the center only.
+        """
         return _callback_operations()._canonical_set_x(self, x, direction)
 
     def set_y(self, y: float, direction: object = ORIGIN) -> Mobject:
+        """Translate vertically to place the selected bounds point at y. Staged callbacks
+        accept the center only.
+        """
         return _callback_operations()._canonical_set_y(self, y, direction)
 
     def set_z(self, z: float, direction: object = ORIGIN) -> Mobject:
@@ -1117,49 +1259,66 @@ class Mobject:
         return self
 
     def set_coord(self, value: float, dim: int, direction: object = ORIGIN) -> Mobject:
+        """Translate along dim so the bounds coordinate selected by direction equals value."""
         from _manim_shared_geometry import _set_coord
         return _set_coord(self, value, dim, direction)
 
     def match_coord(self, mobject: Mobject, dim: int, direction: object = ORIGIN) -> Mobject:
+        """Translate along dim to match the corresponding bounds coordinate of mobject."""
         from _manim_shared_geometry import _match_coord
         return _match_coord(self, mobject, dim, direction)
 
     def match_x(self, mobject: Mobject, direction: object = ORIGIN) -> Mobject:
+        """Align x to the corresponding bounds coordinate of mobject."""
         return self.match_coord(mobject, 0, direction)
 
     def match_y(self, mobject: Mobject, direction: object = ORIGIN) -> Mobject:
+        """Align y to the corresponding bounds coordinate of mobject."""
         return self.match_coord(mobject, 1, direction)
 
     def match_z(self, mobject: Mobject, direction: object = ORIGIN) -> Mobject:
+        """Align z to the corresponding bounds coordinate of mobject."""
         return self.match_coord(mobject, 2, direction)
 
     @property
     def z_index(self) -> float:
+        """The object's stacking order value."""
         return _semantic_operations()._get_z_index(self)
 
     @z_index.setter
     def z_index(self, value: float) -> None:
+        """Set this object's stacking order without updating its children."""
         self.set_z_index(value, family=False)
 
     def set_z_index(self, z_index_value: float, family: bool = True) -> Mobject:
+        """Set the stacking order. By default, apply the value to the entire family."""
         return _semantic_operations()._set_z_index(self, z_index_value, family)
 
     def set_z_index_by_z_Point3D(self) -> Mobject:
         # Noon geometry is planar, so its pinned 3D center z coordinate is zero.
+        """Set the stacking order to zero. This compatibility method currently uses a fixed
+        value.
+        """
         return self.set_z_index(0.0)
 
     def flip(self, axis=UP, *, about_point=None, about_edge=None) -> Mobject:
+        """Reflect the mobject across axis through an optional pivot point or bounds edge."""
         return _semantic_operations()._flip(self, axis, about_point=about_point, about_edge=about_edge)
 
     def rotate_about_origin(
         self, angle: float, axis: object = (0.0, 0.0, 1.0), **kwargs: Any,
     ) -> Mobject:
+        """Rotate by angle in radians around axis through the scene origin."""
         return self.rotate(angle, axis=axis, about_point=ORIGIN, **kwargs)
 
     def scale(self, *args: object, **kwargs: object) -> Mobject:
+        """Resize with a factor and optional about_point or about_edge. This operation is
+        unavailable in staged callbacks.
+        """
         return _callback_operations()._canonical_scale(self, *args, **kwargs)
 
     def rotate(self, *args: object, **kwargs: object) -> Mobject:
+        """Rotate by an angle in radians. In staged callbacks, pass an explicit about_point."""
         return _callback_operations()._canonical_rotate(self, *args, **kwargs)
 
     def set_color(
@@ -1170,32 +1329,47 @@ class Mobject:
     ) -> Mobject:
         # The pinned base method does not consume alpha. This base wrapper has no
         # child family; Group and VMobject provide their own family paint behavior.
+        """Set a uniform color using Noon's color conversion. The compatibility arguments
+        alpha and family are ignored here.
+        """
         del alpha, family
         from _manim_compat import _as_color
         parsed = _as_color("color", color)
         return _callback_operations()._canonical_set_color(self, parsed)
 
     def set_glow(self, *, color=None, radius=None, intensity=None, source=None, scope=None) -> Mobject:
+        """Set or update the object's glow. See Glow for radius, intensity, and source options."""
         from _noon_effects import set_glow
         return set_glow(self, color=color, radius=radius, intensity=intensity, source=source, scope=scope)
 
     def add_effect(self, definition, *, name, scope=None) -> Mobject:
+        """Attach a named effect and return this mobject.
+
+        Use get_effect(name) to obtain the handle. In an explicit async live
+        scene, shader and clip attachments can return an awaitable.
+        """
         from _noon_effects import add_effect
         return add_effect(self, definition, name=name, scope=scope)
 
     def get_effect(self, name):
+        """Get the effect handle registered under name."""
         from _noon_effects import get_effect
         return get_effect(self, name)
 
     def set_effect(self, selector, *, color=None, radius=None, intensity=None, source=None, offset=None, progress=None, softness=None, seed=None, size=None, parameters=None, threshold=None) -> Mobject:
+        """Update the selected appearance effect. Pass only parameters accepted by that
+        effect type.
+        """
         from _noon_effects import set_effect
         return set_effect(self, selector, color=color, radius=radius, intensity=intensity, source=source, offset=offset, progress=progress, softness=softness, seed=seed, size=size, parameters=parameters, threshold=threshold)
 
     def remove_effect(self, selector) -> Mobject:
+        """Remove the effect selected by name or handle."""
         from _noon_effects import remove_effect
         return remove_effect(self, selector)
 
     def remove_glow(self) -> Mobject:
+        """Remove the glow attached by set_glow."""
         from _noon_effects import remove_glow
         return remove_glow(self)
 
@@ -1205,15 +1379,21 @@ class Mobject:
         return set_image_mapping(self, mapping, opacity)
 
     def set_fill(self, color: Color | None = None, opacity: float | None = None) -> Mobject:
+        """Update the fill color and opacity. Omit either argument to preserve that part of
+        the fill.
+        """
         return _callback_operations()._canonical_set_fill(self, color, opacity)
 
     def set_stroke(self, color: Color | None = None, width: float | None = None) -> Mobject:
+        """Update the stroke color and width. Omit either argument to keep its current value."""
         return _callback_operations()._canonical_set_stroke(self, color, width)
 
     def set_opacity(self, opacity: float) -> Mobject:
+        """Set the object's opacity, where 0 is transparent and 1 is opaque."""
         return _callback_operations()._canonical_set_opacity(self, opacity)
 
     def fade(self, darkness: float = 0.5, family: bool = True) -> Mobject:
+        """Multiply opacity by one minus darkness, optionally applying the change to the family."""
         return _callback_operations()._canonical_fade(self, darkness, family)
 
     def fade_to(self, color: Color, alpha: float, family: bool = True) -> Mobject:
@@ -1238,12 +1418,19 @@ class Mobject:
         index_of_submobject_to_align: int | None = None,
         coor_mask: object = (1.0, 1.0, 1.0),
     ) -> Mobject | Group:
+        """Place the object beside a target with buff scene units of separation. Use
+        aligned_edge or coor_mask to constrain alignment.
+        """
         return _semantic_operations()._next_to(self, mobject_or_point, direction, buff, aligned_edge, submobject_to_align, index_of_submobject_to_align, coor_mask)
 
     def align_to(self, mobject_or_point: object, direction: object = ORIGIN) -> Mobject:
+        """Align the selected bounds edge with another mobject or a point."""
         return _semantic_operations()._align_to(self, mobject_or_point, direction)
 
     def shift_onto_screen(self, **kwargs: Any) -> Mobject:
+        """Shift the bounds inside the default frame with an optional buff margin.
+        Unavailable during staged callbacks.
+        """
         from _manim_updaters import canonical_callback_phase_active
         if canonical_callback_phase_active():
             raise NotImplementedError("frame-bound queries are unavailable during staged callbacks")
@@ -1258,6 +1445,7 @@ class Mobject:
         return self
 
     def is_off_screen(self) -> bool:
+        """Return whether the bounds lie completely outside the default frame on any side."""
         x_radius = DEFAULT_FRAME_WIDTH / 2.0
         y_radius = DEFAULT_FRAME_HEIGHT / 2.0
         if self.get_left()[0] > x_radius:
@@ -1273,6 +1461,7 @@ class Mobject:
         edge: Vec2 | tuple[float, float] = LEFT,
         buff: float = DEFAULT_MOBJECT_TO_EDGE_BUFFER,
     ) -> Mobject:
+        """Place the selected edge inside the frame with buff scene units of margin."""
         return self._align_on_frame(_as_vec2(edge), float(buff))
 
     def to_corner(
@@ -1280,6 +1469,7 @@ class Mobject:
         corner: Vec2 | tuple[float, float] = DL,
         buff: float = DEFAULT_MOBJECT_TO_EDGE_BUFFER,
     ) -> Mobject:
+        """Place the selected corner inside the frame with buff scene units of margin."""
         return self._align_on_frame(_as_vec2(corner), float(buff))
 
     def _align_on_frame(self, direction: Vec2, buff: float) -> Mobject:
@@ -1287,6 +1477,9 @@ class Mobject:
 
     @property
     def animate(self):
+        """Build a method animation by chaining supported edits, then pass the builder to
+        Scene.play.
+        """
         from _manim_animate import _AlignedAnimationBuilder
         return _AlignedAnimationBuilder(self)
 
@@ -1303,6 +1496,9 @@ class Mobject:
         index: int | None = None,
         call_updater: bool = False,
     ) -> Mobject:
+        """Register a callback receiving the mobject and optionally dt in seconds. Set
+        call_updater to invoke it on registration.
+        """
         return _callback_operations().add_updater(self, update_function, index, call_updater)
 
     def set_effective_circle(self, radius: float) -> Mobject:
@@ -1328,18 +1524,23 @@ class Mobject:
         return _callback_operations().set_effective_text(self, source)
 
     def remove_updater(self, update_function: Callable[..., Any]) -> Mobject:
+        """Unregister the supplied callback from this mobject."""
         return _callback_operations().remove_updater(self, update_function)
 
     def clear_updaters(self, recursive: bool = True) -> Mobject:
+        """Remove registered updaters, including child updaters when recursive is true."""
         return _callback_operations().clear_updaters(self, recursive)
 
     def get_updaters(self) -> list[Callable[..., Any]]:
+        """Return the callbacks currently registered on this mobject."""
         return _callback_operations().get_updaters(self)
 
     def get_time_based_updaters(self) -> list[Callable[..., Any]]:
+        """Return registered callbacks that accept the dt argument."""
         return _callback_operations().get_time_based_updaters(self)
 
     def has_time_based_updater(self) -> bool:
+        """Return whether this mobject has a callback that accepts dt."""
         return _callback_operations().has_time_based_updater(self)
 
     def match_updaters(self, mobject: Mobject) -> Mobject:
@@ -1348,18 +1549,24 @@ class Mobject:
 
     @property
     def updating_suspended(self) -> bool:
+        """Whether this mobject's updater callbacks are suspended."""
         return _callback_operations().updating_suspended(self)
 
     @updating_suspended.setter
     def updating_suspended(self, value: object) -> None:
         # Manim stores this attribute directly; boolean conversion preserves its
         # truth-value contract while keeping the shared Rust node strongly typed.
+        """Set suspension for this mobject without updating its children."""
         _callback_operations().set_updating_suspended(self, bool(value), recursive=False)
 
     def suspend_updating(self, recursive: bool = True) -> Mobject:
+        """Pause updater calls, including on children by default. The callbacks remain
+        registered.
+        """
         return _callback_operations().suspend_updating(self, recursive)
 
     def resume_updating(self, recursive: bool = True) -> Mobject:
+        """Enable updater calls again, including on children by default."""
         return _callback_operations().resume_updating(self, recursive)
 
     def update(self, dt: float = 0, recursive: bool = True) -> Mobject:
@@ -1367,35 +1574,47 @@ class Mobject:
         return _callback_operations().update(self, dt, recursive)
 
     def has_updaters(self) -> bool:
+        """Return whether this mobject has registered updaters."""
         return _callback_operations().has_updaters(self)
 
     def _copy_for_animate_target(self) -> Mobject:
         return _semantic_operations()._target_mobject(self)
 
     def get_critical_point(self, direction: object) -> Any:
+        """Return the bounds point selected by each component of direction. A zero component
+        selects the midpoint.
+        """
         return _semantic_operations()._get_critical_point(self, direction)
 
     def get_extremum_along_dim(self, points=None, dim: int = 0, key: int = 0):
+        """Return the minimum, midpoint, or maximum along dim for a negative, zero, or
+        positive key.
+        """
         from _manim_path_queries import extremum_along_dim
         return extremum_along_dim(self, points, dim, key)
 
     def reduce_across_dimension(self, reduce_func: Callable[[Any], Any], dim: int):
+        """Apply a reduction function to the point coordinates along the selected axis."""
         from _manim_path_queries import reduce_across_dimension
         return reduce_across_dimension(self, reduce_func, dim)
 
     def get_center_of_mass(self) -> Vec2:
+        """Return the arithmetic mean of the family's point positions."""
         from _manim_path_queries import center_of_mass
         return center_of_mass(self)
 
     def length_over_dim(self, dim: int) -> float:
+        """Return the span from minimum to maximum point coordinate along dim."""
         from _manim_path_queries import length_over_dim
         return length_over_dim(self, dim)
 
     def get_boundary_point(self, direction: object) -> Vec2:
+        """Select a boundary point in the given direction using the family's geometry."""
         from _manim_path_queries import boundary_point
         return boundary_point(self, direction)
 
     def get_midpoint(self) -> Vec2:
+        """Evaluate the path at normalized parameter 0.5."""
         return self.point_from_proportion(0.5)
 
     def become(
@@ -1407,9 +1626,15 @@ class Mobject:
         match_center: bool = False,
         stretch: bool = False,
     ) -> Mobject:
+        """Replace this mobject's content with the target's content, optionally matching
+        dimensions or center during the edit.
+        """
         return _semantic_operations()._become(self, mobject, match_height, match_width, match_depth, match_center, stretch)
 
     def replace(self, mobject: Mobject, dim_to_match: int = 0, stretch: bool = False) -> Mobject:
+        """Scale and position this mobject to fit another object's bounds. With stretch=True,
+        fit each dimension independently.
+        """
         return _semantic_operations()._replace(self, mobject, dim_to_match, stretch)
 
     def surround(
@@ -1419,6 +1644,7 @@ class Mobject:
         stretch: bool = False,
         buff: float = MED_SMALL_BUFF,
     ) -> Mobject:
+        """Fit and center this mobject around another, then add buff to the fitted dimension."""
         self.replace(mobject, dim_to_match, stretch)
         length = mobject.length_over_dim(dim_to_match)
         self.scale((length + buff) / length)
@@ -1502,6 +1728,7 @@ class Scene:
     def __init__(self) -> None:
         # Derived wrapper/export identities only. These rows never carry scene
         # content, painter order, animation tracks, or runtime state.
+        """Initialize Python scene state. The host runs the scene lifecycle hooks."""
         self._owner = object()
         # Derived host binding IDs map to the authoritative Rust handles.
         self._binding_handles: dict[int, object] = {}
@@ -1510,12 +1737,15 @@ class Scene:
         self._next_object_id = 0
 
     def setup(self) -> None:
+        """Override to prepare the scene before construct runs."""
         pass
 
     def construct(self) -> None:
+        """Override to create objects and author the scene timeline."""
         pass
 
     def tear_down(self) -> None:
+        """Override to perform work after construct completes."""
         pass
 
     def _register_top_level(self, value: object) -> None:
@@ -1523,10 +1753,12 @@ class Scene:
 
     @property
     def mobjects(self) -> list[object]:
+        """The scene's current top-level mobjects."""
         return _scene_operations()._canonical_scene_mobjects(self)
 
     @property
     def foreground_mobjects(self) -> list[object]:
+        """The scene's current foreground mobjects."""
         return _scene_operations()._canonical_scene_foreground_mobjects(self)
 
     def _edit_membership(
@@ -1537,6 +1769,9 @@ class Scene:
         )
 
     def add(self, *mobjects: object, key: str | None = None) -> Mobject | Scene:
+        """Mount objects in the scene. An explicit key requires one ordinary mobject. Returns
+        the single added leaf or the scene.
+        """
         if not mobjects:
             return self
         # Validate the caller's ordinary facade contract before Rust publication.
@@ -1557,46 +1792,69 @@ class Scene:
         return _scene_operations()._canonical_connect(self, start, end, start_anchor, end_anchor, kind)
 
     def add_foreground_mobjects(self, *mobjects: object) -> Scene:
+        """Add the given objects to the scene's foreground order."""
         if mobjects:
             return _membership_result(self._edit_membership("add_foreground", mobjects), self)
         return self
 
     def add_foreground_mobject(self, mobject: object) -> Scene:
+        """Add one object to the scene's foreground order."""
         return self.add_foreground_mobjects(mobject)
 
     def remove_foreground_mobjects(self, *mobjects: object) -> Scene:
+        """Remove objects from the foreground order."""
         if mobjects:
             return _membership_result(self._edit_membership("remove_foreground", mobjects), self)
         return self
 
     def remove_foreground_mobject(self, mobject: object) -> Scene:
+        """Remove one object from the foreground order."""
         return self.remove_foreground_mobjects(mobject)
 
     def bring_to_front(self, *mobjects: object) -> Scene:
+        """Add or reorder objects at the front of ordinary scene membership."""
         return _membership_result(self.add(*mobjects), self)
 
     def bring_to_back(self, *mobjects: object) -> Scene:
+        """Place the given objects at the back of ordinary scene membership."""
         return _membership_result(self._edit_membership("bring_to_back", mobjects), self)
 
     def remove(self, *mobjects: object) -> Scene:
+        """Remove the specified objects from scene membership and return the scene."""
         return _membership_result(self._edit_membership("remove", mobjects), self)
 
     def clear(self) -> Scene:
+        """Remove all scene mobjects and return the scene."""
         return _membership_result(self._edit_membership("clear"), self)
 
     def replace(self, old_mobject: object, new_mobject: object) -> Scene:
+        """Replace an object in scene membership and return the scene."""
         return _membership_result(self._edit_membership("replace", (old_mobject, new_mobject)), self)
 
     def _bind_camera_frame(self, mobject: Mobject) -> Any:
         return _scene_operations()._bind_camera_frame(self, mobject)
 
     def play(self, *args, **kwargs) -> Any:
+        """Play animations together at the current authored time.
+
+        Pass animations such as Create(shape) or builders such as
+        shape.animate.shift(UP). Successive play calls run in order.
+        Set run_time in seconds to give the play a specific duration.
+        Use rate_func to control easing. Use an explicit composition
+        such as LaggedStart to stagger the animations.
+        """
         return _scene_operations()._play(self, *args, **kwargs)
 
     def wait(self, duration: float = 1.0) -> Any:
+        """Advance authored time by duration seconds without starting a new animation.
+
+        The default is one second. Existing updaters can still affect the scene
+        during this interval.
+        """
         return _scene_operations()._canonical_wait(self, duration)
 
     def declare_wait(self, duration: float = 1.0) -> Scene:
+        """Append an interval in seconds to the pre-execution authoring cursor."""
         return _scene_operations()._declare_wait(self, duration)
 
     def declare_value(
@@ -1647,6 +1905,7 @@ class Scene:
 
     @property
     def time(self) -> float:
+        """The current scene time in seconds."""
         return _scene_operations()._canonical_scene_time(self)
 
     def set_motion_blur(self, enabled: bool = True, *, strength: float = 1.0) -> Scene:
@@ -1656,19 +1915,27 @@ class Scene:
     def next_section(
         self, name: str = "", type: SectionType = SectionType.NORMAL
     ) -> Scene:
+        """Label the current authored time for section navigation. The default section type
+        is NORMAL.
+        """
         return _scene_operations()._canonical_next_section(self, name, type)
 
     @property
     def sections(self) -> list[dict[str, object]]:
+        """The section records authored so far."""
         return _scene_operations()._canonical_sections(self)
 
     def value_tracker(self, value: float = 0.0) -> Any:
+        """Create a scene-owned scalar tracker with the given starting value."""
         return _scene_operations()._canonical_value_tracker(self, value)
 
     def bind_position(
         self, mobject: object, tracker: object,
         direction: object = None, offset: object = None,
     ) -> Scene:
+        """Bind position to a scene-owned vector signal or scalar tracker. A scalar track can
+        use direction and offset.
+        """
         return _scene_operations()._canonical_bind_position(self, mobject, tracker, direction, offset)
 
     def bind_sampled(self, mobject: object, tracker: object, channel: str,
@@ -1743,63 +2010,89 @@ class Scene:
         return _scene_operations()._set_translation_drag_targets(self, *mobjects)
 
     def pointer_position_signal(self) -> Any:
+        """Create a scene-owned signal for the current pointer position."""
         return _scene_operations()._canonical_pointer_position_signal(self)
 
     def pointer_button_signal(self, button: int = 0, initial: bool = False) -> Any:
+        """Pointer button held-state signals are unsupported. This raises NotImplementedError."""
         return _scene_operations()._canonical_pointer_button_signal(self, button, initial)
 
     def key_state_signal(self, code: str, initial: bool = False) -> Any:
+        """Create a boolean held-state signal for the given host key code."""
         return _scene_operations()._canonical_key_state_signal(self, code, initial)
 
     def viewport_size_signal(self) -> Any:
+        """Create a vector signal for the host viewport size."""
         return _scene_operations()._canonical_viewport_size_signal(self)
 
     def wheel_delta_signal(self) -> Any:
+        """Create a signal carrying wheel deltas from the host."""
         return _scene_operations()._canonical_wheel_delta_signal(self)
 
     def gesture_delta_signal(self, name: str) -> Any:
+        """Named gesture delta signals are unsupported. This raises NotImplementedError."""
         return _scene_operations()._canonical_gesture_delta_signal(self, name)
 
     def control_signal(self, name: str, value: float = 0.0) -> Any:
+        """Create a named host control signal with the given initial scalar value."""
         return _scene_operations()._canonical_control_signal(self, name, value)
 
     def pointer_down_events(self, button: int = 0) -> Any:
+        """Create a scalar counter for presses of the specified pointer button."""
         return _scene_operations()._canonical_pointer_down_events(self, button)
 
     def pointer_up_events(self, button: int = 0) -> Any:
+        """Pointer release event sources are unsupported. This raises NotImplementedError."""
         return _scene_operations()._canonical_pointer_up_events(self, button)
 
     def key_press_events(self, code: str) -> Any:
+        """Key press event sources are unsupported. Use key_state_signal for held state."""
         return _scene_operations()._canonical_key_press_events(self, code)
 
     def key_release_events(self, code: str) -> Any:
+        """Key release event sources are unsupported. Use key_state_signal for held state."""
         return _scene_operations()._canonical_key_release_events(self, code)
 
     def wheel_events(self) -> Any:
+        """Create a scalar counter for wheel input events."""
         return _scene_operations()._canonical_wheel_events(self)
 
     def gesture_events(self, name: str) -> Any:
+        """Named gesture event sources are unsupported. This raises NotImplementedError."""
         return _scene_operations()._canonical_gesture_events(self, name)
 
     def control_commit_events(self, name: str) -> Any:
+        """Create a scalar counter for committed changes to the named host control."""
         return _scene_operations()._canonical_control_commit_events(self, name)
 
     def bind_rotation(self, mobject: object, tracker: object) -> Any:
+        """Drive rotation from a supported scene-owned scalar source."""
         return _scene_operations()._canonical_bind_rotation_dispatch(self, mobject, tracker)
 
     def bind_opacity(self, mobject: object, tracker: object) -> Any:
+        """Drive opacity from a supported scene-owned scalar source."""
         return _scene_operations()._canonical_bind_opacity_dispatch(self, mobject, tracker)
 
     def bind_presence(self, mobject: object, signal: object) -> Any:
+        """Drive scene presence from a scene-owned boolean signal."""
         return _scene_operations()._canonical_bind_presence_dispatch(self, mobject, signal)
 
     def bind_appearance(self, mobject: object, tracker: object) -> Any:
+        """Reserved appearance binding entry point. The current Python implementation rejects
+        this operation.
+        """
         return _scene_operations()._canonical_bind_appearance_dispatch(self, mobject, tracker)
 
     def bind_reveal(self, mobject: object, tracker: object) -> Any:
+        """Reserved reveal binding entry point. The current Python implementation rejects
+        this operation.
+        """
         return _scene_operations()._canonical_bind_reveal_dispatch(self, mobject, tracker)
 
     def bind_morph(self, mobject: object, tracker: object) -> Any:
+        """Reserved morph binding entry point. The current Python implementation rejects this
+        operation.
+        """
         return _scene_operations()._canonical_bind_morph_dispatch(self, mobject, tracker)
 
     def set_translation(self, mobject: Mobject, x: float, y: float) -> Scene:
@@ -1835,12 +2128,16 @@ class Scene:
         return _scene_operations()._effective_scene_translation(self, mobject)
 
     def live_execution(self, duration: float | None = None) -> Any:
+        """Create an explicit typed live session, optionally with a duration in seconds."""
         return _scene_operations()._live_execution(self, duration)
 
     def declare_live_transform_to(
         self, source: Mobject, target: Mobject, *,
         run_time: float = 1.0, rate_func: object = "smooth",
     ) -> Any:
+        """Declare a replayable affine animation from a mounted object to a detached target
+        in the same Rust store. The target can be a transformed copy.
+        """
         return _scene_operations()._declare_live_transform_to(
             self, source, target, run_time=run_time, rate_func=rate_func,
         )

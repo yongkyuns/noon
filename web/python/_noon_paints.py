@@ -17,6 +17,7 @@ class LinearGradient:
     __slots__ = ("_definition",)
 
     def __init__(self, stops, *, start=(0.0, 0.5), end=(1.0, 0.5)):
+        """Define a linear paint from color stops and endpoints in object-relative coordinates."""
         from _manim_compat import _as_color
         coordinates = lambda value: [_number(v, "gradient coordinate") for v in value]
         packed = []
@@ -46,6 +47,7 @@ class SketchStroke:
     __slots__ = ("_color", "_roughness", "_seed")
 
     def __init__(self, color=None, *, roughness=1, seed=0):
+        """Define a sketch stroke with a color, roughness, and integer seed."""
         from operator import index
         from _manim_compat import _as_color
         from noon import WHITE
@@ -73,6 +75,9 @@ class HatchPaint:
 
     def __init__(self, color, background=None, *, spacing=0.25, width=0.04,
                  angle=pi / 4, phase=(0.0, 0.0), cross=False):
+        """Define repeating hatch lines with optional background, spacing, width, angle, and
+        phase.
+        """
         from _manim_compat import _as_color
         from _noon_host import noonHatchPaint
         from _noon_host import array_value as to_js
@@ -111,6 +116,9 @@ class NoisePaint:
     __slots__ = ("_definition",)
 
     def __init__(self, low, high, *, seed=0, frequency=(8.0, 8.0), phase=(0.0, 0.0)):
+        """Interpolate between low and high colors with seeded noise at the chosen frequency
+        and phase.
+        """
         from _manim_compat import _as_color
         from _noon_host import noonNoisePaint
         from _noon_host import array_value as to_js
@@ -139,6 +147,9 @@ class RadialGradient:
     __slots__ = ("_definition",)
 
     def __init__(self, stops, *, center=(0.5, 0.5), radii=(0.5, 0.5)):
+        """Define an elliptical gradient with color stops, center, and radii in object-
+        relative coordinates.
+        """
         from _manim_compat import _as_color
         coordinates = lambda value: [_number(v, "radial gradient coordinate") for v in value]
         packed = []
@@ -198,6 +209,9 @@ class ImageMapping:
 
     def __init__(self, *, fit="cover", alignment=(0.5, 0.5), address="clamp",
                  translation=(0.0, 0.0), scale=(1.0, 1.0), rotation=0.0):
+        """Specify image fitting, alignment, addressing, and the translation, scale, and
+        rotation of its texture coordinates.
+        """
         from _noon_host import noonImageMapping
         from _noon_host import array_value as to_js
         pair = lambda value: to_js([_number(v, "image mapping coordinate") for v in value])
@@ -222,6 +236,7 @@ class ImagePaint:
     __slots__ = ("_definition",)
 
     def __init__(self, source, *, mapping=None, sampling=None):
+        """Prepare an image fill with optional coordinate mapping and sampling."""
         from _noon_host import noonImagePaintOptions
         from _manim_image import ImageMobject, _sampling, _encoded_bytes, _rgba8_array, _js_bytes
         from _manim_semantic_handles import _handle_for
@@ -246,6 +261,7 @@ class ImagePaint:
         self._definition = candidate
 
     def with_mapping(self, mapping):
+        """Return a paint with the same image and sampling and the supplied mapping."""
         if not isinstance(mapping, ImageMapping):
             raise TypeError("image mapping must be an ImageMapping")
         result = object.__new__(ImagePaint)

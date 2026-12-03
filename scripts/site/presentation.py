@@ -48,9 +48,16 @@ def learning_cards(kind):
 
 
 def render_shell(builder, key, title, content, headings, source):
-    current = 'api' if key.startswith('python-') else key
-    page = next((n for n in builder.navigation if n['slug'] == current), {})
+    pages = {item['slug']: item for item in builder.navigation}
+    current = 'api' if key not in pages and key.startswith('python-') else key
+    page = pages.get(current, {})
     group = page.get('group', 'Reference' if current == 'api' else 'Documentation')
+    section = 'api' if current in ('api', 'python-api', 'rust-api') else 'examples' if current == 'examples' else 'index'
+    primary = []
+    for target, label in [('index', 'Docs'), ('examples', 'Examples'), ('api', 'API')]:
+        active = 'page' if key == target else 'location' if section == target else None
+        attribute = f' aria-current="{active}"' if active else ''
+        primary.append(f'<a href="{target}.html"{attribute}>{label}</a>')
     nav = []
     for label, items in groupby(builder.navigation, key=lambda n:n['group']):
         nav.append(f'<p class="nav-group">{E(label)}</p>')
@@ -59,24 +66,24 @@ def render_shell(builder, key, title, content, headings, source):
             nav.append(f'<a href="{E(item["slug"])}.html"{active}>{E(item["title"])}</a>')
     toc = ''.join(f'<a href="#{E(identifier)}" class="toc-level-{level}">{E(label)}</a>'
                   for level,identifier,label in headings if 1 < level <= 3)
+    inpage = f'<details class="contents-mobile"><summary>On this page</summary><nav aria-label="On this page">{toc}</nav></details>' if toc else ''
     # Keep source heading IDs and content unchanged. Only group the first title
-    # and introductory paragraph into a readable page header.
+    # and introduction above the contents disclosure on small screens.
     match = re.match(r'\s*(<h1\b.*?</h1>)(\s*<p>.*?</p>)?', content, re.S)
     if match:
         intro = (match[2] or '').replace('<p>', '<p class="lead">', 1)
         heading = f'<header class="page-heading"><p class="page-kicker">{E(group)}</p>{match[1]}{intro}</header>'
-        content = heading + content[match.end():]
-    keys = [n['slug'] for n in builder.navigation]
-    adjacent = ''
-    if key in keys:
-        i = keys.index(key)
-        adjacent = '<nav class="reading-order" aria-label="Reading order">' + ''.join(
-            f'<a rel="{"prev" if j < i else "next"}" href="{E(builder.navigation[j]["slug"])}.html"><span>{label}</span>{E(builder.navigation[j]["title"])}</a>'
-            for j,label in [(i-1,'← Previous'),(i+1,'Next →')] if 0 <= j < len(keys)) + '</nav>'
-    help_link = '<a href="troubleshooting.html">Get help</a>' if 'troubleshooting' in keys else ''
+        content = heading + inpage + content[match.end():]
+    else:
+        content = inpage + content
+    steps = []
+    for direction, label in [('prev', '← Previous'), ('next', 'Next →')]:
+        if target := page.get(direction):
+            steps.append(f'<a rel="{direction}" href="{E(target)}.html"><span>{label}</span>{E(pages[target]["title"])}</a>')
+    adjacent = '<nav class="reading-order" aria-label="Continue learning">' + ''.join(steps) + '</nav>' if steps else ''
+    help_link = '<a href="troubleshooting.html">Get help</a>' if 'troubleshooting' in pages else ''
     source_url = builder.source_link(source) if source else f'https://github.com/yongkyuns/noon/tree/{builder.revision}'
     description = page.get('description') or f'{title} — Noon documentation.'
-    inpage = f'<details class="contents-mobile"><summary>On this page</summary><nav aria-label="On this page">{toc}</nav></details>' if toc else ''
     rail = f'<aside class="page-contents"><details open><summary>On this page</summary><nav aria-label="On this page">{toc}</nav></details></aside>' if toc else '<aside></aside>'
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -85,10 +92,10 @@ def render_shell(builder, key, title, content, headings, source):
 <script type="module" src="../docs.js"></script></head><body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="site-header"><div class="header-inner"><a class="wordmark" href="../../index.html" aria-label="Noon home">noon<span>.</span></a><span class="site-label">Documentation</span>
-<nav class="primary-nav" aria-label="Main navigation"><a href="index.html" aria-current="page">Docs</a><a href="examples.html">Examples</a><a href="api.html">API</a><a href="../../playground.html?catalog=showcase">Playground</a></nav>
+<nav class="primary-nav" aria-label="Main navigation">{''.join(primary)}<a href="../../playground.html?catalog=showcase">Playground</a></nav>
 <div class="header-tools"><a class="search-link" href="search.html" data-search-shortcut>Search <kbd aria-hidden="true">⌘ K</kbd></a><label class="theme-label"><span class="sr-only">Theme</span><select data-theme-choice aria-label="Color theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></div></div></header>
 <div class="docs-shell"><aside class="docs-sidebar"><details class="docs-navigation"><summary>Browse documentation</summary>
 <form action="search.html" role="search"><label for="docs-search">Search topics and APIs</label><div class="search-box"><input id="docs-search" name="q" type="search" placeholder="Scene, export, text…"><button>Search</button></div></form>
 <nav aria-label="Documentation">{''.join(nav)}</nav><p class="sidebar-note"><span class="experimental">Experimental</span><br>APIs and host coverage are evolving.</p></details></aside>
 <main id="main" class="docs-content"><nav class="breadcrumb" aria-label="Breadcrumb"><a href="../../index.html">Noon</a><span aria-hidden="true">/</span><a href="index.html">Docs</a><span aria-hidden="true">/</span><span aria-current="page">{E(title)}</span></nav>
-{inpage}{content}{adjacent}<footer class="source-note"><a href="{E(source_url)}">View page source ↗</a>{help_link}<a href="#main">Back to top ↑</a><span class="revision">Source <code>{builder.revision[:12]}</code></span></footer></main>{rail}</div></body></html>'''
+{content}{adjacent}<footer class="source-note"><a href="{E(source_url)}">View page source ↗</a>{help_link}<a href="#main">Back to top ↑</a><span class="revision">Source <code>{builder.revision[:12]}</code></span></footer></main>{rail}</div></body></html>'''

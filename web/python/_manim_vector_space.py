@@ -18,6 +18,7 @@ class VectorScene(_base.Scene):
     """A small VectorScene surface over ordinary retained objects."""
 
     def add_plane(self, **kwargs: Any):
+        """Create and add a NumberPlane using the supplied options. Return the plane."""
         from _manim_number_plane import NumberPlane
 
         plane = NumberPlane(**kwargs)
@@ -31,6 +32,7 @@ class VectorScene(_base.Scene):
         animate: bool = True,
         **kwargs: Any,
     ):
+        """Add an existing arrow or make one from a vector. By default animate its introduction."""
         from _manim_arrow import Arrow, Vector
         if kwargs:
             unknown = ", ".join(sorted(kwargs))
@@ -75,6 +77,9 @@ class LinearTransformationScene(VectorScene):
         j_hat_color: object | None = None,
         **kwargs: Any,
     ) -> None:
+        """Configure the background and transformable foreground planes and optional basis
+        vectors.
+        """
         super().__init__()
         self.include_background_plane = bool(include_background_plane)
         self.include_foreground_plane = bool(include_foreground_plane)
@@ -95,6 +100,7 @@ class LinearTransformationScene(VectorScene):
         self.show_coordinates = bool(show_coordinates)
 
     def setup(self) -> None:
+        """Create the planes and basis objects selected by the scene's configuration."""
         super().setup()
         from _manim_arrow import Vector
         from _manim_number_plane import NumberPlane
@@ -149,6 +155,7 @@ class LinearTransformationScene(VectorScene):
         animate: bool = False,
         **kwargs: Any,
     ):
+        """Add a vector to the scene and register it to participate in linear transformations."""
         result = super().add_vector(
             vector, color=color, animate=animate, **kwargs
         )

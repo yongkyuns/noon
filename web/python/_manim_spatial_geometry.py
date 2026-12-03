@@ -166,6 +166,7 @@ class Cube(_WorldMobject, _compat.Group):
 
     def __init__(self, side_length=2, fill_opacity=None, fill_color=_base.BLUE,
                  stroke_width=None, shade_in_3d=None, *, stroke=None, **kwargs):
+        """Build a cube with the given side length and optional face fill or sketch stroke."""
         _reject(kwargs, ())
         side_length = float(side_length)
         _initialize_prism_family(
@@ -183,6 +184,7 @@ class Prism(_WorldMobject, _compat.Group):
 
     def __init__(self, dimensions=(3, 2, 1), fill_opacity=None, fill_color=_base.BLUE,
                  stroke_width=None, shade_in_3d=None, *, stroke=None, **kwargs):
+        """Build a rectangular prism with three world-space dimensions and optional face styling."""
         _reject(kwargs, ())
         dimensions = tuple(float(value) for value in dimensions)
         _initialize_prism_family(
@@ -194,6 +196,7 @@ class Line3D(_Mesh3D):
     """Capped opaque tube between two points, with an optional sketch outline."""
 
     def __new__(cls, *args, stroke=None, **kwargs):
+        """Allocate the sketch-stroke variant when an explicit stroke is supplied."""
         if cls is Line3D and stroke is not None:
             return object.__new__(_SketchLine3D)
         return object.__new__(cls)
@@ -201,6 +204,9 @@ class Line3D(_Mesh3D):
     def __init__(self, start=(-1, 0, 0), end=(1, 0, 0), thickness=0.02,
                  color=None, resolution=None, checkerboard_colors=None,
                  stroke_width=None, shade_in_3d=None, *, stroke=None, **kwargs):
+        """Create a line between world points, with thickness and resolution for its tubular
+        geometry.
+        """
         from _noon_spatial import _bulk, _vector
 
         _reject(kwargs, ())
@@ -244,6 +250,7 @@ class Arrow3D(_Mesh3D):
 
     def __init__(self, start=(-1, 0, 0), end=(1, 0, 0), thickness=0.02, height=0.3,
                  base_radius=0.08, color=_base.WHITE, resolution=24, *, point_lit=False):
+        """Create a world-space arrow between two points. height and base_radius size the tip."""
         from _noon_spatial import _bulk, _vector
 
         mesh = _Mesh3D._solid(
@@ -259,6 +266,9 @@ class SurfaceMesh(_Mesh3D):
 
     def __init__(self, surface, resolution=(21, 11), stroke_color=_base.GREY_A,
                  stroke_width=1, normal_nudge=0.01):
+        """Build a wire overlay on a sampled surface, offset by normal_nudge to avoid
+        overlapping the fill.
+        """
         from _noon_spatial import _bulk
         if not isinstance(surface, _Mesh3D):
             raise TypeError("SurfaceMesh requires a sampled surface")
@@ -296,6 +306,9 @@ class Surface(_Mesh3D, _compat.Group):
                  stroke_opacity=1, normal=None, shade_in_3d=True,
                  point_lit=False, _analytic_factory=None, _axial_pose=None,
                  _force_surface_family=False, _cairo_circle_caps=(), **kwargs):
+        """Sample func over the given u and v ranges. Configure the sampling resolution,
+        optional normals, fill, and grid stroke.
+        """
         from _noon_spatial import _bulk, _vector, _surface_plan, _mesh_family_options
         _reject(kwargs, ())
         if not isinstance(shade_in_3d, bool):
@@ -424,6 +437,9 @@ class Surface(_Mesh3D, _compat.Group):
         return self
 
     def set_fill_by_checkerboard(self, *colors, opacity=1):
+        """Alternate the supplied colors across surface cells. Uses the default pair if no
+        colors are supplied.
+        """
         from _noon_spatial import _bulk
         if not colors:
             colors = _DEFAULT_CHECKERBOARD
@@ -450,12 +466,15 @@ class Surface(_Mesh3D, _compat.Group):
         return self
 
     def shift(self, vector):
+        """Translate the surface by an xyz vector in world units."""
         return _WorldMobject.shift(self, vector)
 
     def rotate(self, angle, axis=(0, 0, 1), about_point=None):
+        """Rotate the world surface by angle in radians about axis and the optional pivot."""
         return _WorldMobject.rotate(self, angle, axis=axis, about_point=about_point)
 
     def scale(self, factor, about_point=None):
+        """Scale the surface around an optional pivot. A planar pivot is treated as having z = 0."""
         if about_point is not None:
             try:
                 about_point = tuple(about_point)
@@ -467,6 +486,7 @@ class Surface(_Mesh3D, _compat.Group):
 
     def set_style(self, fill_color=None, fill_opacity=None, stroke_color=None,
                   stroke_width=None, stroke_opacity=None, family=True, **kwargs):
+        """Update surface fill and stroke. Unrecognized style options raise TypeError."""
         if kwargs:
             raise TypeError(f"unsupported Surface style option: {sorted(kwargs)[0]}")
         if not isinstance(family, bool):
@@ -481,14 +501,17 @@ class Surface(_Mesh3D, _compat.Group):
         )
 
     def copy(self):
+        """Return a copy of this surface and its retained family when present."""
         if getattr(self, "_semantic_family_handle", None) is not None:
             return _compat.Group.copy(self)
         return _base.Mobject.copy(self)
 
     def set_fill(self, color=None, opacity=None):
+        """Update the surface color or fill opacity."""
         return self.set_style(fill_color=color, fill_opacity=opacity)
 
     def set_stroke(self, color=None, width=None, opacity=None):
+        """Update the surface grid stroke color, width, or opacity."""
         return self.set_style(stroke_color=color, stroke_width=width,
                               stroke_opacity=opacity)
 
@@ -501,6 +524,7 @@ class Cylinder(Surface):
                  fill_color=_base.BLUE_D, fill_opacity=1,
                  checkerboard_colors=None, stroke_width=None,
                  shade_in_3d=None, *, stroke=None, **kwargs):
+        """Create a cylinder with a radius, height, orientation, and optional end caps."""
         from _noon_spatial import _bulk, _vector
 
         _reject(kwargs, ())
@@ -561,6 +585,9 @@ class Cone(Surface):
                  fill_color=_base.BLUE_D, fill_opacity=1,
                  stroke_color=_DEFAULT_SURFACE_STROKE, stroke_width=None,
                  stroke_opacity=1, shade_in_3d=None, point_lit=False, *, stroke=None, **kwargs):
+        """Create a cone from a base radius, height, and direction. Set show_base to render
+        the bottom cap.
+        """
         from _noon_spatial import _bulk, _vector
 
         _reject(kwargs, ())
@@ -645,6 +672,9 @@ class Sphere(Surface):
 
     def __init__(self, center=(0, 0, 0), radius=1, resolution=None,
                  u_range=(0, 2 * math.pi), v_range=(0, math.pi), *, stroke=None, **kwargs):
+        """Create a sphere or spherical patch with angular ranges in radians and an optional
+        sketch stroke.
+        """
         from _noon_spatial import _vector
 
         radius = _base._ir._finite_number("radius", radius)
@@ -710,6 +740,7 @@ class Dot3D(Sphere):
     def __init__(self, point=(0, 0, 0), radius=0.08, color=_base.WHITE,
                  resolution=(8, 8), stroke_width=0.5, shade_in_3d=True, **kwargs):
         # Dot3D's set_color after Sphere construction makes every cell uniform.
+        """Place a small sphere at a world point as a 3D marker."""
         kwargs.pop("checkerboard_colors", None)
         super().__init__(center=point, radius=radius, resolution=resolution,
                          fill_color=color, checkerboard_colors=False,
@@ -723,6 +754,9 @@ class Torus(Surface):
     def __init__(self, major_radius=3, minor_radius=1,
                  u_range=(0, 2 * math.pi), v_range=(0, 2 * math.pi),
                  resolution=None, *, stroke=None, **kwargs):
+        """Create a torus or toroidal patch with the given major and minor radii and angular
+        ranges in radians.
+        """
         major_radius = _base._ir._finite_number("major_radius", major_radius)
         minor_radius = _base._ir._finite_number("minor_radius", minor_radius)
         if major_radius <= 0.0 or minor_radius <= 0.0 or minor_radius >= major_radius:

@@ -42,7 +42,9 @@ def _handle_key(handle):
 
 
 class Matrix(_compat.VGroup):
+    """A matrix display with rows, columns, and bracket mobjects."""
     def __init__(self, matrix, **kwargs):
+        """Create a matrix display from a rectangular sequence of rows."""
         if _create_matrix is None:
             raise RuntimeError("Matrix requires Noon's shared Rust authoring runtime")
         context = _path_authoring_context()
@@ -78,9 +80,11 @@ class Matrix(_compat.VGroup):
         return self.submobjects[0]
 
     def get_rows(self):
+        """Return the entry mobjects grouped by row."""
         return _compat.VGroup(*self._entry_family().submobjects)
 
     def get_columns(self):
+        """Return the same entries grouped by column."""
         known = {
             _family_wrapper_key(entry): entry
             for row in self._entry_family().submobjects
@@ -92,11 +96,14 @@ class Matrix(_compat.VGroup):
         ])
 
     def get_brackets(self):
+        """Return the bracket mobjects as a vector group."""
         return _compat.VGroup(*self.submobjects[1:])
 
 
 class IntegerMatrix(Matrix):
+    """A matrix display with integer entries."""
     def __init__(self, matrix, **kwargs):
+        """Create a matrix whose entries are formatted as integers."""
         if _create_integer is None:
             raise RuntimeError("IntegerMatrix requires Noon's shared Rust authoring runtime")
         context = _path_authoring_context()
@@ -106,7 +113,9 @@ class IntegerMatrix(Matrix):
 
 
 class DecimalMatrix(Matrix):
+    """A matrix display with formatted decimal entries."""
     def __init__(self, matrix, **kwargs):
+        """Create a matrix whose entries use the decimal display options."""
         if _create_decimal is None:
             raise RuntimeError("DecimalMatrix requires Noon's shared Rust authoring runtime")
         context = _path_authoring_context()
@@ -116,7 +125,9 @@ class DecimalMatrix(Matrix):
 
 
 class MobjectMatrix(Matrix):
+    """A matrix display laid out from existing mobjects."""
     def __init__(self, matrix, **kwargs):
+        """Create a bracketed matrix from rows of mobject entries."""
         if _create_mobject_matrix is None:
             raise RuntimeError("MobjectMatrix requires Noon's shared Rust authoring runtime")
         source_rows = [list(row) for row in matrix]
