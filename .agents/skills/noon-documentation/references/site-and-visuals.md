@@ -27,12 +27,16 @@ Avoid new diagram frameworks just to apply a generic skill. Use alt text,
 a readable figure at article width, and a larger SVG link where needed.
 
 For creator-facing concepts, prefer a real Noon scene when motion, sequencing,
-layout, or interaction makes the explanation clearer. Use one learning outcome
-and a short storyboard with meaningful transitions. Read
+layout, or interaction makes the explanation clearer. Reuse the shared
+[explanation storyboard](../../../../skills/noon-authoring/references/lecture-design.md#storyboard-the-explanation)
+to connect each visible change to the learner's question and resulting insight. Read
 [noon-authoring](../../../../skills/noon-authoring/SKILL.md) for capability
 discovery, source, preview, and visual verification. Preserve editable source,
 mathematical meaning and provenance. Inspect initial, intermediate, and final
-states plus readable thumbnails and actual interaction where relevant.
+states, including transition interiors, plus readable thumbnails and actual
+interaction where relevant. Use its qualified preview route for claims of
+rendered evidence; if unavailable, report the source review and the remaining
+visual check separately.
 
 Use `web/site/examples.json` and the existing media capture pipeline for curated
 README GIFs or site examples. Follow `docs/project-site.md`; captured assets

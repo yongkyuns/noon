@@ -1,9 +1,9 @@
 ---
 name: noon-authoring
-description: Author and review Noon animation scenes using capability-qualified ManimCE-style Python or the shared Rust API. Use when a user asks to create, explain, repair, or verify a Noon animation, lecture, or tutorial, or when scene source imports noon. Not a generic ManimGL skill or a contract for modifying Noon internals.
+description: Plan, author, explain, and review Noon animation scenes using capability-qualified ManimCE-style Python or the shared Rust API. Use for Noon visual explainers, narrated lessons, interactive teaching, tutorials, scene repairs, or source importing noon. Coordinate teaching design, narration, and rendered verification; not a generic ManimGL skill or a contract for modifying Noon internals.
 compatibility: Requires a trusted Noon repository checkout, Python 3.12+, and Node 22+ for local capability/MCP tooling. Isolated preview additionally requires Docker, a built current browser package, and the repository-pinned preview runtime; capability discovery alone does not render or install dependencies.
 metadata:
-  version: "0.3.2"
+  version: "0.4.0"
 ---
 
 # Noon authoring
@@ -12,6 +12,22 @@ Create understandable animations using the supported Noon surface, and distingui
 source that looks plausible from output that has actually been rendered and checked.
 For engine changes, follow the repository's `AGENTS.md`; this skill is for authoring
 scenes and does not replace `docs/architecture.md`.
+
+## Match the teaching task
+
+For a lesson, tutorial, or explanatory demo, use
+[lecture design](references/lecture-design.md) for the learning goal, factual
+grounding, misconceptions, and storyboard. Deliver the requested explanation or
+video directly; use an interactive tutoring loop only when requested. Infer the
+audience and scope from the brief and ask only about material missing context.
+Keep a short explanation's plan inline; use the project's existing scene notes
+for a substantial production. A lesson request does not require a course workspace.
+
+Use [narration](references/narration.md) when speech or captions are requested,
+and [verification](references/verification.md) to review the actual result.
+For public guides, README, or documentation-site work, compose with
+[noon-documentation](../../.agents/skills/noon-documentation/SKILL.md); reuse this
+skill's teaching and scene-verification guidance rather than duplicating it.
 
 ## Discover before writing
 
@@ -37,15 +53,13 @@ about an installed binary, the current GPU, or a live session. See
 
 ## Author and inspect
 
-For a lecture, tutorial, or explanatory demo, use [lecture design](references/lecture-design.md)
-to choose the audience's question, storyboard the answer, and check whether a
-viewer can explain the cause from the rendered sequence.
-
 When porting an existing scene, use the original as the specification. Preserve
 its intended appearance and behavior, and [verify fidelity against the source](references/verification.md#faithful-scene-ports).
 
-1. List the important visual states and transitions. Include what appears,
-   moves, transforms, and disappears, along with labels, layout, and holds.
+1. List the important visual states and transitions: what appears, moves,
+   transforms, and disappears, with labels, layout, and holds. For an explainer,
+   connect each beat to the viewer's question and intended inference; include
+   measured narration cues when applicable.
 2. Choose a relevant [existing example](references/examples.md), query its current
    classification, and read its actual source. Retain its provenance when reusing it.
    Prefer a narrow proven pattern to an unsupported general recipe.
@@ -61,8 +75,10 @@ its intended appearance and behavior, and [verify fidelity against the source](r
    for animations with an authored timeline. Verify it as soon as the target
    player's first buffered interval is available. Document any unavoidable
    limitation.
-6. Revise source based on actual diagnostics and frames. Preserve the original
-   mathematical and animation semantics; never conceal an unsupported operation by
+6. Revise source based on actual diagnostics and frames. When feedback is supplied,
+   resolve its [timestamp and scene](references/verification.md#feedback-from-the-live-viewer)
+   against the matching source and observed frame. Preserve mathematical and
+   animation semantics; never conceal an unsupported operation by
    replacing `MathTex` with `Text` or removing an updater.
 
 ## Qualified local preview route
@@ -168,6 +184,9 @@ compilation or an explicit existing hot-reload mechanism.
 ## Completion report
 
 Return the source, exact validation performed, observed frames/artifacts when
-available, and remaining limitations. Keep declared compatibility, tests actually
-run, and visual observations separate. No automatic fixes, hidden backend changes,
-or claims of full parity from class names or an uninspected final image.
+available, and remaining limitations. For explainers, include the intended learning
+outcome and material model assumptions; for narration, include the supplied or
+generated audio/caption assets and cue notes needed to edit the result. Keep content
+correctness, rendered observations, audio synchronization, and learner assessment
+separate. No claims of learner mastery from playback, full parity from class names,
+or visual correctness from an uninspected final image.

@@ -1,8 +1,18 @@
 # Verification
 
+- [Faithful ports](#faithful-scene-ports)
+- [First-play seeking](#first-play-seeking)
+- [Viewer feedback](#feedback-from-the-live-viewer)
+- [Repository validation](#repository-validation)
+
 Treat code execution, semantic correctness, rendered appearance, and mathematical
 correctness as separate checks. A scene can run successfully while displaying the
 wrong starting object, dropping a label, or using incorrect timing.
+
+For an explainer, check the [teaching sequence](lecture-design.md#verify-the-teaching-sequence)
+against its intended outcome and source-backed example. Check narration and captions
+against the [measured cue plan](narration.md). A layout check does not establish
+mathematical correctness, synchronized speech, or learner understanding.
 
 Inspect frames at activation/completion boundaries and inside each significant
 transition. Check object count/membership, source-versus-target identity, endpoints,
@@ -54,9 +64,24 @@ the player, report that first-play seeking is unverified.
 ## Feedback from the live viewer
 
 Read the `Noon feedback` comments in the scene source. Use the recorded time,
-region, and any object hints to find the visual. Address each comment in the
-Python source and replay the revised scene to verify the change.
+region, and any object hints to find the visual. Match the source revision and
+scene or section before interpreting the timestamp. Inspect that frame and nearby
+transition frames; obtain a fresh sample if the retained evidence is stale. If
+capture is unavailable, distinguish a source-based repair from a verified visual fix.
+
+Address each comment in the editable scene source. Keep unrelated timing and
+visuals stable, then replay the affected transition and its boundaries. Recheck
+later cue offsets after a duration change, and review the whole sequence when the
+change affects composition or pacing. Use the existing runner and its budgets;
+do not introduce another renderer or an unbounded retry loop. When the same failure
+persists, investigate its cause or report the precise capability gap.
 [Live viewer feedback](../../../docs/live-viewer-feedback.md)
+
+The [ManimGX authoring skill](https://github.com/academa-labs/manimgx/blob/main/skills/manimgx/SKILL.md)
+and [Yusuke's Manim skill](https://github.com/Yusuke710/manim-skill) provide useful
+inspect-and-revise workflow examples. Their inspectors and commands are not Noon
+tools. In particular, `noon_inspect` reports retained metadata; it does not perform
+automatic clipping/overlap detection or replace looking at the sampled images.
 
 ## Repository validation
 
@@ -82,5 +107,6 @@ not current test results. Report the exact tests and images actually inspected.
 
 Do not execute untrusted scene code against unrestricted host files, credentials,
 or networking. AST parsing, a browser worker, local MCP transport, and a timeout
-are not by themselves sufficient isolation. The bounded agent runner is separate
-work; do not present today's repository harness as a hardened remote service.
+are not by themselves sufficient isolation. Use the boundary required by the
+[qualified preview workflow](../SKILL.md#qualified-local-preview-route); the corpus
+smoke harness is not a substitute for that boundary or a hardened remote service.
