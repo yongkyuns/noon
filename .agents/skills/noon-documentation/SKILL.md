@@ -36,6 +36,12 @@ maintainer internals; never create a second architecture or roadmap.
 For README, walkthrough, API or change-review work, read
 [content and contracts](references/content-and-contracts.md).
 
+For tutorials and conceptual explanations, reuse the shared
+[lecture design](../../../skills/noon-authoring/references/lecture-design.md)
+workflow. Default to a direct explanation; use interactive tutoring only when
+requested. Keep the learning goal, source grounding and teaching sequence in
+that workflow rather than introducing a separate pedagogy guide.
+
 Show what a scene does before explaining its mechanics. A beginner should
 make or edit something recognizable early, then learn each new concept when it
 helps change the result. Prefer one useful, complete scene to a catalogue of

@@ -23,10 +23,14 @@ what Noon makes possible, what a result looks like, and how to try it.
 
 ## Progressive guides
 
-Choose a recognizable visual goal and one primary learning outcome. Show the
-initial state, a small working program and its visible result. Introduce shapes,
-layout, text, timing or interaction only when they contribute to that goal.
-Make each edit observable. End with one useful variation or next task.
+Use the shared [lecture design](../../../../skills/noon-authoring/references/lecture-design.md)
+workflow for the reader's learning goal, prerequisites, source-grounded claims,
+likely misconception, and a small transfer check. For a tutorial, choose a
+recognizable visual goal; for an explanation, choose the mechanism the reader
+should understand. Show the initial state, a small working program and its
+visible result. Introduce shapes, layout, text, timing or interaction only when
+they contribute to that goal. Make each edit observable. End with a useful
+variation and its expected result so the reader can apply the same rule.
 
 Prefer a maintained source example over a copied untested fragment. Mark partial
 snippets and supply required imports/assets, scene entry point and host setup.

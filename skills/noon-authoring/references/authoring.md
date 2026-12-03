@@ -12,6 +12,10 @@ creates a copy, or removes it. Preserve object identity in subsequent statements
 Distinguish `.animate` endpoint interpolation from a dedicated animation with a
 particular motion path. Obtain current restrictions through capability discovery.
 
+For spoken lessons, use [narration timing](narration.md) to map measured audio
+cues onto the existing shared scene clock. Check the target audio/export profile;
+an external engine's narration API is not a Noon authoring contract.
+
 ## Text and mathematical meaning
 
 Query Text, Tex, MathTex, Typst, or MathTypst before using them. A source-compatible
