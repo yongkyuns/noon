@@ -96,6 +96,8 @@ enum FileMember {
         endpoints: [usize; 2],
         anchors: [(f64, f64); 2],
         arrow: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<Color>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reference_endpoints: bool,
         #[serde(skip)]
@@ -145,14 +147,18 @@ impl FileMember {
                 endpoints: [start, end],
                 anchors: [a, b],
                 arrow,
+                color,
                 reference_endpoints,
                 name,
                 ..
             } => {
-                let kind = if arrow {
-                    ConnectionKind::Arrow
-                } else {
-                    ConnectionKind::Line
+                let style = crate::ConnectionStyle {
+                    kind: if arrow {
+                        ConnectionKind::Arrow
+                    } else {
+                        ConnectionKind::Line
+                    },
+                    color: color.unwrap_or(Color::WHITE),
                 };
                 let family = if reference_endpoints {
                     scene.connect_referenced(
@@ -160,12 +166,12 @@ impl FileMember {
                         object_at(objects, end)?,
                         a,
                         b,
-                        kind,
+                        style,
                     )
                 } else {
                     let start = take_object(objects, used, start)?;
                     let end = take_object(objects, used, end)?;
-                    scene.connect(start, end, a, b, kind)
+                    scene.connect(start, end, a, b, style)
                 }
                 .map_err(SceneFileError::Connection)?;
                 restore_family_name(scene, &family, name)?;
@@ -241,6 +247,7 @@ impl FileMember {
                 endpoints: [start, end],
                 anchors: [a, b],
                 arrow,
+                color,
                 reference_endpoints,
                 name,
                 ..
@@ -256,9 +263,15 @@ impl FileMember {
                 } else {
                     ""
                 };
+                let ink = color.map_or_else(String::new, |color| {
+                    format!(
+                        ", color=Color({}, {}, {}, {})",
+                        color.red, color.green, color.blue, color.alpha
+                    )
+                });
                 let (ax, ay) = a;
                 let (bx, by) = b;
-                writeln!(source, "        {name} = self.connect(object_{}, object_{}, start_anchor=({ax}, {ay}), end_anchor=({bx}, {by}), kind={kind:?}{ownership})",
+                writeln!(source, "        {name} = self.connect(object_{}, object_{}, start_anchor=({ax}, {ay}), end_anchor=({bx}, {by}), kind={kind:?}{ownership}{ink})",
                     start + 1, end + 1,
                 ).expect("writing to a string");
                 name
@@ -695,9 +708,9 @@ fn capture_member(
                     "unsupported connection structure",
                 ));
             }
-            let kind = crate::graph_authoring::portable_anchored_edge(store, binding).ok_or(
+            let style = crate::graph_authoring::portable_anchored_edge(store, binding).ok_or(
                 SceneFileError::Unsupported(
-                    "the drawing file profile requires a default connector appearance",
+                    "the drawing file profile supports connectors with their original geometry and a solid color",
                 ),
             )?;
             let mut endpoints = [0; 2];
@@ -716,7 +729,8 @@ fn capture_member(
             return Ok(FileMember::Connection {
                 endpoints,
                 anchors,
-                arrow: kind == ConnectionKind::Arrow,
+                arrow: style.kind == ConnectionKind::Arrow,
+                color: (style.color != Color::WHITE).then_some(style.color),
                 reference_endpoints,
                 pending_endpoints: reference_endpoints.then_some([start, end]),
                 name: store.authored_name(id).map(ToString::to_string),
@@ -1210,6 +1224,7 @@ mod tests {
     #[test]
     fn mounted_arrow_reopens_with_references_to_later_painter_members() {
         let mut scene = Scene::new();
+        let ink = Color::from_hex(0x7D7497);
         let left = scene.rectangle(2.0, 1.0).unwrap();
         let marker = scene.circle(0.25).unwrap();
         let right = scene.rectangle(2.0, 1.0).unwrap();
@@ -1223,7 +1238,10 @@ mod tests {
                 &right,
                 (1.0, 0.25),
                 (-1.0, -0.25),
-                ConnectionKind::Arrow,
+                crate::ConnectionStyle {
+                    kind: ConnectionKind::Arrow,
+                    color: ink,
+                },
             )
             .unwrap();
         scene
@@ -1248,6 +1266,11 @@ mod tests {
             serde_json::json!([0, 2])
         );
         assert_eq!(file["roots"][0]["connection"]["reference_endpoints"], true);
+        assert_eq!(
+            serde_json::from_value::<Color>(file["roots"][0]["connection"]["color"].clone())
+                .unwrap(),
+            ink,
+        );
         let mut reopened = Scene::decode_authoring_file(&bytes).unwrap();
         assert_eq!(reopened.scene().encode_authoring_file().unwrap(), bytes);
 
@@ -1298,7 +1321,7 @@ mod tests {
             );
         }
         let python = reopened.scene().to_authoring_python().unwrap();
-        assert!(python.contains("self.connect(object_1, object_3, start_anchor=(1, 0.25), end_anchor=(-1, -0.25), kind=\"arrow\", reference_endpoints=True)"));
+        assert!(python.contains("self.connect(object_1, object_3, start_anchor=(1, 0.25), end_anchor=(-1, -0.25), kind=\"arrow\", reference_endpoints=True, color=Color("));
         assert!(python.contains("group_2 = Group(object_2, object_3)\n        self.add(connection_1, object_1, group_2)"));
         assert!(
             python.contains("self.wait(0.5)\n        self.play(object_3.animate.shift((0, 2, 0))")

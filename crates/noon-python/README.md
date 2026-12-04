@@ -105,6 +105,7 @@ stays on that edge as the rectangle translates, scales, or rotates.
 Use `reference_endpoints=True` to keep both shapes in their current groups and
 layer order. Add the connector to a scene containing both shapes, or add all
 three together in one `scene.add(...)` call.
+Pass `color=Color(...)` to choose an ink that works on the scene background.
 
 Use a normal VGroup to move a card and its label together. See the
 [queue and worker example](examples/anchored_connectors.py).

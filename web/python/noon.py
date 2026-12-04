@@ -1783,7 +1783,7 @@ class Scene:
                                   leaves[0] if len(leaves) == 1 else self)
 
     def connect(self, start, end, *, start_anchor=(0, 0), end_anchor=(0, 0),
-                kind="line", reference_endpoints=False):
+                kind="line", reference_endpoints=False, color=None):
         """Create a detached group for a line or arrow between local anchors.
 
         By default the group contains the edge followed by the two endpoint
@@ -1792,10 +1792,13 @@ class Scene:
         in one ``add`` call. This preserves their existing parent and painter order.
 
         Each anchor uses its endpoint's local geometry coordinates. Use
-        ``kind="arrow"`` to place an arrow tip at the end anchor.
+        ``kind="arrow"`` to place an arrow tip at the end anchor. Pass a
+        ``Color`` to set the edge ink. The default is white.
         """
+        if color is not None and not isinstance(color, Color):
+            raise TypeError("color must be a Color")
         return _scene_operations()._canonical_connect(
-            self, start, end, start_anchor, end_anchor, kind, reference_endpoints,
+            self, start, end, start_anchor, end_anchor, kind, reference_endpoints, color,
         )
 
     def add_foreground_mobjects(self, *mobjects: object) -> Scene:

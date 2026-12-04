@@ -1,8 +1,9 @@
 //! Graph input planning and one Scene-owned publication. No graph runtime.
 
 use super::{
-    ConnectionKind, GraphAuthoringError, GraphEdge, GraphEdgeEntry, GraphEdgeId, GraphEdgeMobject,
-    GraphEndpoint, GraphOptions, GraphTopology, GraphVertexEntry, GraphVertexId, RetainedGraph,
+    ConnectionKind, ConnectionStyle, GraphAuthoringError, GraphEdge, GraphEdgeEntry, GraphEdgeId,
+    GraphEdgeMobject, GraphEndpoint, GraphOptions, GraphTopology, GraphVertexEntry, GraphVertexId,
+    RetainedGraph,
 };
 use crate::{
     arrow_authoring::{resolve_staged_arrow, stage_prepared_arrow, PreparedArrow, StagedArrow},
@@ -399,13 +400,13 @@ pub(super) fn arrow_options(
     Ok(arrow)
 }
 
-/// Identify a constructor-owned edge that can be rebuilt from anchors alone.
+/// Identify a constructor-owned edge that can be rebuilt from anchors and ink.
 #[cfg(feature = "authoring-files")]
 pub(crate) fn portable_anchored_edge(
     store: &noon_core::SemanticStore,
     binding: noon_core::SemanticGraphEdgeBinding,
-) -> Option<ConnectionKind> {
-    use noon_core::{SemanticGraphEdgeDependency, StoredGeometry};
+) -> Option<ConnectionStyle> {
+    use noon_core::{SemanticGraphEdgeDependency, SemanticPaint, StoredGeometry};
 
     let leaf = |id| {
         let node = store.node(id)?;
@@ -424,11 +425,15 @@ pub(crate) fn portable_anchored_edge(
     let StoredGeometry::Line { start, end } = shaft.content.geometry()? else {
         return None;
     };
+    let Some(SemanticPaint::Solid(color)) = shaft.style.stroke else {
+        return None;
+    };
     let family = store.node(binding.family())?;
     let mut scratch = noon_core::SemanticStore::new();
     let point = |p: noon_core::Vec2| (f64::from(p.x), f64::from(p.y));
     let options = GraphOptions {
         directed_edge_buff: Some(0.0),
+        edge_color: color,
         ..GraphOptions::default()
     };
     match binding.dependency() {
@@ -439,7 +444,10 @@ pub(crate) fn portable_anchored_edge(
                 .ok()?;
             (family.members_iter().eq([binding.line()])
                 && shaft.matches_authored_state_of(&expected))
-            .then_some(ConnectionKind::Line)
+            .then_some(ConnectionStyle {
+                kind: ConnectionKind::Line,
+                color,
+            })
         }
         SemanticGraphEdgeDependency::Arrow {
             end_tip,
@@ -477,7 +485,10 @@ pub(crate) fn portable_anchored_edge(
                 && shaft.matches_authored_state_of(&expected.shaft)
                 && tip.matches_authored_state_of(&expected_tip)
                 && same_tip_basis(path, &expected.end_tip))
-            .then_some(ConnectionKind::Arrow)
+            .then_some(ConnectionStyle {
+                kind: ConnectionKind::Arrow,
+                color,
+            })
         }
         SemanticGraphEdgeDependency::Arrow { .. } => None,
     }
@@ -532,14 +543,14 @@ impl Scene {
         end: &Mobject,
         start_anchor: (f64, f64),
         end_anchor: (f64, f64),
-        kind: ConnectionKind,
+        style: impl Into<ConnectionStyle>,
     ) -> Result<MobjectFamily, GraphAuthoringError> {
         self.build_connection(
             start,
             end,
             start_anchor,
             end_anchor,
-            kind,
+            style.into(),
             ConnectionPlacement::OwnEndpoints,
         )
     }
@@ -555,14 +566,14 @@ impl Scene {
         end: &Mobject,
         start_anchor: (f64, f64),
         end_anchor: (f64, f64),
-        kind: ConnectionKind,
+        style: impl Into<ConnectionStyle>,
     ) -> Result<MobjectFamily, GraphAuthoringError> {
         self.build_connection(
             start,
             end,
             start_anchor,
             end_anchor,
-            kind,
+            style.into(),
             ConnectionPlacement::ReferenceEndpoints,
         )
     }
@@ -577,7 +588,7 @@ impl Scene {
         end: &Mobject,
         start_anchor: (f64, f64),
         end_anchor: (f64, f64),
-        kind: ConnectionKind,
+        style: impl Into<ConnectionStyle>,
     ) -> Result<(MobjectFamily, SceneEditReceipt), GraphAuthoringError> {
         if !self.contains(start)? || !self.contains(end)? {
             return Err(GraphAuthoringError::InvalidConnection(
@@ -594,11 +605,66 @@ impl Scene {
             end,
             start_anchor,
             end_anchor,
-            kind,
+            style.into(),
             ConnectionPlacement::Mount,
         )?;
         let receipt = SceneEditReceipt::appended_root_member(self, family.node_id());
         Ok((family, receipt))
+    }
+
+    /// Resolve a world-space pointer sample to a local planar connection anchor.
+    pub fn connection_anchor_at(
+        &self,
+        object: &Mobject,
+        point: noon_core::Vec2,
+    ) -> Result<noon_core::Vec2, GraphAuthoringError> {
+        self.require_effective_capture()?;
+        let pose = self.connection_endpoint_pose(object)?;
+        if pose.scale.x == 0.0 || pose.scale.y == 0.0 {
+            return Err(GraphAuthoringError::InvalidConnection(
+                "a pointer anchor requires a shape with nonzero planar scale",
+            ));
+        }
+        let point = (f64::from(point.x), f64::from(point.y));
+        let (x, y) = crate::arrow_scale::inverse_transform_point(pose, point, "anchor")?;
+        Ok(noon_core::Vec2::new(x as f32, y as f32))
+    }
+
+    fn connection_endpoint_pose(
+        &self,
+        object: &Mobject,
+    ) -> Result<noon_core::SemanticTransform2_5D, GraphAuthoringError> {
+        self.require_object(object)?;
+        if self
+            .integration_store()
+            .borrow()
+            .is_semantic_graph_line(object.node_id())
+        {
+            return Err(GraphAuthoringError::InvalidConnection(
+                "a connector cannot be an endpoint",
+            ));
+        }
+        let state = self.capture_mobject_state(object)?;
+        if matches!(
+            state.role(),
+            noon_core::SemanticObjectRole::ArrowStartTip
+                | noon_core::SemanticObjectRole::ArrowEndTip
+        ) {
+            return Err(GraphAuthoringError::InvalidConnection(
+                "an arrow tip cannot be an endpoint",
+            ));
+        }
+        if state.content.geometry().is_none() {
+            return Err(GraphAuthoringError::InvalidConnection(
+                "endpoints must have planar geometry",
+            ));
+        }
+        state
+            .transform
+            .as_planar()
+            .ok_or(GraphAuthoringError::InvalidConnection(
+                "endpoints must have planar transforms",
+            ))
     }
 
     fn build_connection(
@@ -607,52 +673,19 @@ impl Scene {
         end: &Mobject,
         start_anchor: (f64, f64),
         end_anchor: (f64, f64),
-        kind: ConnectionKind,
+        style: ConnectionStyle,
         placement: ConnectionPlacement,
     ) -> Result<MobjectFamily, GraphAuthoringError> {
-        self.require_object(start)?;
-        self.require_object(end)?;
+        let ConnectionStyle { kind, color } = style;
         if start.node_id() == end.node_id() {
             return Err(GraphAuthoringError::InvalidConnection(
                 "endpoints must be distinct",
             ));
         }
-        {
-            let store = self.integration_store().borrow();
-            if [start, end]
-                .into_iter()
-                .any(|object| store.is_semantic_graph_line(object.node_id()))
-            {
-                return Err(GraphAuthoringError::InvalidConnection(
-                    "a connector cannot be an endpoint",
-                ));
-            }
-        }
         self.require_effective_capture()?;
-        let initial_point = |object, (x, y)| {
+        let initial_point = |object, (x, y)| -> Result<_, GraphAuthoringError> {
             let checked = crate::semantic_mobject::authoring_render_f64;
-            let state = self.capture_mobject_state(object)?;
-            if matches!(
-                state.role(),
-                noon_core::SemanticObjectRole::ArrowStartTip
-                    | noon_core::SemanticObjectRole::ArrowEndTip
-            ) {
-                return Err(GraphAuthoringError::InvalidConnection(
-                    "an arrow tip cannot be an endpoint",
-                ));
-            }
-            if state.content.geometry().is_none() {
-                return Err(GraphAuthoringError::InvalidConnection(
-                    "endpoints must have planar geometry",
-                ));
-            }
-            let pose =
-                state
-                    .transform
-                    .as_planar()
-                    .ok_or(GraphAuthoringError::InvalidConnection(
-                        "endpoints must have planar transforms",
-                    ))?;
+            let pose = self.connection_endpoint_pose(object)?;
             let (x, y) = pose.transform_xy(checked("anchor x", x)?, checked("anchor y", y)?);
             Ok((checked("world anchor x", x)?, checked("world anchor y", y)?))
         };
@@ -667,6 +700,7 @@ impl Scene {
         }
         let options = GraphOptions {
             directed_edge_buff: Some(0.0),
+            edge_color: color,
             ..GraphOptions::default()
         };
         let geometry = PlannedEdgeGeometry::between(kind, start_point, end_point, &options)?;

@@ -2385,7 +2385,7 @@ impl Context {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(name = "connect", signature = (start, end, start_x, start_y, end_x, end_y, kind, reference_endpoints=false))]
+    #[pyo3(name = "connect", signature = (start, end, start_x, start_y, end_x, end_y, kind, reference_endpoints=false, red=1.0, green=1.0, blue=1.0, alpha=1.0))]
     fn connect(
         &mut self,
         start: &crate::mobject::MobjectHandle,
@@ -2396,6 +2396,10 @@ impl Context {
         end_y: f64,
         kind: &str,
         reference_endpoints: bool,
+        red: f32,
+        green: f32,
+        blue: f32,
+        alpha: f32,
     ) -> PyResult<crate::family::FamilyHandle> {
         let kind = kind.parse::<noon::ConnectionKind>().map_err(|error| {
             engine_error(AuthoringFailure::new(
@@ -2416,7 +2420,10 @@ impl Context {
             &end.handle,
             (start_x, start_y),
             (end_x, end_y),
-            kind,
+            noon::ConnectionStyle {
+                kind,
+                color: noon::Color::rgba(red, green, blue, alpha),
+            },
         )
         .map(crate::family::FamilyHandle::from_semantic_family)
         .map_err(|error| engine_error(AuthoringFailure::unclassified("graph.connect", &error)))

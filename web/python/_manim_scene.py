@@ -417,7 +417,7 @@ def _associate_published_wrappers(
         wrapper._scene = None
 
 
-def _canonical_connect(scene, start, end, start_anchor, end_anchor, kind, reference_endpoints):
+def _canonical_connect(scene, start, end, start_anchor, end_anchor, kind, reference_endpoints, color):
     if any(not isinstance(obj, _base.Mobject) or _semantic_handles._is_shared_family(obj)
            for obj in (start, end)):
         raise TypeError("connect requires two planar shape objects")
@@ -428,7 +428,9 @@ def _canonical_connect(scene, start, end, start_anchor, end_anchor, kind, refere
     ax, ay = start_anchor
     bx, by = end_anchor
     context = _context(scene)
-    options = (True,) if reference_endpoints else ()
+    options = (reference_endpoints,) if reference_endpoints or color is not None else ()
+    if color is not None:
+        options += (color.red, color.green, color.blue, color.alpha)
     handle = engine_call(context.connect, start._semantic_handle, end._semantic_handle,
                          float(ax), float(ay), float(bx), float(by), kind, *options,
                          operation="Scene.connect")

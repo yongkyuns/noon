@@ -1157,6 +1157,28 @@ fn attached_arrow_tip_follows_rendered_anchors_through_live_edits_and_point_morp
 }
 
 #[test]
+fn connection_pointer_anchor_inverts_the_effective_planar_pose() {
+    use noon_core::Vec2;
+
+    let mut scene = Scene::new();
+    let shape = scene.rectangle(2.0, 1.0).unwrap();
+    scene.set_translation(&shape, 3.0, -2.0).unwrap();
+    scene.set_scale(&shape, 2.0, 3.0).unwrap();
+    scene
+        .set_rotation(&shape, std::f64::consts::FRAC_PI_2)
+        .unwrap();
+    scene.add(&shape).unwrap();
+    let anchor = scene
+        .connection_anchor_at(&shape, Vec2::new(1.5, 0.0))
+        .unwrap();
+    assert!((anchor - Vec2::new(1.0, 0.5)).length() < 1e-6);
+    scene.set_scale(&shape, 0.0, 3.0).unwrap();
+    assert!(scene
+        .connection_anchor_at(&shape, Vec2::new(1.5, 0.0))
+        .is_err());
+}
+
+#[test]
 fn mounted_connection_keeps_endpoint_ownership_and_one_reversible_edit() {
     let mut scene = Scene::new();
     let left = scene.rectangle(2.0, 1.0).unwrap();
