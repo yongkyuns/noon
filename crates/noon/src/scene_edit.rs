@@ -153,6 +153,10 @@ enum EditValue {
     #[cfg(any(feature = "native-text", feature = "typst"))]
     Text(TextSourceEdit),
     Name(Option<std::sync::Arc<str>>),
+    Section {
+        entry: Option<(usize, crate::SceneSection)>,
+        count: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -361,6 +365,26 @@ impl SceneEditReceipt {
         expected: &EditValue,
         replacement: &EditValue,
     ) -> Result<(), SceneEditError> {
+        if let (
+            EditValue::Section {
+                entry: previous,
+                count,
+            },
+            EditValue::Section {
+                entry: replacement, ..
+            },
+        ) = (expected, replacement)
+        {
+            if scene.sections().len() != *count {
+                return Err(SceneEditError::Stale);
+            }
+            return scene.replace_section(
+                previous.as_ref().map(|(index, section)| (*index, section)),
+                replacement
+                    .as_ref()
+                    .map(|(index, section)| (*index, section)),
+            );
+        }
         #[cfg(any(feature = "native-text", feature = "typst"))]
         if let (EditValue::Text(expected), EditValue::Text(replacement)) = (expected, replacement) {
             if authored_text(&scene.integration_store().borrow(), self.node).as_ref()
@@ -715,6 +739,58 @@ impl Scene {
             animation.node_id(),
             EditValue::Animation(previous_timing, previous_endpoint),
             EditValue::Animation(timing, updated_endpoint),
+        )
+        .map(|receipt| receipt.commit(self))
+        .transpose()
+    }
+
+    /// Insert, replace, or remove one non-rendering timeline section.
+    /// An absent index inserts; an absent value removes an existing section.
+    /// Editing metadata never advances the cursor or changes the sampled frame.
+    pub fn edit_section(
+        &mut self,
+        index: Option<usize>,
+        section: Option<crate::SceneSection>,
+    ) -> Result<Option<SceneEditReceipt>, SceneEditError> {
+        let previous = index
+            .map(|index| {
+                self.sections()
+                    .get(index)
+                    .cloned()
+                    .map(|section| (index, section))
+                    .ok_or(SceneEditError::Stale)
+            })
+            .transpose()?;
+        let replacement = section
+            .map(|section| {
+                section.validate().map_err(SceneEditError::Unsupported)?;
+                let index = match &previous {
+                    Some((index, old)) if old.time == section.time => *index,
+                    previous => {
+                        let insertion = self.section_insertion_index(section.time);
+                        insertion
+                            - usize::from(
+                                previous.as_ref().is_some_and(|(old, _)| *old < insertion),
+                            )
+                    }
+                };
+                Ok::<_, SceneEditError>((index, section))
+            })
+            .transpose()?;
+        let count = self.sections().len();
+        let next_count =
+            count - usize::from(previous.is_some()) + usize::from(replacement.is_some());
+        SceneEditReceipt::new(
+            self,
+            self.root(),
+            EditValue::Section {
+                entry: previous,
+                count,
+            },
+            EditValue::Section {
+                entry: replacement,
+                count: next_count,
+            },
         )
         .map(|receipt| receipt.commit(self))
         .transpose()

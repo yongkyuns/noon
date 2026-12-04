@@ -3980,20 +3980,24 @@ impl Context {
             .map_err(engine_error)
     }
 
-    #[pyo3(name = "nextSection")]
-    fn next_section(&mut self, name: &str, skip: bool) -> PyResult<()> {
+    #[pyo3(name = "nextSection", signature = (name, skip, at=None))]
+    fn next_section(&mut self, name: &str, skip: bool, at: Option<f64>) -> PyResult<()> {
         self.available()?;
+        let section_type = if skip {
+            noon::SectionType::Skip
+        } else {
+            noon::SectionType::Normal
+        };
+        if let Some(at) = at {
+            return self
+                .scene
+                .mark_section(name, section_type, at)
+                .map(|_| ())
+                .map_err(engine_error);
+        }
         let time = self.handoff().unwrap_or_else(|| self.scene.time());
         self.scene
-            .next_section_at(
-                name,
-                if skip {
-                    noon::SectionType::Skip
-                } else {
-                    noon::SectionType::Normal
-                },
-                time,
-            )
+            .next_section_at(name, section_type, time)
             .map(|_| ())
             .map_err(engine_error)
     }
