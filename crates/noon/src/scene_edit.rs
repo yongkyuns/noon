@@ -1,5 +1,8 @@
 //! Reciprocal receipts for local authored edits. History order belongs to the caller.
 
+mod timing_drag;
+pub use timing_drag::{PlanarTimingDrag, PlanarTimingDragMode};
+
 use crate::{
     semantic_mobject::edit_fill, AuthoringError, Color, DeclaredAnimation, Mobject, MobjectFamily,
     MobjectTarget, Scene,
