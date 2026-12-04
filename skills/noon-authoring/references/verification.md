@@ -1,6 +1,7 @@
 # Verification
 
 - [Faithful ports](#faithful-scene-ports)
+- [Explainer acceptance](#explainer-acceptance)
 - [First-play seeking](#first-play-seeking)
 - [Viewer feedback](#feedback-from-the-live-viewer)
 - [Repository validation](#repository-validation)
@@ -24,6 +25,27 @@ observed scene times when the available tooling exposes them. Null or unavailabl
 metadata is not a license to guess. Compare raster evidence only within the
 qualified backend and tolerance policy; do not require universal cross-GPU bit
 identity or widen thresholds to make a failing scene pass.
+
+## Explainer acceptance
+
+Apply the [teaching review](lecture-design.md#verify-the-teaching-sequence) as a
+separate acceptance step. Keep the evidence for these checks distinct:
+
+| Check | Evidence and limits |
+| --- | --- |
+| Content and model | Source-backed claims, correct worked arithmetic, assumptions, and simulation behavior; playback alone does not verify these. |
+| Target runtime | Exact source loads, runs, and seeks in its target profile; a local run does not establish behavior on a deployed playground. |
+| Composition and transitions | Inspected initial, interior, and final states show legible labels, stable correspondence, and valid intermediate states. |
+| Explanation over time | Full intended-pace review of a new or substantially restaged lesson checks its hook, central mechanism, attention, rhythm, and payoff. Selected screenshots or seek samples do not replace it. |
+
+Review the opening and one complete worked mechanism before expanding a substantial
+new explainer. Reject a core beat whose causal explanation exists only in prose
+beside an unchanged figure. For a narrow repair, replay the affected passage and
+adjacent transitions; review more when composition or timing changes. In the report,
+name the source/version and passages actually reviewed. Mark missing playback or
+audio review as unverified; do not infer polish, engagement, or learner mastery
+from successful execution. A peer review of source is useful but is not a rendered
+playback review or a learner study.
 
 ## Faithful scene ports
 
