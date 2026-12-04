@@ -1,7 +1,8 @@
 use std::error::Error;
 
 use noon::{
-    ManimGeometryOptions, Mobject, Scene, SceneEditError, SceneEditReceipt, SceneExecution,
+    ManimGeometryOptions, Mobject, MobjectFamily, Scene, SceneEditError, SceneEditReceipt,
+    SceneExecution,
 };
 use noon_core::{Color, SemanticNodeId, Vec2};
 
@@ -142,7 +143,20 @@ impl Document {
         let Some(receipt) = receipt else {
             return false;
         };
-        self.history.truncate(self.history_position);
+        let scene = self.execution.scene_mut();
+        // Retire newer dependents first. Ownership checks keep shared members alive.
+        for discarded in self.history.drain(self.history_position..).rev() {
+            if let Some(node) = discarded.receipt.detached_member() {
+                let store = scene.integration_store().clone();
+                if let Ok(object) = Mobject::from_node(store.clone(), node) {
+                    let _ = scene.release_detached_member((&object).into());
+                } else if let Ok(family) = MobjectFamily::from_node(store, node) {
+                    let _ = scene.release_detached_member((&family).into());
+                }
+            } else {
+                let _ = discarded.receipt.release_detached_animation(scene);
+            }
+        }
         self.history.push(HistoryEntry { kind, receipt });
         self.history_position = self.history.len();
         true
@@ -239,6 +253,30 @@ mod tests {
             .to_authoring_python()
             .unwrap()
             .contains("self.add"));
+    }
+
+    #[test]
+    fn replacing_redo_history_releases_the_abandoned_object() {
+        let mut document = Document::new().unwrap();
+        let abandoned = document
+            .add_rectangle(Vec2::ZERO, Vec2::new(1.0, 1.0), Color::BLUE, false)
+            .unwrap()
+            .unwrap();
+        let store = document.execution.scene().integration_store().clone();
+
+        document.step_history(HistoryDirection::Undo).unwrap();
+        assert!(store.borrow().node(abandoned.node_id()).is_some());
+        assert_eq!(
+            document.history_kind(HistoryDirection::Redo),
+            Some(EditKind::Create)
+        );
+
+        document
+            .add_rectangle(Vec2::ZERO, Vec2::new(2.0, 1.0), Color::TEAL, false)
+            .unwrap()
+            .unwrap();
+        assert!(store.borrow().node(abandoned.node_id()).is_none());
+        assert_eq!(document.history_kind(HistoryDirection::Redo), None);
     }
 
     #[test]
