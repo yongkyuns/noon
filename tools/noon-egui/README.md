@@ -39,7 +39,7 @@ To create equations or open drawings that contain Typst, add `--features equatio
 - **Source** generates ordinary Noon Python from the committed scene for copy, native save, or browser download.
 - The folder icon opens a `.noon` drawing or saves your current work. Use **Download drawing** in the browser. Sketch keeps the tab’s recovery copy because the browser can still cancel a download. Sketch asks before replacing a drawing with unsaved edits.
 - After a short pause, Sketch keeps a recovery copy of unsaved edits. Reopen the desktop app or reload the same browser tab to restore it. To keep a separate file, use the folder menu.
-- Select a shape and open **Animate** to reveal it or place a Move destination on the canvas. **Preview drawing** opens Play, Pause, and scrub controls for the whole drawing. **Return to layout** or **Escape** resumes editing. Open **Timeline** to see when the selected object's actions overlap. Select an action bar to adjust its start time, duration, easing, or Move destination. The trash icon removes that action and Undo restores it.
+- Select a shape and open **Animate** to reveal it or place a Move destination on the canvas. **Preview drawing** opens Play, Pause, and scrub controls for the whole drawing. **Return to layout** or **Escape** resumes editing. Open **Timeline** to see the selected object's actions in start-time order. Select a bar to adjust its start time, duration, easing, or Move destination. The trash icon removes that action and Undo restores it.
 
 Generated Python supports actions that start together and actions that play one after the other. The `.noon` drawing preserves the shared engine's supported preview tracks, including staggered overlaps.
 

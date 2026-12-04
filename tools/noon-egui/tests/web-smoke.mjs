@@ -581,6 +581,8 @@ async function motionSmoke() {
     await replaceSingleDigit("Edit Move start (s)", "1");
     await control("Move action, 1 to 2 seconds").and(page.locator('[aria-pressed="true"]'))
       .waitFor({ state: "attached" });
+    const actions = page.locator("#sketch button").filter({ hasText: /^(Reveal|Move) action,/ });
+    assert.deepEqual(await actions.allTextContents(), [revealAction, "Move action, 1 to 2 seconds"]);
 
     const downloadProject = async () => {
       await activate("Drawing files");

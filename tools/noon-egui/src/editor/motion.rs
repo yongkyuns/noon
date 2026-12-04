@@ -386,13 +386,14 @@ impl Editor {
                     .map(|(timing, endpoint)| (track, timing, endpoint.is_some()))
             })
             .collect::<Result<Vec<_>, _>>();
-        let lanes = match lanes {
+        let mut lanes = match lanes {
             Ok(lanes) => lanes,
             Err(error) => {
                 ui.label(error.to_string());
                 return;
             }
         };
+        lanes.sort_by(|(_, left, _), (_, right, _)| left.start_time.total_cmp(&right.start_time));
         let end = lanes
             .iter()
             .map(|(_, timing, _)| timing.start_time + timing.duration)
