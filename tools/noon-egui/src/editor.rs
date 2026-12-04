@@ -699,16 +699,23 @@ impl Editor {
                     ui.close();
                 }
                 ui.separator();
+                let timeline_available = self.timeline_available(ui.ctx());
                 ui.add_enabled_ui(!self.focus_canvas, |ui| {
                     for (open, label) in [
                         (&mut self.scene_open, "Scene"),
                         (&mut self.properties_open, "Properties"),
                         (&mut self.source_open, "Source"),
-                        (&mut self.motion.timeline_open, "Timeline"),
                     ] {
                         if ui.checkbox(open, label).changed() {
                             ui.close();
                         }
+                    }
+                    if timeline_available
+                        && ui
+                            .checkbox(&mut self.motion.timeline_open, "Timeline")
+                            .changed()
+                    {
+                        ui.close();
                     }
                 });
             });

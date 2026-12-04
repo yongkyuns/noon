@@ -349,8 +349,16 @@ impl Editor {
         }
     }
 
+    pub(super) fn timeline_available(&self, ctx: &egui::Context) -> bool {
+        !self.preview_open() || ctx.content_rect().width() >= TWO_ROW_TOOLBAR_WIDTH
+    }
+
     pub(super) fn timeline(&mut self, ctx: &egui::Context) {
-        if self.group_draft.is_some() || self.path_edit.is_some() || self.label.is_some() {
+        if !self.timeline_available(ctx)
+            || self.group_draft.is_some()
+            || self.path_edit.is_some()
+            || self.label.is_some()
+        {
             return;
         }
         let mut open = self.motion.timeline_open;

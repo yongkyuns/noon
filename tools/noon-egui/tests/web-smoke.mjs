@@ -508,7 +508,17 @@ async function motionSmoke() {
     await page.keyboard.press("Home");
     await expectFrame(page, clip, frame => atStart(frame) === fill && atSecondEnd(frame) === blank,
       "keyboard scrubbing did not rewind the rendered scene");
+    const compact = { width: 390, height: 640 };
+    await page.setViewportSize(compact);
+    await expectViewport(page, compact);
+    await control("Remove Move").waitFor({ state: "detached" });
+    await activate("Preview end");
+    await slider.and(page.locator('[aria-valuenow="2"][aria-valuemax="2"]')).waitFor({ state: "attached" });
     await activate("Return to layout");
+    await timeValue("Edit Move duration (s)", "1.5").waitFor({ state: "attached" });
+    const desktop = { width: 1100, height: 720 };
+    await page.setViewportSize(desktop);
+    await expectViewport(page, desktop);
 
     await activate("Remove Move");
     await control("Remove Move").waitFor({ state: "detached" });
