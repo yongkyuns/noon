@@ -309,7 +309,13 @@ impl CanvasAccessibility {
                     "click" if button.get_attribute("role").as_deref() == Some("slider") => {
                         action_request(NodeId(id), Action::Focus)
                     }
-                    "click" => action_request(NodeId(id), Action::Click),
+                    "click" => {
+                        if button.text_content().as_deref() == Some(crate::editor::EDIT_LABEL) {
+                            // Give eframe focus before it opens the label's text agent.
+                            let _ = canvas.focus();
+                        }
+                        action_request(NodeId(id), Action::Click)
+                    }
                     kind => {
                         let Some(key) = event.dyn_ref::<KeyboardEvent>() else {
                             return;

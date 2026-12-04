@@ -229,7 +229,7 @@ impl Editor {
 
     fn selected_motion_controls(&mut self, ui: &mut egui::Ui, object: &Mobject) {
         if super::label::is_label(object)
-            && theme::describe(ui.add(theme::icon(theme::TEXT)), "Edit label", None).clicked()
+            && theme::describe(ui.add(theme::icon(theme::TEXT)), super::EDIT_LABEL, None).clicked()
         {
             self.start_label_edit(object);
             return;

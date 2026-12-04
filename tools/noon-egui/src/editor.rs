@@ -9,6 +9,7 @@ use noon_core::{
 
 mod grouping;
 mod label;
+pub(crate) use label::EDIT_LABEL;
 mod motion;
 use label::LabelDraft;
 use motion::Motion;

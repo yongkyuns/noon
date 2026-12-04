@@ -6,6 +6,7 @@ use super::{Editor, Tool, TWO_ROW_TOOLBAR_WIDTH};
 use crate::theme;
 
 const LABEL_INK: Color = Color::from_hex(0x7D7497);
+pub(crate) const EDIT_LABEL: &str = "Edit label";
 const APPLY: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Enter);
 
