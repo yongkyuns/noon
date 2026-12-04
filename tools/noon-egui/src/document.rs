@@ -289,6 +289,7 @@ impl Document {
             .map_err(AuthoringError::PathQuery)?;
         let style = SemanticStyle {
             fill: None,
+            fill_opacity: 0.0,
             stroke: Some(SemanticPaint::Solid(ink)),
             stroke_width: STROKE_WIDTH,
             stroke_width_mode: StrokeWidthMode::ScreenSpace,
@@ -430,7 +431,12 @@ impl Document {
 
     pub fn set_fill(&mut self, object: &Mobject, color: Color) -> Result<bool, SceneEditError> {
         let scene = self.execution.scene_mut();
-        let opacity = scene.authored(object)?.style.fill_opacity;
+        let style = scene.authored(object)?.style;
+        let opacity = if style.fill.is_none() && style.fill_opacity == 0.0 {
+            1.0
+        } else {
+            style.fill_opacity
+        };
         let receipt = scene.edit_fill(object, color, opacity)?;
         Ok(self.record_edit(EditKind::Fill, receipt))
     }
@@ -598,12 +604,25 @@ mod tests {
         let stroke = document.add_stroke(&points, Color::TEAL).unwrap().unwrap();
         let style = stroke.state().unwrap().style;
         assert_eq!(style.fill, None);
+        assert_eq!(style.fill_opacity, 0.0);
         assert_eq!(style.stroke, Some(SemanticPaint::Solid(Color::TEAL)));
         let project = document.project_bytes().unwrap();
-        let reopened = Document::open_project(&project).unwrap();
+        let mut reopened = Document::open_project(&project).unwrap();
         assert_eq!(reopened.project_bytes().unwrap(), project);
         let python = reopened.execution.scene().to_authoring_python().unwrap();
         assert!(python.contains("Path(VectorPath().move_to((0, 0)).cubic_to("));
+        assert!(python.contains("fill=None, fill_opacity=0,"));
+
+        let reopened_stroke = reopened.canvas_objects().unwrap()[0].clone();
+        assert!(reopened.set_fill(&reopened_stroke, Color::BLUE).unwrap());
+        let filled = reopened_stroke.state().unwrap().style;
+        assert_eq!(filled.fill, Some(SemanticPaint::Solid(Color::BLUE)));
+        assert_eq!(filled.fill_opacity, 1.0);
+        assert_eq!(
+            reopened.step_history(HistoryDirection::Undo).unwrap(),
+            Some(EditKind::Fill)
+        );
+        assert_eq!(reopened.project_bytes().unwrap(), project);
         assert_eq!(
             document.step_history(HistoryDirection::Undo).unwrap(),
             Some(EditKind::DrawStroke)

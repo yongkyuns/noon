@@ -867,6 +867,7 @@ async function freehandSmoke() {
     const [object] = JSON.parse(project).objects;
     assert.equal(object.content.shape, "path");
     assert.equal(object.style.fill, null);
+    assert.equal(object.style.fill_opacity, 0);
     assert.match(JSON.stringify(object.content.path), /cubic_to/i);
 
     await activate("Drawing files");
@@ -904,9 +905,14 @@ async function freehandSmoke() {
     assert.deepEqual(revised.transform, object.transform);
     assert.deepEqual(revised.style, object.style);
     await activate("Undo edit path");
-    await control("Redo edit path").waitFor({ state: "attached" });
+    await control("Redo edit path").focus();
     await page.keyboard.press("ArrowRight");
     await control("Undo move object").waitFor({ state: "attached" });
+    await activate("View");
+    await activate("Source");
+    const python = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download .py");
+    assert.match(await readFile(await (await python).path(), "utf8"), /fill=None, fill_opacity=0,/);
   } finally {
     await page.close();
   }
