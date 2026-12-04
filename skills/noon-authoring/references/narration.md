@@ -31,6 +31,13 @@ installation script as a mandatory dependency.
 
 ## Measure the spoken explanation
 
+Build the script around the [visible mechanism](lecture-design.md#make-mathematics-visible).
+At a cue, the viewer should be able to locate the quantity being discussed and
+follow its change. Do not read a dense formula while introducing an unrelated
+diagram elsewhere. Introduce a referent before expecting the audience to track
+it, and leave space after a decisive change for the inference to register. Motion
+and speech can overlap when they explain the same action.
+
 1. Write one idea per visual beat using the established terms. Match the spoken
    equation, diagram, and numeric example. Keep labels visible while they are
    discussed; reserve narration for relationships the picture needs help conveying.
@@ -67,6 +74,12 @@ When captions are requested, derive them from the actual script and measured
 audio. Check text, ordering, timing, reading time, and visibility in the intended
 player. Deliver sidecar captions only when that is the chosen supported route;
 do not claim they are embedded or rendered unless that output was inspected.
+
+For a silent standalone lesson, use short contextual captions, local labels, and
+observation holds to carry the same reasoning. Review it with audio muted. Preserve
+the mechanism in the figure instead of placing a full narration transcript over it.
+If speech is included, distinguish concise on-canvas teaching text from accessibility
+captions; keep the latter complete and synchronized through the supported route.
 
 Return the editable scene with its required audio/caption assets and useful cue
 notes. If speech, alignment, or the target export route is unavailable, deliver

@@ -38,6 +38,14 @@ interaction where relevant. Use its qualified preview route for claims of
 rendered evidence; if unavailable, report the source review and the remaining
 visual check separately.
 
+For an animated tutorial or standalone gallery embed, apply the shared
+[explainer acceptance checks](../../../../skills/noon-authoring/references/verification.md#explainer-acceptance),
+including its opening, visible mechanism, continuity, and intended-pace review.
+Check a standalone embed with audio muted; an article's adjacent prose cannot
+supply context that disappears when the scene is copied into the gallery. A static
+article figure may rely on its caption and surrounding explanation. Do not duplicate
+the authoring pedagogy here or treat every documentation figure as a video lesson.
+
 Use `web/site/examples.json` and the existing media capture pipeline for curated
 README GIFs or site examples. Follow `docs/project-site.md`; captured assets
 must come from the actual Noon sources. Keep source/build/media identity and

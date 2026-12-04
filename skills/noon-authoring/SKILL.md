@@ -3,7 +3,7 @@ name: noon-authoring
 description: Plan, author, explain, and review Noon animation scenes using capability-qualified ManimCE-style Python or the shared Rust API. Use for Noon visual explainers, narrated lessons, interactive teaching, tutorials, scene repairs, or source importing noon. Coordinate teaching design, narration, and rendered verification; not a generic ManimGL skill or a contract for modifying Noon internals.
 compatibility: Requires a trusted Noon repository checkout, Python 3.12+, and Node 22+ for local capability/MCP tooling. Isolated preview additionally requires Docker, a built current browser package, and the repository-pinned preview runtime; capability discovery alone does not render or install dependencies.
 metadata:
-  version: "0.4.0"
+  version: "0.5.0"
 ---
 
 # Noon authoring
@@ -22,6 +22,14 @@ video directly; use an interactive tutoring loop only when requested. Infer the
 audience and scope from the brief and ask only about material missing context.
 Keep a short explanation's plan inline; use the project's existing scene notes
 for a substantial production. A lesson request does not require a course workspace.
+
+For a new substantial explainer, design and review the opening and one complete
+worked mechanism before expanding the lesson. The opening must give the viewer
+a reason to care and a question to resolve. Each core beat must expose an operation,
+comparison, or relationship through the figure; revealing prose or a finished
+formula alone does not satisfy that requirement. Use the
+[visual explanation review](references/lecture-design.md#verify-the-teaching-sequence)
+to decide whether the lesson is ready, separately from whether it runs.
 
 Use [narration](references/narration.md) when speech or captions are requested,
 and [verification](references/verification.md) to review the actual result.
@@ -58,8 +66,9 @@ its intended appearance and behavior, and [verify fidelity against the source](r
 
 1. List the important visual states and transitions: what appears, moves,
    transforms, and disappears, with labels, layout, and holds. For an explainer,
-   connect each beat to the viewer's question and intended inference; include
-   measured narration cues when applicable.
+   connect each beat to the viewer's question, visible operation, retained
+   reference, and intended inference. Plan how the same objects carry meaning
+   into the next beat; include measured narration cues when applicable.
 2. Choose a relevant [existing example](references/examples.md), query its current
    classification, and read its actual source. Retain its provenance when reusing it.
    Prefer a narrow proven pattern to an unsupported general recipe.
@@ -80,6 +89,11 @@ its intended appearance and behavior, and [verify fidelity against the source](r
    against the matching source and observed frame. Preserve mathematical and
    animation semantics; never conceal an unsupported operation by
    replacing `MathTex` with `Text` or removing an updater.
+7. Review a new or substantially restaged lesson in full at its intended playback
+   pace, including its opening and payoff. Sampled stills and successful seeking
+   do not verify explanatory rhythm. For a narrow repair, replay the affected
+   passage and adjacent transitions; broaden review when timing or composition
+   changes. Report any unperformed playback review explicitly.
 
 ## Qualified local preview route
 
@@ -187,6 +201,7 @@ Return the source, exact validation performed, observed frames/artifacts when
 available, and remaining limitations. For explainers, include the intended learning
 outcome and material model assumptions; for narration, include the supplied or
 generated audio/caption assets and cue notes needed to edit the result. Keep content
-correctness, rendered observations, audio synchronization, and learner assessment
-separate. No claims of learner mastery from playback, full parity from class names,
-or visual correctness from an uninspected final image.
+correctness, rendered observations, temporal teaching review, audio synchronization,
+and learner assessment separate. Name any missing review instead of calling an
+unwatched lesson polished or engaging. No claims of learner mastery from playback,
+full parity from class names, or visual correctness from an uninspected final image.
