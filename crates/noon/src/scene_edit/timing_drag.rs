@@ -25,6 +25,7 @@ pub struct PlanarTimingDrag {
     base: TrackTiming,
     mode: PlanarTimingDragMode,
     minimum_duration: f64,
+    snap_window: RangeInclusive<f64>,
     snap_times: Vec<f64>,
 }
 
@@ -55,12 +56,52 @@ impl PlanarTimingDrag {
             }
         }
         let snapped = snap_tolerance.and_then(|tolerance| self.snap(&mut timing, tolerance));
+        if snapped.is_none() {
+            timing = self.shorten_unsnapped(timing);
+        }
         if !supported_timing(timing) {
             return Err(SceneEditError::Unsupported(
                 "timing drag exceeds the drawing time range",
             ));
         }
         Ok((timing, snapped))
+    }
+
+    fn shorten_unsnapped(&self, timing: TrackTiming) -> TrackTiming {
+        let mut concise = timing;
+        match self.mode {
+            PlanarTimingDragMode::Move => {
+                concise.start_time = shorter_drag_time(timing.start_time, self.base.start_time);
+            }
+            PlanarTimingDragMode::TrimEnd => {
+                concise.duration = shorter_drag_time(timing.duration, self.base.duration);
+                if concise.duration < self.minimum_duration {
+                    return timing;
+                }
+            }
+        }
+        let same_order = |before: f64, after: f64| {
+            if before == after {
+                return true;
+            }
+            let low = before.min(after);
+            let high = before.max(after);
+            if !self.snap_window.contains(&low) || !self.snap_window.contains(&high) {
+                return false;
+            }
+            let first = self.snap_times.partition_point(|&time| time < low);
+            self.snap_times.get(first).is_none_or(|&time| time > high)
+        };
+        if same_order(timing.start_time, concise.start_time)
+            && same_order(
+                timing.start_time + timing.duration,
+                concise.start_time + concise.duration,
+            )
+        {
+            concise
+        } else {
+            timing
+        }
     }
 
     fn snap(&self, timing: &mut TrackTiming, tolerance: f64) -> Option<f64> {
@@ -124,7 +165,7 @@ impl Scene {
             return Err(SceneEditError::Unsupported("invalid timing drag bounds"));
         }
         let base = self.timing_drag_track(animation)?;
-        let mut snap_times = self.timing_snap_points(animation.node_id(), snap_window)?;
+        let mut snap_times = self.timing_snap_points(animation.node_id(), snap_window.clone())?;
         snap_times.sort_unstable_by(f64::total_cmp);
         snap_times.dedup();
         Ok(PlanarTimingDrag {
@@ -133,6 +174,7 @@ impl Scene {
             base,
             mode,
             minimum_duration: base.duration.min(minimum_duration),
+            snap_window,
             snap_times,
         })
     }
@@ -231,6 +273,23 @@ fn valid_time(value: f64) -> bool {
     value.is_finite() && value >= 0.0
 }
 
+fn shorter_drag_time(value: f64, original: f64) -> f64 {
+    if value == original || !value.is_finite() {
+        return value;
+    }
+    // A decimal neighbor can remove pointer arithmetic noise without imposing a timing grid.
+    let neighbors = [value.next_down(), value.next_up()];
+    for scale in [1.0, 10.0, 100.0, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9] {
+        let decimal = (value * scale).round() / scale;
+        if decimal == value
+            || (decimal > 0.0 && decimal != original && neighbors.contains(&decimal))
+        {
+            return decimal;
+        }
+    }
+    value
+}
+
 fn time_before(time: f64, offset: f64) -> f64 {
     let value = time - offset;
     // In a sequence, the preceding action cannot round past the join.
@@ -298,6 +357,48 @@ mod tests {
         assert_eq!(target.planar_track().unwrap().0, timing(1.0, 1.0));
         redo.reverse(&mut scene).unwrap();
         assert_eq!(target.planar_track().unwrap().0, timing(2.0, 1.0));
+    }
+
+    #[test]
+    fn unsnapped_drag_shortens_pointer_noise_and_preserves_precise_joins() {
+        let mut scene = Scene::new();
+        let (_, target) = reveal(&mut scene, 0.0, 1.0);
+        let delta = 23.0 * 0.0125;
+        let begin = |scene: &Scene, window| {
+            scene
+                .begin_planar_timing_drag(&target, PlanarTimingDragMode::Move, 0.0125, window)
+                .unwrap()
+        };
+        let drag = begin(&scene, 0.0..=2.0);
+        assert_eq!(
+            drag.sample(delta, None).unwrap(),
+            (timing(0.2875, 1.0), None)
+        );
+        let tiny = f64::from_bits(1);
+        assert_eq!(drag.sample(tiny, None).unwrap().0.start_time, tiny);
+        let undo = scene
+            .commit_planar_timing_drag(&drag, delta, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(target.planar_track().unwrap().0, timing(0.2875, 1.0));
+        undo.reverse(&mut scene).unwrap();
+
+        assert_eq!(
+            begin(&scene, 0.0..=0.25).sample(delta, None).unwrap(),
+            (timing(delta, 1.0), None)
+        );
+        reveal(&mut scene, delta, 0.5);
+        assert_eq!(
+            begin(&scene, 0.0..=2.0).sample(delta, None).unwrap(),
+            (timing(delta, 1.0), None)
+        );
+        scene
+            .edit_planar_track(&target, timing(delta, 1.0), None)
+            .unwrap();
+        assert_eq!(
+            begin(&scene, 0.0..=2.0).sample(0.0, None).unwrap(),
+            (timing(delta, 1.0), None)
+        );
     }
 
     #[test]
