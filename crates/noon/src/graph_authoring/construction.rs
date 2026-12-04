@@ -7,7 +7,7 @@ use super::{
 use crate::{
     arrow_authoring::{resolve_staged_arrow, stage_prepared_arrow, PreparedArrow, StagedArrow},
     AuthoringError, ManimArrow, ManimArrowOptions, ManimGeometryOptions, Mobject, MobjectFamily,
-    Scene,
+    Scene, SceneEditReceipt,
 };
 use noon_core::{
     GeometryResourceHandle, SemanticLocalNodeToken, SemanticMutationTransaction,
@@ -527,6 +527,45 @@ impl Scene {
         end_anchor: (f64, f64),
         kind: ConnectionKind,
     ) -> Result<MobjectFamily, GraphAuthoringError> {
+        self.build_connection(start, end, start_anchor, end_anchor, kind, false)
+    }
+
+    /// Attach an arrow or line to two objects already in this Scene.
+    ///
+    /// The connection is appended in one reversible edit. Endpoint objects
+    /// retain their existing parents, painter order, and identities.
+    pub fn connect_mounted(
+        &mut self,
+        start: &Mobject,
+        end: &Mobject,
+        start_anchor: (f64, f64),
+        end_anchor: (f64, f64),
+        kind: ConnectionKind,
+    ) -> Result<(MobjectFamily, SceneEditReceipt), GraphAuthoringError> {
+        if !self.contains(start)? || !self.contains(end)? {
+            return Err(GraphAuthoringError::InvalidConnection(
+                "both endpoints must already belong to this scene",
+            ));
+        }
+        if !self.foreground_member_ids()?.is_empty() {
+            return Err(GraphAuthoringError::InvalidConnection(
+                "reversible connector placement requires an ordinary painter layer",
+            ));
+        }
+        let family = self.build_connection(start, end, start_anchor, end_anchor, kind, true)?;
+        let receipt = SceneEditReceipt::appended_root_member(self, family.node_id());
+        Ok((family, receipt))
+    }
+
+    fn build_connection(
+        &mut self,
+        start: &Mobject,
+        end: &Mobject,
+        start_anchor: (f64, f64),
+        end_anchor: (f64, f64),
+        kind: ConnectionKind,
+        mount: bool,
+    ) -> Result<MobjectFamily, GraphAuthoringError> {
         self.require_object(start)?;
         self.require_object(end)?;
         if start.node_id() == end.node_id() {
@@ -593,6 +632,7 @@ impl Scene {
         let edge = topology.add_edge(start_id, end_id, kind == ConnectionKind::Arrow)?;
         let anchors = noon_core::SemanticGraphAnchors::new(start_anchor, end_anchor);
         let store = Rc::clone(self.integration_store());
+        let scene_root = self.root();
         let root = self.with_semantic_publication(|store, publish| {
             let geometry = geometry.prepare(store)?;
             let paths: Vec<_> = geometry.tip_paths().cloned().collect();
@@ -600,16 +640,21 @@ impl Scene {
                 let mut tx = SemanticMutationTransaction::new();
                 let root = tx.create_node(SemanticNodeCreation::family());
                 let staged = geometry.stage(&mut tx, &mut handles.iter().copied());
-                tx.add_member(root, staged.family())
-                    .add_member(root, start.node_id())
-                    .add_member(root, end.node_id());
+                tx.add_member(root, staged.family());
+                if mount {
+                    tx.add_member(scene_root, root);
+                } else {
+                    tx.add_member(root, start.node_id())
+                        .add_member(root, end.node_id());
+                }
                 tx.set_graph_declaration(
                     root,
                     SemanticTransactionGraphDeclaration::new(
                         topology,
                         [(start_id, start.node_id()), (end_id, end.node_id())],
                         [staged.binding(edge).with_anchors(Some(anchors))],
-                    ),
+                    )
+                    .with_external_vertices(mount),
                 );
                 publish(store, tx)?
                     .resolve(root)

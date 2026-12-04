@@ -1155,3 +1155,135 @@ fn attached_arrow_tip_follows_rendered_anchors_through_live_edits_and_point_morp
     drop(store_ref);
     check_tip(&running, (2.625 + 2.3) * 0.5, (-0.5 + 0.25) * 0.5);
 }
+
+#[test]
+fn mounted_connection_keeps_endpoint_ownership_and_one_reversible_edit() {
+    let mut scene = Scene::new();
+    let left = scene.rectangle(2.0, 1.0).unwrap();
+    let middle = scene.circle(0.75).unwrap();
+    let right = scene.rectangle(2.0, 1.0).unwrap();
+    scene.set_translation(&left, -3.0, 0.0).unwrap();
+    scene.set_translation(&right, 3.0, 0.0).unwrap();
+    scene
+        .add_many(&[(&left).into(), (&middle).into(), (&right).into()])
+        .unwrap();
+    let original = scene.root_member_ids().unwrap();
+    let mut execution = scene.into_execution().unwrap();
+
+    let (connection, edit) = execution
+        .scene_mut()
+        .connect_mounted(
+            &left,
+            &right,
+            (1.0, 0.25),
+            (-1.0, -0.25),
+            ConnectionKind::Arrow,
+        )
+        .unwrap();
+    let root = execution.scene().root();
+    let connection_id = connection.node_id();
+    let followed = execution.scene().root_member_ids().unwrap();
+    assert_eq!(followed, [&original[..], &[connection_id]].concat());
+    let store = execution.scene().integration_store().clone();
+    let (line, tip) = {
+        let store = store.borrow();
+        for id in &original {
+            assert_eq!(store.node(*id).unwrap().parents(), [root]);
+        }
+        let graph = store
+            .semantic_graph_declaration(connection_id)
+            .unwrap()
+            .unwrap();
+        assert!(graph.has_external_vertices());
+        let binding = graph.edges().next().unwrap().1;
+        let noon_core::SemanticGraphEdgeDependency::Arrow { end_tip, .. } = binding.dependency()
+        else {
+            panic!("expected an Arrow tip");
+        };
+        (binding.line(), end_tip)
+    };
+    let line = Mobject::from_node(store.clone(), line).unwrap();
+    let check_tip = |execution: &crate::SceneExecution, x: f32, y: f32| {
+        let store = store.borrow();
+        let observed = execution
+            .session()
+            .effective_semantic_object(&store, tip)
+            .unwrap();
+        let Some(noon_core::GeometryRef::VectorPath(path)) = observed.render_geometry else {
+            panic!("expected the retained Arrow tip basis");
+        };
+        let noon_core::PathCommand::MoveTo { to: apex } = path.commands()[0] else {
+            panic!("the tip path starts at its apex");
+        };
+        let point = observed.render_transform.unwrap().transform_point(apex);
+        assert!(
+            (point.x - x).abs() < 1e-6 && (point.y - y).abs() < 1e-6,
+            "{point:?}"
+        );
+    };
+    assert_eq!(
+        execution
+            .scene()
+            .effective_line_endpoints(&line)
+            .unwrap()
+            .start,
+        (-2.0, 0.25)
+    );
+    check_tip(&execution, 2.0, -0.25);
+
+    let redo = edit.reverse(execution.scene_mut()).unwrap();
+    assert_eq!(execution.scene().root_member_ids().unwrap(), original);
+    let _undo = redo.reverse(execution.scene_mut()).unwrap();
+    assert_eq!(execution.scene().root_member_ids().unwrap(), followed);
+    check_tip(&execution, 2.0, -0.25);
+
+    assert!(execution
+        .scene_mut()
+        .detach_root_member((&right).into())
+        .is_err());
+    assert_eq!(execution.scene().root_member_ids().unwrap(), followed);
+    let anchor_edit = execution
+        .scene_mut()
+        .edit_connection_anchors(&connection, [(1.0, 0.25), (-0.5, 0.5)])
+        .unwrap()
+        .unwrap();
+    check_tip(&execution, 2.5, 0.5);
+    anchor_edit.reverse(execution.scene_mut()).unwrap();
+    check_tip(&execution, 2.0, -0.25);
+
+    execution
+        .scene_mut()
+        .add_planar_track(
+            &right,
+            crate::PlanarAnimation::Move {
+                from: (3.0, 0.0),
+                to: (4.0, 2.0),
+            },
+            noon_core::TrackTiming::new(0.0, 1.0, crate::RateFunction::Linear),
+        )
+        .unwrap();
+    assert_eq!(execution.begin_drawing_preview().unwrap(), Some(1.0));
+    execution.seek_authoring_preview(1.0).unwrap();
+    check_tip(&execution, 3.0, 1.75);
+    execution.seek_authoring_preview(0.25).unwrap();
+    check_tip(&execution, 2.25, 0.25);
+    execution.show_authoring_layout().unwrap();
+    check_tip(&execution, 2.0, -0.25);
+
+    let (copy_id, copy_edit) = execution
+        .scene_mut()
+        .duplicate_root_member((&connection).into())
+        .unwrap();
+    assert_ne!(copy_id, connection_id);
+    let retired = copy_edit.reverse(execution.scene_mut()).unwrap();
+    assert_eq!(retired.detached_member(), Some(copy_id));
+    let copy =
+        MobjectFamily::from_node(execution.scene().integration_store().clone(), copy_id).unwrap();
+    execution
+        .scene_mut()
+        .release_detached_member((&copy).into())
+        .unwrap();
+    assert_eq!(execution.scene().root_member_ids().unwrap(), followed);
+    execution.scene_mut().clear().unwrap();
+    assert!(execution.scene().root_member_ids().unwrap().is_empty());
+}
