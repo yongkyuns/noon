@@ -102,6 +102,10 @@ to enroll the connection. Its first child is the connector family, followed by
 both original shapes. A local point at half the width of a centered rectangle
 stays on that edge as the rectangle translates, scales, or rotates.
 
+Use `reference_endpoints=True` to keep both shapes in their current groups and
+layer order. Add the connector to a scene containing both shapes, or add all
+three together in one `scene.add(...)` call.
+
 Use a normal VGroup to move a card and its label together. See the
 [queue and worker example](examples/anchored_connectors.py).
 

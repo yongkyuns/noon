@@ -512,6 +512,13 @@ fn same_tip_basis(path: &VectorPath, expected: &VectorPath) -> bool {
         .is_some_and(|(a, b)| (a.0 - b.0).abs() <= 1e-4 && (a.1 - b.1).abs() <= 1e-4)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConnectionPlacement {
+    OwnEndpoints,
+    ReferenceEndpoints,
+    Mount,
+}
+
 impl Scene {
     /// Construct a detached family containing a line or arrow and two
     /// existing endpoint objects. Adding the family enrolls the relationship.
@@ -527,7 +534,37 @@ impl Scene {
         end_anchor: (f64, f64),
         kind: ConnectionKind,
     ) -> Result<MobjectFamily, GraphAuthoringError> {
-        self.build_connection(start, end, start_anchor, end_anchor, kind, false)
+        self.build_connection(
+            start,
+            end,
+            start_anchor,
+            end_anchor,
+            kind,
+            ConnectionPlacement::OwnEndpoints,
+        )
+    }
+
+    /// Create a detached connector that references its endpoint objects.
+    ///
+    /// The connector owns the line or arrow geometry. Add it to a scene
+    /// containing both endpoint objects, or add all three in one membership
+    /// edit. Anchors use the endpoint objects' local geometry coordinates.
+    pub fn connect_referenced(
+        &mut self,
+        start: &Mobject,
+        end: &Mobject,
+        start_anchor: (f64, f64),
+        end_anchor: (f64, f64),
+        kind: ConnectionKind,
+    ) -> Result<MobjectFamily, GraphAuthoringError> {
+        self.build_connection(
+            start,
+            end,
+            start_anchor,
+            end_anchor,
+            kind,
+            ConnectionPlacement::ReferenceEndpoints,
+        )
     }
 
     /// Attach an arrow or line to two objects already in this Scene.
@@ -552,7 +589,14 @@ impl Scene {
                 "reversible connector placement requires an ordinary painter layer",
             ));
         }
-        let family = self.build_connection(start, end, start_anchor, end_anchor, kind, true)?;
+        let family = self.build_connection(
+            start,
+            end,
+            start_anchor,
+            end_anchor,
+            kind,
+            ConnectionPlacement::Mount,
+        )?;
         let receipt = SceneEditReceipt::appended_root_member(self, family.node_id());
         Ok((family, receipt))
     }
@@ -564,7 +608,7 @@ impl Scene {
         start_anchor: (f64, f64),
         end_anchor: (f64, f64),
         kind: ConnectionKind,
-        mount: bool,
+        placement: ConnectionPlacement,
     ) -> Result<MobjectFamily, GraphAuthoringError> {
         self.require_object(start)?;
         self.require_object(end)?;
@@ -641,11 +685,15 @@ impl Scene {
                 let root = tx.create_node(SemanticNodeCreation::family());
                 let staged = geometry.stage(&mut tx, &mut handles.iter().copied());
                 tx.add_member(root, staged.family());
-                if mount {
-                    tx.add_member(scene_root, root);
-                } else {
-                    tx.add_member(root, start.node_id())
-                        .add_member(root, end.node_id());
+                match placement {
+                    ConnectionPlacement::Mount => {
+                        tx.add_member(scene_root, root);
+                    }
+                    ConnectionPlacement::OwnEndpoints => {
+                        tx.add_member(root, start.node_id())
+                            .add_member(root, end.node_id());
+                    }
+                    ConnectionPlacement::ReferenceEndpoints => {}
                 }
                 tx.set_graph_declaration(
                     root,
@@ -654,7 +702,7 @@ impl Scene {
                         [(start_id, start.node_id()), (end_id, end.node_id())],
                         [staged.binding(edge).with_anchors(Some(anchors))],
                     )
-                    .with_external_vertices(mount),
+                    .with_external_vertices(placement != ConnectionPlacement::OwnEndpoints),
                 );
                 publish(store, tx)?
                     .resolve(root)

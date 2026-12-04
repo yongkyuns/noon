@@ -1782,14 +1782,21 @@ class Scene:
         return _membership_result(self._edit_membership("add", mobjects, key=key),
                                   leaves[0] if len(leaves) == 1 else self)
 
-    def connect(self, start, end, *, start_anchor=(0, 0), end_anchor=(0, 0), kind="line"):
-        """Create a detached VGroup whose first child is a line or arrow family.
+    def connect(self, start, end, *, start_anchor=(0, 0), end_anchor=(0, 0),
+                kind="line", reference_endpoints=False):
+        """Create a detached group for a line or arrow between local anchors.
 
-        Add the group to enroll the connection. The next two children are the
-        original endpoint objects. Each anchor uses local geometry coordinates.
-        Use ``kind="arrow"`` to place an arrow tip at the end anchor.
+        By default the group contains the edge followed by the two endpoint
+        objects. With ``reference_endpoints=True``, the group owns only the
+        edge. Keep both endpoints in the scene or mount them with the connector
+        in one ``add`` call. This preserves their existing parent and painter order.
+
+        Each anchor uses its endpoint's local geometry coordinates. Use
+        ``kind="arrow"`` to place an arrow tip at the end anchor.
         """
-        return _scene_operations()._canonical_connect(self, start, end, start_anchor, end_anchor, kind)
+        return _scene_operations()._canonical_connect(
+            self, start, end, start_anchor, end_anchor, kind, reference_endpoints,
+        )
 
     def add_foreground_mobjects(self, *mobjects: object) -> Scene:
         """Add the given objects to the scene's foreground order."""
