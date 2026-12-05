@@ -24,12 +24,12 @@ Open [Noon Sketch](http://127.0.0.1:8080) in a WebGPU browser.
 ## Draw and inspect
 
 - **R** draws a rectangle. **V** selects and moves rectangles. **H**, middle drag, or Space+drag pans the view. Scroll or pinch over the canvas to zoom. **Fit frame** returns to the authored output frame.
-- **Escape** cancels the active gesture. **Delete** removes the selected rectangle.
+- **Escape** cancels the active gesture. **Delete** removes the selected rectangle. Use the undo and redo icons, **Ctrl+Z** and **Ctrl+Shift+Z** on Windows/Linux, or **⌘Z** and **⌘⇧Z** on macOS to reverse drawing edits.
 - **View** opens the scene list, properties, or source. **Focus canvas** hides the panels and restores the same arrangement when unchecked.
 - **Properties** offers fill colors and chooses straight or hand-drawn outlines for new rectangles.
 - **Source** generates ordinary Noon Python from the committed scene for copy, native save, or browser download.
 
-The editor currently supports static rectangles. Picking, drag preview and commit, and rendering use the shared Rust engine. The temporary rectangle-only source generator will be removed when the shared source API in #2782 is available.
+The editor currently draws static rectangles. The shared Rust engine handles picking, edits, rendering, and Python generation. Edit the drawing on the canvas or copy the generated code into a Python scene of your own.
 
 The toolbar uses a local subset of [Google Material Symbols Rounded](https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/variablefont) under the [Apache 2.0 license](assets/material-symbols-LICENSE.txt). Point at a control to see its name. Use **Tab** or **Shift+Tab** to move among controls, and **Enter** or **Space** to activate the focused one. **Escape** closes the View menu.
 
