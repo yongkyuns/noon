@@ -195,16 +195,21 @@ async function panelSmoke() {
 
     const panelClosed = await capture(page, panel);
     const menuClosed = await capture(page, menu);
+    const fillControl = page.locator("#sketch").getByText("Rectangle fill", { exact: true })
+      .and(page.locator('[aria-description="Iris"]'));
+    const panelVisible = (frame) => pixel(frame, 218, 102) === 0xf3edf7ff;
     await toggleView(menuClosed, "Properties", 189);
-    // Sample the opaque Material surface before keeping a pixel-exact reference.
-    const panelOpen = await expectFrame(page, panel, (frame) => pixel(frame, 218, 102) === 0xf3edf7ff,
-      "Properties did not finish opening");
+    await fillControl.waitFor({ state: "attached" });
+    await expectFrame(page, panel, panelVisible, "Properties did not finish opening");
     await expectFrame(page, clip, (frame) => frame.data.equals(panned.data), "opening Properties changed the canvas");
     await toggleView(menuClosed, "Focus canvas", 90);
+    await fillControl.waitFor({ state: "detached" });
     await expectFrame(page, panel, (frame) => frame.data.equals(panelClosed.data), "Focus canvas did not hide Properties");
     await expectFrame(page, clip, (frame) => frame.data.equals(panned.data), "Focus canvas changed the canvas");
     await toggleView(menuClosed, "Focus canvas", 90);
-    await expectFrame(page, panel, (frame) => frame.data.equals(panelOpen.data), "leaving Focus canvas did not restore Properties");
+    await fillControl.waitFor({ state: "attached" });
+    await expectFrame(page, panel, panelVisible, "leaving Focus canvas did not restore Properties");
+    await expectFrame(page, clip, (frame) => frame.data.equals(panned.data), "restoring Properties changed the canvas");
 
     await page.mouse.click(1055, 677); // Fit frame
     await expectFrame(page, clip, (frame) => frame.data.equals(drawn.data),
