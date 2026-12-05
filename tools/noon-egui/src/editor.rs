@@ -25,7 +25,9 @@ use stroke::StrokeSamples;
 use crate::{
     canvas::Canvas,
     document::{Document, HistoryDirection, Shape},
-    files::{export_frame, pick_project, save_project, ProjectPicker},
+    files::{
+        export_frame, pick_project, save_project, ProjectFile, ProjectPicker, SaveDestination,
+    },
     recovery::Recovery,
     theme,
 };
@@ -37,6 +39,15 @@ const REDO: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
 );
 const DUPLICATE: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, Key::D);
+const OPEN_DRAWING: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::O);
+const SAVE_DRAWING: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::S);
+#[cfg(not(target_arch = "wasm32"))]
+const SAVE_DRAWING_AS: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
+    egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+    Key::S,
+);
 const NUDGE_STEP: f64 = 0.1;
 const TWO_ROW_TOOLBAR_WIDTH: f32 = 488.0;
 const COMPACT_PANEL_TOP: f32 = 142.0;
@@ -104,7 +115,7 @@ enum Gesture {
 }
 
 enum PendingDrawing {
-    Open(Document, String),
+    Open(Document, ProjectFile),
     Recover(Document),
 }
 
@@ -126,7 +137,7 @@ pub(crate) struct Editor {
     motion: Motion,
     python: Option<Result<GeneratedPython, String>>,
     output: String,
-    project_name: String,
+    project_file: ProjectFile,
     project_picker: Option<ProjectPicker>,
     replacement: Option<PendingDrawing>,
     recovery: Recovery,
@@ -170,7 +181,7 @@ impl Editor {
             motion: Motion::default(),
             python: None,
             output: "diagram.py".into(),
-            project_name: "drawing.noon".into(),
+            project_file: ProjectFile::named("drawing.noon"),
             project_picker: None,
             replacement: None,
             recovery: Recovery::new(),
@@ -359,6 +370,9 @@ impl Editor {
     }
 
     fn begin_open(&mut self, ctx: &egui::Context) {
+        if self.project_picker.is_some() || self.replacement.is_some() {
+            return;
+        }
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         match pick_project(ctx) {
             Ok(picker) => self.project_picker = Some(picker),
@@ -372,20 +386,22 @@ impl Editor {
         };
         self.project_picker = None;
         let opened = result.and_then(|file| {
-            file.map(|file| prepare_project(&file.bytes).map(|document| (document, file.name)))
-                .transpose()
+            file.map(|opened| {
+                prepare_project(&opened.bytes).map(|document| (document, opened.file))
+            })
+            .transpose()
         });
         match opened {
-            Ok(Some((document, name))) if self.document.is_dirty() => {
-                self.replacement = Some(PendingDrawing::Open(document, name))
+            Ok(Some((document, file))) if self.document.is_dirty() => {
+                self.replacement = Some(PendingDrawing::Open(document, file))
             }
-            Ok(Some((document, name))) => self.replace_document(document, name),
+            Ok(Some((document, file))) => self.replace_document(document, file),
             Ok(None) => {}
             Err(error) => self.status = format!("Could not open drawing. {error}"),
         }
     }
 
-    fn replace_document(&mut self, document: Document, name: String) {
+    fn replace_document(&mut self, document: Document, file: ProjectFile) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         self.motion = Motion::default();
         self.label = None;
@@ -395,6 +411,7 @@ impl Editor {
         self.document = document;
         self.fit_requested = true;
         self.tool = Tool::Select;
+        let name = &file.name;
         self.status = if self.document.is_dirty() {
             "Restored the recovery copy.".to_owned()
         } else {
@@ -404,10 +421,10 @@ impl Editor {
             }
         };
         self.recovery.follow(&self.document);
-        self.project_name = name;
+        self.project_file = file;
     }
 
-    fn save_drawing(&mut self) {
+    fn save_drawing(&mut self, destination: SaveDestination) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         let bytes = match self.document.project_bytes() {
             Ok(bytes) => bytes,
@@ -418,8 +435,9 @@ impl Editor {
         };
         #[cfg(target_arch = "wasm32")]
         let recovery = self.recovery.flush_with_bytes(&self.document, Some(&bytes));
-        match save_project(&self.project_name, &bytes) {
-            Ok(Some(name)) => {
+        match save_project(&self.project_file, &bytes, destination) {
+            Ok(Some(file)) => {
+                let name = &file.name;
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     self.document.mark_saved();
@@ -433,7 +451,7 @@ impl Editor {
                             .push_str(&format!(" Could not update the recovery copy. {error}"));
                     }
                 }
-                self.project_name = name;
+                self.project_file = file;
             }
             Ok(None) => {}
             Err(error) => self.status = format!("Could not save drawing. {error}"),
@@ -474,9 +492,9 @@ impl Editor {
         let (cancelled, accepted) = dialog.inner;
         if accepted {
             match self.replacement.take() {
-                Some(PendingDrawing::Open(document, name)) => self.replace_document(document, name),
+                Some(PendingDrawing::Open(document, file)) => self.replace_document(document, file),
                 Some(PendingDrawing::Recover(document)) => {
-                    self.replace_document(document, "recovered.noon".to_owned())
+                    self.replace_document(document, ProjectFile::named("recovered.noon"))
                 }
                 None => {}
             }
@@ -536,7 +554,21 @@ impl Editor {
             self.label_shortcuts(ctx);
             return;
         }
-        if self.replacement.is_some() || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
+        if self.replacement.is_some() || ctx.text_edit_focused() {
+            return;
+        }
+        if let Some(command) = take_file_shortcut(ctx) {
+            egui::Popup::close_all(ctx);
+            match command {
+                OPEN_DRAWING => self.begin_open(ctx),
+                SAVE_DRAWING => self.save_drawing(SaveDestination::Current),
+                #[cfg(not(target_arch = "wasm32"))]
+                SAVE_DRAWING_AS => self.save_drawing(SaveDestination::Choose),
+                _ => unreachable!(),
+            }
+            return;
+        }
+        if egui::Popup::is_any_open(ctx) {
             return;
         }
         if self.preview_open() {
@@ -727,21 +759,39 @@ impl Editor {
             theme::FOLDER,
         ))
         .ui(ui, |ui| {
-            if ui
-                .add_enabled(self.project_picker.is_none(), Button::new("Open drawing…"))
-                .clicked()
-            {
+            let open = "Open drawing…";
+            let hint = ui.ctx().format_shortcut(&OPEN_DRAWING);
+            let open_button = ui.add_enabled(
+                self.project_picker.is_none(),
+                Button::new(open).shortcut_text(hint),
+            );
+            if theme::describe_shortcut(open_button, open, None, OPEN_DRAWING).clicked() {
                 ui.close();
                 self.begin_open(ui.ctx());
             }
-            let label = if cfg!(target_arch = "wasm32") {
-                "Download drawing"
+            #[cfg(target_arch = "wasm32")]
+            let label = "Download drawing";
+            #[cfg(not(target_arch = "wasm32"))]
+            let label = if self.project_file.has_destination() {
+                "Save drawing"
             } else {
                 "Save drawing…"
             };
-            if ui.button(label).clicked() {
+            let hint = ui.ctx().format_shortcut(&SAVE_DRAWING);
+            let button = ui.add(Button::new(label).shortcut_text(hint));
+            if theme::describe_shortcut(button, label, None, SAVE_DRAWING).clicked() {
                 ui.close();
-                self.save_drawing();
+                self.save_drawing(SaveDestination::Current);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.project_file.has_destination() {
+                let label = "Save drawing as…";
+                let hint = ui.ctx().format_shortcut(&SAVE_DRAWING_AS);
+                let button = ui.add(Button::new(label).shortcut_text(hint));
+                if theme::describe_shortcut(button, label, None, SAVE_DRAWING_AS).clicked() {
+                    ui.close();
+                    self.save_drawing(SaveDestination::Choose);
+                }
             }
             let playing = self
                 .document
@@ -762,7 +812,7 @@ impl Editor {
                 .clicked()
             {
                 ui.close();
-                let name = std::path::Path::new(&self.project_name)
+                let name = std::path::Path::new(&self.project_file.name)
                     .with_extension("png")
                     .to_string_lossy()
                     .into_owned();
@@ -1448,12 +1498,21 @@ impl eframe::App for Editor {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas_ui(ui));
+        let publication = |editor: &Self| {
+            let session = editor.document.execution.session();
+            (session.runtime_identity(), session.publication_context())
+        };
+        let painted = publication(self);
 
         self.panels(&ctx);
         self.floating_controls(&ctx);
         self.motion_controls(&ctx);
         self.label_editor(&ctx);
         self.replace_dialog(&ctx);
+        // Undo to the saved drawing still needs another frame after the panels.
+        if publication(self) != painted {
+            ctx.request_repaint();
+        }
         if let Err(error) = self.recovery.tick(&ctx, &self.document) {
             self.status = format!("Could not update the recovery copy. {error}");
             ctx.request_repaint();
@@ -1466,6 +1525,46 @@ impl eframe::App for Editor {
             eprintln!("Noon Sketch could not save its recovery copy. {error}");
         }
     }
+}
+
+pub(crate) fn file_shortcut(
+    key: Key,
+    modifiers: egui::Modifiers,
+) -> Option<egui::KeyboardShortcut> {
+    [
+        OPEN_DRAWING,
+        SAVE_DRAWING,
+        #[cfg(not(target_arch = "wasm32"))]
+        SAVE_DRAWING_AS,
+    ]
+    .into_iter()
+    .find(|shortcut| shortcut.logical_key == key && modifiers.matches_exact(shortcut.modifiers))
+}
+
+fn take_file_shortcut(ctx: &egui::Context) -> Option<egui::KeyboardShortcut> {
+    ctx.input_mut(|input| {
+        let mut command = None;
+        input.events.retain(|event| {
+            let egui::Event::Key {
+                key,
+                modifiers,
+                pressed: true,
+                repeat,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            let Some(shortcut) = file_shortcut(*key, *modifiers) else {
+                return true;
+            };
+            if !repeat {
+                command.get_or_insert(shortcut);
+            }
+            false
+        });
+        command
+    })
 }
 
 fn prepare_project(bytes: &[u8]) -> Result<Document, String> {

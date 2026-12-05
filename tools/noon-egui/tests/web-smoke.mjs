@@ -314,8 +314,10 @@ async function accessibilitySmoke() {
     await expectFrame(page, clip, (frame) => destination(frame) === mint, "undo did not restore the deleted rectangle");
 
     await activate("Drawing files");
+    assert.equal(await control("Download drawing").getAttribute("aria-keyshortcuts"), `${command}+S`);
+    await control("Download drawing").focus();
     const projectDownload = page.waitForEvent("download", { timeout: 5_000 });
-    await activate("Download drawing");
+    await page.keyboard.press(`${command}+s`);
     const project = await projectDownload;
     assert.equal(project.suggestedFilename(), "drawing.noon");
     const bytes = await readFile(await project.path());
@@ -326,8 +328,10 @@ async function accessibilitySmoke() {
 
     const chooseProject = async () => {
       await activate("Drawing files");
+      assert.equal(await control("Open drawing…").getAttribute("aria-keyshortcuts"), `${command}+O`);
+      await control("Open drawing…").focus();
       const fileChooser = page.waitForEvent("filechooser", { timeout: 5_000 });
-      await activate("Open drawing…");
+      await page.keyboard.press(`${command}+o`);
       return fileChooser;
     };
     const openProject = async (buffer) => {
@@ -493,6 +497,7 @@ async function recoverySmoke({ hasTouch = false } = {}) {
 
 async function motionSmoke() {
   const page = await openSketch({ width: 1100, height: 720 });
+  const command = process.platform === "darwin" ? "Meta" : "Control";
   const clip = { x: 160, y: 240, width: 510, height: 220 };
   const atStart = (frame) => pixel(frame, 258, 75);
   const atFirstEnd = (frame) => pixel(frame, 440, 100);
@@ -675,11 +680,10 @@ async function motionSmoke() {
     assert.deepEqual(await actions.allTextContents(), [revealAction, "Move action, 1 to 2 seconds"]);
 
     const downloadProject = async () => {
-      await activate("Drawing files");
+      await page.locator("#sketch").focus();
       const download = page.waitForEvent("download", { timeout: 5000 });
-      await activate("Download drawing");
+      await page.keyboard.press(`${command}+s`);
       const bytes = await readFile(await (await download).path());
-      await control("Download drawing").waitFor({ state: "detached" });
       return bytes;
     };
     const animatedProject = await downloadProject();
@@ -709,9 +713,9 @@ async function motionSmoke() {
     assert.match(source, /self\.play\(Create\(object_1\), .*\)\s+self\.play\(object_1\.animate\.shift\(/);
     await activate("View");
     await activate("Source");
-    await activate("Drawing files");
+    await page.locator("#sketch").focus();
     const picker = page.waitForEvent("filechooser", { timeout: 5000 });
-    await activate("Open drawing…");
+    await page.keyboard.press(`${command}+o`);
     await (await picker).setFiles({ name: "animated.noon", mimeType: "application/json", buffer: animatedProject });
     await activate("Discard changes and open");
     await control("Undo edit animation").waitFor({ state: "detached" });
