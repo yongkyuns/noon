@@ -1,5 +1,7 @@
 //! Direct authoring scope over one family in the shared semantic store.
 mod audio;
+mod narration;
+pub use narration::NarrationHandle;
 mod execution;
 mod family;
 mod image;

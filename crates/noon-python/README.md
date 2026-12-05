@@ -53,6 +53,22 @@ dimensions. Fully predeclared scenes can export their authored soundtrack as
 window playback with audio, build with `python scripts/build-native-python.py
 --audio`. This enables the same device backend as the Rust window.
 
+### Narration cues
+
+Place a prepared recording on the finite scene timeline with `Scene.narrate`.
+Use `PreparedNarration.from_wav(wav_bytes, spoken_text=...)` for PCM16 mono or
+stereo WAV, or reuse an `AudioSource` with `PreparedNarration.from_audio`.
+
+`recording.with_cues({"reveal": (0.8, 1.2), "next": (1.6, 2.0)})` sets manual start and end times
+relative to the recording and shares its original PCM. Use
+`scene.wait_for_narration_cue(clip, "reveal")` for an absolute timing anchor,
+`clip.cue_span("reveal", "next")` for the duration between cue starts, and
+`scene.wait_for_narration(clip)` to advance to the recording's end. A cue
+already passed leaves the current time in place.
+
+See [the three-reveal example](examples/narration_cues.py) for predeclared
+geometry, a lead-in, and a timing edit that reuses the recording.
+
 ### Motion blur in native export
 
 Render [Night Freight](../../web/python/examples/showcase_night_freight.py) with a shutter angle and a

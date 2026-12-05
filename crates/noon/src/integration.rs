@@ -252,4 +252,5 @@ pub fn camera_color_profile(value: &str) -> Result<noon_core::ViewColorProfile, 
 }
 
 mod style_input;
+pub use crate::narration::manual_narration_cues;
 pub use style_input::{style_update, style_update_with_background_stroke};

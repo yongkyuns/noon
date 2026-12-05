@@ -151,6 +151,115 @@ class AudioClip:
         return self
 
 
+class PreparedNarration:
+    """An immutable recording with manually authored, source-relative cues."""
+
+    __slots__ = ("_handle",)
+
+    def __init__(self):
+        raise TypeError("use PreparedNarration.from_wav() or PreparedNarration.from_audio()")
+
+    @classmethod
+    def _from_handle(cls, handle):
+        narration = object.__new__(cls)
+        narration._handle = handle
+        return narration
+
+    @classmethod
+    def from_wav(cls, wav, *, spoken_text, caption_text=""):
+        """Prepare PCM16 mono or stereo WAV bytes once."""
+        from _noon_host import byte_buffer, noonPreparedNarration
+        return cls._from_handle(engine_call(
+            noonPreparedNarration.fromWav, byte_buffer(memoryview(wav).cast("B")),
+            _text(spoken_text), _text(caption_text), operation="PreparedNarration.from_wav",
+        ))
+
+    @classmethod
+    def from_audio(cls, source, *, spoken_text, caption_text=""):
+        """Reuse an already prepared AudioSource."""
+        if not isinstance(source, AudioSource):
+            raise TypeError("PreparedNarration.from_audio requires an AudioSource")
+        from _noon_host import noonPreparedNarration
+        return cls._from_handle(engine_call(
+            noonPreparedNarration.fromAudio, source._handle, _text(spoken_text),
+            _text(caption_text), operation="PreparedNarration.from_audio",
+        ))
+
+    def with_cues(self, cues):
+        """Return new timings for the same recording from {name: (start, end)}."""
+        from _noon_host import array_value
+        names, starts, ends = [], array("d"), array("d")
+        for name, (start, end) in cues.items():
+            names.append(_text(name))
+            starts.append(_number(start, "cue start"))
+            ends.append(_number(end, "cue end"))
+        return self._from_handle(engine_call(
+            self._handle.withCues, array_value(names), array_value(memoryview(starts)),
+            array_value(memoryview(ends)), operation="PreparedNarration.with_cues",
+        ))
+
+
+def _text(value):
+    if not isinstance(value, str):
+        raise TypeError("narration text and cue names must be strings")
+    return value
+
+
+class NarrationHandle:
+    """Scene-relative recording and cue times, in seconds."""
+
+    __slots__ = ("_handle",)
+
+    def __init__(self):
+        raise TypeError("obtain a NarrationHandle from Scene.narrate()")
+
+    @classmethod
+    def _from_handle(cls, handle):
+        narration = object.__new__(cls)
+        narration._handle = handle
+        return narration
+
+    @property
+    def start_time(self):
+        return float(self._handle.startTime)
+
+    @property
+    def end_time(self):
+        return float(self._handle.endTime)
+
+    def cue_time(self, name):
+        return float(engine_call(self._handle.cueTime, _text(name), operation="NarrationHandle.cue_time"))
+
+    def cue_end_time(self, name):
+        return float(engine_call(self._handle.cueEndTime, _text(name), operation="NarrationHandle.cue_end_time"))
+
+    def cue_span(self, start, end):
+        """Return the duration between the starts of two cues."""
+        return float(engine_call(
+            self._handle.cueSpan, _text(start), _text(end), operation="NarrationHandle.cue_span",
+        ))
+
+
+def narrate(scene, narration):
+    from _manim_scene import _context
+    if not isinstance(narration, PreparedNarration):
+        raise TypeError("Scene.narrate requires a PreparedNarration")
+    return NarrationHandle._from_handle(engine_call(
+        _context(scene).narrate, narration._handle, operation="Scene.narrate",
+    ))
+
+
+def _wait_for_cue(scene, narration, method, operation, *names):
+    from _manim_scene import _context
+    if not isinstance(narration, NarrationHandle):
+        raise TypeError(f"{operation} requires a NarrationHandle")
+    engine_call(
+        getattr(_context(scene), method), narration._handle, *map(_text, names),
+        operation=operation,
+    )
+    return scene
+
+
 class PlaybackControl(Enum):
     """Viewer requests emitted by the ordinary Rust click/input publication."""
     TOGGLE_PLAYBACK = "toggle_playback"
