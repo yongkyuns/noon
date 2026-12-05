@@ -482,22 +482,36 @@ async function motionSmoke() {
     await activate("Animate");
     await activate("Reveal");
     await control("Reveal").waitFor({ state: "detached" });
+
+    const downloadProject = async () => {
+      await activate("Drawing files");
+      const download = page.waitForEvent("download", { timeout: 5000 });
+      await activate("Download drawing");
+      const bytes = await readFile(await (await download).path());
+      await control("Download drawing").waitFor({ state: "detached" });
+      return bytes;
+    };
+    const animatedProject = await downloadProject();
     await activate("Preview drawing");
     await expectFrame(page, clip, frame => atStart(frame) === blank && atSecondEnd(frame) === blank,
       "Reveal should hide the rectangle at preview time zero");
+    await activate("Preview end");
+    await expectFrame(page, clip, frame => atFirstEnd(frame) === fill && atStart(frame) === blank,
+      "the Reveal and Move previews did not reach their shared end state");
+    await activate("Preview start");
+    await expectFrame(page, clip, frame => atFirstEnd(frame) === blank && atStart(frame) === blank,
+      "seeking back did not rewind both animations");
     await activate("Return to layout");
     await expectFrame(page, clip, frame => atStart(frame) === fill && atSecondEnd(frame) === blank,
       "Layout did not restore the authored drawing independently of preview at time zero");
+    await control("Undo add animation").waitFor({ state: "attached" });
+    assert.ok((await downloadProject()).equals(animatedProject), "preview changed the authored project bytes");
 
-    await activate("Drawing files");
-    const save = page.waitForEvent("download", { timeout: 5000 });
-    await activate("Download drawing");
-    const animatedProject = await readFile(await (await save).path());
-    await control("Download drawing").waitFor({ state: "detached" });
     await activate("Drawing files");
     const picker = page.waitForEvent("filechooser", { timeout: 5000 });
     await activate("Open drawing…");
     await (await picker).setFiles({ name: "animated.noon", mimeType: "application/json", buffer: animatedProject });
+    await activate("Discard changes and open");
     await control("Undo add animation").waitFor({ state: "detached" });
     await activate("Preview timeline");
     await activate("Play preview");
