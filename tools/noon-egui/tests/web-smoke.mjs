@@ -1195,6 +1195,99 @@ async function equationSmoke() {
   }
 }
 
+async function signalHandoffSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const clip = { x: 125, y: 245, width: 850, height: 315 };
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).and(page.locator(":enabled")).focus({ timeout: 5000 });
+    await page.keyboard.press("Enter");
+  };
+  const open = async () => {
+    await activate("Drawing files");
+    await control("Signal handoff").waitFor({ state: "attached" });
+    assert.equal(await control("Rise over run").count(), equations ? 1 : 0);
+    await activate("Signal handoff");
+  };
+  const framePixels = async () => {
+    await activate("Drawing files");
+    await control("Download frame PNG").and(page.locator(":enabled")).waitFor({ state: "attached" });
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 5000 }),
+      activate("Download frame PNG"),
+    ]);
+    return PNG.sync.read(await readFile(await file.path())).data;
+  };
+  const at = (frame, x, y) => pixel(frame, x - clip.x, y - clip.y);
+  const shaftNear = (frame, y) => [-3, -2, -1, 0, 1, 2, 3].some(offset => {
+    const color = at(frame, 554, y + offset);
+    return (color >>> 24) > 176 && (color >>> 16 & 255) > 176;
+  });
+  const startFrame = (frame) =>
+    at(frame, 930, 425) === 0x3d3656ff && at(frame, 205, 394) === 0x28454bff
+    && shaftNear(frame, 371);
+  const endFrame = (frame) =>
+    at(frame, 930, 425) === 0x192632ff && at(frame, 205, 394) === 0x83dbc9ff
+    && shaftNear(frame, 347) && !shaftNear(frame, 371);
+  const time = (value) => control("Preview").and(page.locator(`[role="slider"][aria-valuenow="${value}"]`));
+
+  try {
+    await page.mouse.move(200, 280);
+    await page.mouse.down();
+    await page.mouse.move(300, 350, { steps: 4 });
+    await page.screenshot();
+    await page.mouse.up();
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    await open();
+    await activate("Keep editing");
+    await control("Keep editing").waitFor({ state: "detached" });
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    await open();
+    await activate("Discard changes and open");
+    await control("Undo draw rectangle").waitFor({ state: "detached" });
+
+    await activate("Preview drawing");
+    await time(0).waitFor({ state: "attached" });
+    const first = await expectFrame(page, clip, startFrame, "the preview did not start with a level arrow and hidden waveform");
+    await activate("Play preview");
+    await time(3.05).waitFor({ state: "attached", timeout: 10000 });
+    await control("Play preview").waitFor({ state: "attached" });
+    await expectFrame(page, clip, endFrame, "the arrow did not lift with the output card");
+    const last = await framePixels();
+    await activate("Preview start");
+    await time(0).waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => frame.data.equals(first.data), "the connected drawing did not rewind");
+    await activate("Preview end");
+    await time(3.05).waitFor({ state: "attached" });
+    assert.ok((await framePixels()).equals(last), "direct seek differed from forward playback in the PNG");
+    await activate("Return to layout");
+    await control("Preview").and(page.locator('[role="slider"]')).waitFor({ state: "detached" });
+    await expectFrame(page, clip, frame =>
+      at(frame, 930, 425) === 0x3d3656ff && shaftNear(frame, 371),
+    "Layout did not restore the authored position of the output card");
+
+    const command = process.platform === "darwin" ? "Meta" : "Control";
+    await page.locator("#sketch").focus();
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 5000 }),
+      page.keyboard.press(`${command}+s`),
+    ]);
+    assert.equal(file.suggestedFilename(), "signal-handoff.noon");
+    const original = JSON.parse(await readFile(new URL("../examples/signal-handoff.noon", import.meta.url)));
+    assert.deepEqual(JSON.parse(await readFile(await file.path(), "utf8")), original);
+
+    await activate("View");
+    await activate("Source");
+    const exported = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download .py");
+    const python = await readFile(await (await exported).path(), "utf8");
+    assert.match(python, /self\.connect\(object_2, object_3, .*kind="arrow"\)/);
+    assert.match(python, /object_3\.animate\.shift\(/);
+  } finally {
+    await page.close();
+  }
+}
+
 async function slopeLessonSmoke() {
   const page = await openSketch({ width: 1100, height: 720 });
   const plot = { x: 155, y: 185, width: 180, height: 305 };
@@ -1379,6 +1472,7 @@ try {
   await duplicateSmoke();
   await groupingSmoke();
   if (!useWebKit) await labelsSmoke();
+  await signalHandoffSmoke();
   if (equations) {
     await equationSmoke();
     await slopeLessonSmoke();

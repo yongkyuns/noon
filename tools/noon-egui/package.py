@@ -130,14 +130,15 @@ def main():
             stage = Path(staging) / "package"
             stage.mkdir()
             launch = (web_package if args.target == "web" else macos_package)(artifact, stage, package)
+            examples = stage / "examples"
+            examples.mkdir()
+            shutil.copy2(APP / "examples" / "signal-handoff.noon", examples)
             if args.equations:
-                examples = stage / "examples"
-                examples.mkdir()
                 shutil.copy2(APP / "examples" / "rise-over-run.noon", examples)
-                equations = "Open Drawing files and choose Rise over run to try the editable Typst lesson."
+                hint = "Open Drawing files and choose Signal handoff or Rise over run."
             else:
-                equations = "Build with --equations to create or open drawings that use Typst equations."
-            (stage / "README.txt").write_text(f"Noon Sketch\n\n{launch}\n\n{equations}\n", encoding="utf-8")
+                hint = "Open Drawing files and choose Signal handoff. Build with --equations for Typst."
+            (stage / "README.txt").write_text(f"Noon Sketch\n\n{launch}\n\n{hint}\n", encoding="utf-8")
             # mkdir is exclusive and leaves other packages alone if two builds use
             # the same destination. Move the finished directory on this filesystem.
             destination.mkdir()

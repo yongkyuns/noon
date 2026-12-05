@@ -820,19 +820,27 @@ impl Editor {
                 self.canvas.request_frame_export(ui.ctx(), name);
                 self.status = "Rendering frame…".to_owned();
             }
-            #[cfg(feature = "equations")]
-            {
-                ui.separator();
+            ui.separator();
+            for (title, name, bytes) in [
+                (
+                    "Signal handoff",
+                    "signal-handoff.noon",
+                    include_bytes!("../examples/signal-handoff.noon").as_slice(),
+                ),
+                #[cfg(feature = "equations")]
+                (
+                    "Rise over run",
+                    "rise-over-run.noon",
+                    include_bytes!("../examples/rise-over-run.noon").as_slice(),
+                ),
+            ] {
                 if ui
-                    .add_enabled(self.project_picker.is_none(), Button::new("Rise over run"))
+                    .add_enabled(self.project_picker.is_none(), Button::new(title))
                     .on_hover_text("Open an editable example")
                     .clicked()
                 {
                     ui.close();
-                    self.open_project(
-                        include_bytes!("../examples/rise-over-run.noon"),
-                        ProjectFile::named("rise-over-run.noon"),
-                    );
+                    self.open_project(bytes, ProjectFile::named(name));
                 }
             }
             if self.document.is_dirty() {

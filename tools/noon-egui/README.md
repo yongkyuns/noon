@@ -32,7 +32,9 @@ Use Python 3.9 or later and the repository's pinned Rust toolchain.
 
 Pass `--equations` to either command to include the Typst compiler. Use a new destination each time. Both packages run the editor without a Python interpreter.
 
-## Try a slope lesson
+## Try an editable example
+
+Open **Drawing files → Signal handoff** to play a connected diagram. The two waveforms reveal in sequence, the output card lifts with its waveform and label, and the arrow stays attached. The last reveal draws a freehand callout. Return to Layout to revise the drawing or export its Python from **Source**.
 
 In an equations build, open **Drawing files → Rise over run**. Preview the lesson to watch a point travel along the line. The marked run of 2 and rise of 4 explain the slope.
 

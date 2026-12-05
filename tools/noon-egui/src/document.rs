@@ -727,6 +727,51 @@ impl Document {
 mod tests {
     use super::*;
 
+    #[test]
+    fn bundled_signal_handoff_moves_only_the_output_end_of_its_arrow() {
+        let mut document =
+            Document::open_project(include_bytes!("../examples/signal-handoff.noon")).unwrap();
+        let arrow = {
+            let scene = document.execution.scene();
+            let store = scene.integration_store().borrow();
+            let line = scene
+                .root_member_ids()
+                .unwrap()
+                .into_iter()
+                .find_map(|id| {
+                    let graph = store.semantic_graph_declaration(id).ok()??;
+                    graph.edges().next().map(|(_, edge)| edge.line())
+                })
+                .unwrap();
+            document.drawing_object(line).unwrap()
+        };
+        let project = document.project_bytes().unwrap();
+        let endpoints = |document: &Document| {
+            document
+                .execution
+                .scene()
+                .effective_line_endpoints(&arrow)
+                .unwrap()
+        };
+        let duration = document.execution.begin_drawing_preview().unwrap().unwrap();
+        let first = endpoints(&document);
+        document.execution.play_authoring_preview().unwrap();
+        document.execution.tick_authoring_preview(1000.0).unwrap();
+        let status = document.execution.tick_authoring_preview(5000.0).unwrap();
+        assert_eq!(status.time, duration);
+        let last = endpoints(&document);
+        assert!((last.start.1 - first.start.1).abs() < 0.03);
+        assert!(last.end.1 - first.end.1 > 0.5);
+        document.execution.seek_authoring_preview(0.0).unwrap();
+        let rewound = endpoints(&document);
+        assert_eq!((rewound.start, rewound.end), (first.start, first.end));
+        document.execution.seek_authoring_preview(duration).unwrap();
+        let direct = endpoints(&document);
+        assert_eq!((direct.start, direct.end), (last.start, last.end));
+        document.execution.show_authoring_layout().unwrap();
+        assert_eq!(document.project_bytes().unwrap(), project);
+    }
+
     #[cfg(feature = "equations")]
     #[test]
     fn bundled_slope_lesson_previews_without_editing_the_drawing() {
