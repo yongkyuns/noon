@@ -7,6 +7,7 @@ const AUTOSAVE_DELAY: std::time::Duration = std::time::Duration::from_millis(750
 pub struct Recovery {
     storage: Option<RecoveryStorage>,
     observed: (u64, bool),
+    written: Option<u64>,
     deadline: Option<f64>,
 }
 
@@ -15,6 +16,7 @@ impl Recovery {
         Self {
             storage: RecoveryStorage::new(),
             observed: (0, false),
+            written: None,
             deadline: None,
         }
     }
@@ -27,12 +29,15 @@ impl Recovery {
 
     pub fn clear(&mut self) -> Result<(), String> {
         self.deadline = None;
+        self.written = None;
         self.storage.as_ref().map_or(Ok(()), RecoveryStorage::clear)
     }
 
     pub fn follow(&mut self, document: &Document) {
         self.deadline = None;
         self.observed = document.recovery_checkpoint();
+        // A replacement starts clean or was loaded from the recovery copy.
+        self.written = self.observed.1.then_some(self.observed.0);
     }
 
     pub fn tick(&mut self, ctx: &egui::Context, document: &Document) -> Result<(), String> {
@@ -56,18 +61,37 @@ impl Recovery {
         Ok(())
     }
 
-    pub fn flush(&self, document: &Document) -> Result<(), String> {
-        if !document.is_dirty() {
+    pub fn flush(&mut self, document: &Document) -> Result<(), String> {
+        self.flush_with_bytes(document, None)
+    }
+
+    pub fn flush_with_bytes(
+        &mut self,
+        document: &Document,
+        prepared: Option<&[u8]>,
+    ) -> Result<(), String> {
+        let (sequence, dirty) = document.recovery_checkpoint();
+        if !dirty || self.written == Some(sequence) {
             return Ok(());
         }
         let storage = self
             .storage
             .as_ref()
             .ok_or("Recovery storage is unavailable.")?;
-        let bytes = document
-            .project_bytes()
-            .map_err(|error| error.to_string())?;
-        storage.save(&bytes)
+        let encoded;
+        let bytes = if let Some(prepared) = prepared {
+            prepared
+        } else {
+            encoded = document
+                .project_bytes()
+                .map_err(|error| error.to_string())?;
+            &encoded
+        };
+        storage.save(bytes)?;
+        self.observed = (sequence, dirty);
+        self.written = Some(sequence);
+        self.deadline = None;
+        Ok(())
     }
 }
 
@@ -82,6 +106,7 @@ fn recovery_preserves_a_committed_document_without_marking_it_saved() {
             root.path().join("noon").join("recovery.noon"),
         )),
         observed: (0, false),
+        written: None,
         deadline: None,
     };
     let mut drawing = Document::new().unwrap();

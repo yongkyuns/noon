@@ -11,12 +11,13 @@ const webRoot = fileURLToPath(new URL("../web", import.meta.url));
 const server = await serveRepository(webRoot, 0);
 let browser;
 
-async function openSketch(viewport, { hasTouch = false } = {}) {
+async function openSketch(viewport, { hasTouch = false, acceptDownloads = true } = {}) {
   const page = await browser.newPage({
     viewport,
     deviceScaleFactor: 2,
     colorScheme: "light",
     hasTouch,
+    acceptDownloads,
   });
   page.on("pageerror", (error) => browserErrors.push(error.message));
   await page.goto(`${server.baseUrl}/index.html`);
@@ -323,7 +324,7 @@ async function accessibilitySmoke() {
 }
 
 async function recoverySmoke() {
-  const page = await openSketch({ width: 1100, height: 720 });
+  const page = await openSketch({ width: 1100, height: 720 }, { acceptDownloads: false });
   const clip = { x: 300, y: 240, width: 360, height: 220 };
   const original = (frame) => pixel(frame, 118, 75);
   const destination = (frame) => pixel(frame, 292, 92);
@@ -364,8 +365,22 @@ async function recoverySmoke() {
     await activate("Drawing files");
     const download = page.waitForEvent("download", { timeout: 5000 });
     await activate("Download drawing");
-    assert.equal((await download).suggestedFilename(), "recovered.noon");
-    await page.waitForFunction((key) => sessionStorage.getItem(key) === null, recoveryKey);
+    const file = await download;
+    assert.equal(file.suggestedFilename(), "recovered.noon");
+    assert.ok(await file.failure(), "the test must deny the browser download");
+    await control("Download drawing").waitFor({ state: "detached" });
+    assert.equal(await backup(), committedBackup, "a denied download removed the recovery copy");
+
+    await page.mouse.move(440, 330);
+    await page.mouse.down();
+    await page.mouse.move(568, 355, { steps: 4 });
+    await page.mouse.up();
+    await control("Undo move object").waitFor({ state: "attached" });
+    await page.reload();
+    await control("Restore drawing").waitFor({ state: "attached" });
+    await activate("Restore drawing");
+    await expectFrame(page, clip, frame => original(frame) === blank && destination(frame) === fill,
+      "reloading after a committed move recovered an older drawing");
   } finally {
     await page.close();
   }

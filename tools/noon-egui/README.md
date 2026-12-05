@@ -28,7 +28,7 @@ Open [Noon Sketch](http://127.0.0.1:8080) in a WebGPU browser.
 - **View** opens the scene list, properties, or source. **Focus canvas** hides the panels and restores the same arrangement when unchecked.
 - **Properties** offers fill colors and chooses straight or hand-drawn outlines for new rectangles.
 - **Source** generates ordinary Noon Python from the committed scene for copy, native save, or browser download.
-- The folder icon opens a `.noon` drawing or saves your current work. Use **Download drawing** in the browser. Sketch asks before replacing a drawing with unsaved edits. Undo can return you to the last saved state.
+- The folder icon opens a `.noon` drawing or saves your current work. Use **Download drawing** in the browser. Sketch keeps the tab’s recovery copy because the browser can still cancel a download. Sketch asks before replacing a drawing with unsaved edits.
 - After a short pause, Sketch keeps a recovery copy of unsaved edits. Reopen the desktop app or reload the same browser tab to restore it. To keep a separate file, use the folder menu.
 
 The editor currently draws static rectangles. The shared Rust engine handles picking, edits, rendering, and Python generation. Edit the drawing on the canvas or copy the generated code into a Python scene of your own.

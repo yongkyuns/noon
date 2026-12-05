@@ -21,7 +21,18 @@
         try {
             const { default: initialize, start } = await import("./pkg/noon_egui_prototype.js");
             await initialize();
-            await start(document.getElementById("sketch"));
+            const checkpoint = await start(document.getElementById("sketch"));
+            const saveRecovery = () => {
+                try {
+                    checkpoint();
+                } catch (error) {
+                    console.error("Could not update the Sketch recovery copy.", error);
+                }
+            };
+            window.addEventListener("pagehide", saveRecovery);
+            document.addEventListener("visibilitychange", () => {
+                if (document.hidden) saveRecovery();
+            });
             startup.hidden = true;
         } catch (error) {
             startup.textContent = "Noon Sketch could not start. Use a browser with WebGPU enabled.";

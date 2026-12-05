@@ -258,24 +258,40 @@ impl Editor {
 
     fn save_drawing(&mut self) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
-        let result = self
-            .document
-            .project_bytes()
-            .map_err(|error| error.to_string())
-            .and_then(|bytes| save_project(&self.project_name, &bytes));
-        match result {
+        let bytes = match self.document.project_bytes() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.status = format!("Could not save drawing. {error}");
+                return;
+            }
+        };
+        #[cfg(target_arch = "wasm32")]
+        let recovery = self.recovery.flush_with_bytes(&self.document, Some(&bytes));
+        match save_project(&self.project_name, &bytes) {
             Ok(Some(name)) => {
-                self.document.mark_saved();
-                self.status = if cfg!(target_arch = "wasm32") {
-                    format!("Download requested for {name}.")
-                } else {
-                    format!("Saved {name}.")
-                };
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.document.mark_saved();
+                    self.status = format!("Saved {name}.");
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.status = format!("Download requested for {name}.");
+                    if let Err(error) = recovery {
+                        self.status
+                            .push_str(&format!(" Could not update the recovery copy. {error}"));
+                    }
+                }
                 self.project_name = name;
             }
             Ok(None) => {}
             Err(error) => self.status = format!("Could not save drawing. {error}"),
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn flush_recovery(&mut self) -> Result<(), String> {
+        self.recovery.flush(&self.document)
     }
 
     fn replace_dialog(&mut self, ctx: &egui::Context) {

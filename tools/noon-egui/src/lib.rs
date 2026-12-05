@@ -39,6 +39,10 @@ mod web {
     }
 
     impl eframe::App for WebEditor {
+        fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+            Some(self)
+        }
+
         fn raw_input_hook(
             &mut self,
             _: &eframe::egui::Context,
@@ -75,8 +79,9 @@ mod web {
     }
 
     #[wasm_bindgen]
-    pub async fn start(canvas: HtmlCanvasElement) -> Result<(), JsValue> {
-        eframe::WebRunner::new()
+    pub async fn start(canvas: HtmlCanvasElement) -> Result<js_sys::Function, JsValue> {
+        let runner = eframe::WebRunner::new();
+        runner
             .start(
                 canvas.clone(),
                 eframe::WebOptions::default(),
@@ -107,6 +112,15 @@ mod web {
                     }))
                 }),
             )
-            .await
+            .await?;
+        let checkpoint = Closure::<dyn Fn() -> Result<(), JsValue>>::new(move || {
+            if let Some(mut app) = runner.app_mut::<WebEditor>() {
+                app.editor
+                    .flush_recovery()
+                    .map_err(|error| JsValue::from_str(&error))?;
+            }
+            Ok(())
+        });
+        Ok(checkpoint.into_js_value().unchecked_into())
     }
 }

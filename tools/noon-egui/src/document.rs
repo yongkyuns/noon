@@ -82,6 +82,7 @@ impl Document {
         self.saved_position != Some(self.history_position)
     }
 
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub fn mark_saved(&mut self) {
         self.saved_position = Some(self.history_position);
     }
