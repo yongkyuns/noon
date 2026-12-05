@@ -127,12 +127,12 @@ pub fn save_project(name: &str, bytes: &[u8]) -> Result<Option<String>, String> 
     let Some(path) = project_dialog().set_file_name(name).save_file() else {
         return Ok(None);
     };
-    write_project(&path, bytes).map_err(|error| error.to_string())?;
+    write_file(&path, bytes).map_err(|error| error.to_string())?;
     Ok(Some(file_name(&path)))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn write_project(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::{io::Write as _, path::Path};
 
     let parent = path
@@ -150,16 +150,35 @@ pub(crate) fn write_project(path: &std::path::Path, bytes: &[u8]) -> std::io::Re
 fn native_save_publishes_a_complete_file_at_the_chosen_path() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("test.noon");
-    write_project(&path, b"first drawing").unwrap();
-    write_project(&path, b"revised drawing").unwrap();
+    write_file(&path, b"first drawing").unwrap();
+    write_file(&path, b"revised drawing").unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"revised drawing");
-    assert!(write_project(directory.path(), b"invalid destination").is_err());
+    assert!(write_file(directory.path(), b"invalid destination").is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"revised drawing");
 }
 
 #[cfg(target_arch = "wasm32")]
 pub fn save_project(name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
     download(name, bytes, "application/json")?;
+    Ok(Some(name.to_owned()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn export_frame(name: &str, png: &[u8]) -> Result<Option<String>, String> {
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("PNG image", &["png"])
+        .set_file_name(name)
+        .save_file()
+    else {
+        return Ok(None);
+    };
+    write_file(&path, png).map_err(|error| error.to_string())?;
+    Ok(Some(file_name(&path)))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn export_frame(name: &str, png: &[u8]) -> Result<Option<String>, String> {
+    download(name, png, "image/png")?;
     Ok(Some(name.to_owned()))
 }
 

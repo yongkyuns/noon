@@ -25,7 +25,7 @@ use stroke::StrokeSamples;
 use crate::{
     canvas::Canvas,
     document::{Document, HistoryDirection, Shape},
-    files::{pick_project, save_project, ProjectPicker},
+    files::{export_frame, pick_project, save_project, ProjectPicker},
     recovery::Recovery,
     theme,
 };
@@ -743,6 +743,32 @@ impl Editor {
                 ui.close();
                 self.save_drawing();
             }
+            let playing = self
+                .document
+                .execution
+                .authoring_preview_status()
+                .is_some_and(|preview| preview.playing);
+            let title = if cfg!(target_arch = "wasm32") {
+                "Download frame PNG"
+            } else {
+                "Export frame PNG…"
+            };
+            if ui
+                .add_enabled(
+                    !playing && self.gesture.is_none() && self.canvas.frame_export_available(),
+                    Button::new(title),
+                )
+                .on_disabled_hover_text("Pause preview or finish the current gesture first.")
+                .clicked()
+            {
+                ui.close();
+                let name = std::path::Path::new(&self.project_name)
+                    .with_extension("png")
+                    .to_string_lossy()
+                    .into_owned();
+                self.canvas.request_frame_export(ui.ctx(), name);
+                self.status = "Rendering frame…".to_owned();
+            }
             if self.document.is_dirty() {
                 ui.separator();
                 ui.label("Unsaved changes");
@@ -1404,6 +1430,18 @@ impl Editor {
 impl eframe::App for Editor {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.replacement.is_none() && self.project_picker.is_none() {
+            if let Some((name, result)) = self.canvas.poll_frame_export(&ctx) {
+                self.status = match result.and_then(|png| export_frame(&name, &png)) {
+                    Ok(Some(name)) if cfg!(target_arch = "wasm32") => {
+                        format!("Download requested for {name}.")
+                    }
+                    Ok(Some(name)) => format!("Saved {name}."),
+                    Ok(None) => String::new(),
+                    Err(error) => format!("Could not export frame. {error}"),
+                };
+            }
+        }
         self.receive_open();
         self.shortcuts(&ctx);
         self.tick_preview(&ctx);

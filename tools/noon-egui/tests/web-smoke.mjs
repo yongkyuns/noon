@@ -504,6 +504,14 @@ async function motionSmoke() {
     await enabled.focus();
     await page.keyboard.press("Enter");
   };
+  const exportFrame = async () => {
+    await activate("Drawing files");
+    const download = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download frame PNG");
+    const file = await download;
+    assert.equal(file.suggestedFilename(), "drawing.png");
+    return PNG.sync.read(await readFile(await file.path()));
+  };
   const timeValue = (name, seconds) => control(name).and(page.locator(`[aria-description="${seconds}"]`));
   const replaceSingleDigit = async (name, value, finish = "Enter") => {
     await activate(name);
@@ -524,8 +532,21 @@ async function motionSmoke() {
     await page.mouse.up();
     const drawn = await expectFrame(page, clip, frame => atStart(frame) !== blank, "the rectangle did not paint");
     const fill = atStart(drawn);
+    const layoutImage = await exportFrame();
+    assert.deepEqual([layoutImage.width, layoutImage.height], [1280, 720]);
+    assert.equal(pixel(layoutImage, 0, 0), 0x000000ff, "PNG did not clear its authored camera frame");
 
     await activate("Pan view");
+    await page.mouse.move(620, 420);
+    await page.mouse.down();
+    await page.mouse.move(800, 420, { steps: 4 });
+    await page.mouse.up();
+    await expectFrame(page, clip, frame => atStart(frame) === blank && atFirstEnd(frame) === fill,
+      "the inspection pan did not move the displayed shape");
+    assert.ok((await exportFrame()).data.equals(layoutImage.data), "the inspection pan changed the PNG");
+    await activate("Fit frame");
+    await expectFrame(page, clip, frame => atStart(frame) === fill && atFirstEnd(frame) === blank,
+      "Fit frame did not restore the inspection camera");
     await activate("Animate");
     await activate("Move");
     await activate("Cancel Move destination");
@@ -539,12 +560,14 @@ async function motionSmoke() {
     await activate("Preview end");
     await expectFrame(page, clip, frame => atFirstEnd(frame) === fill && atStart(frame) === blank,
       "the Move preview did not reach the canvas destination");
+    assert.ok(!(await exportFrame()).data.equals(layoutImage.data), "the PNG ignored the paused Move endpoint");
     await control("Rectangle").waitFor({ state: "detached" });
     await control("Preview drawing").waitFor({ state: "detached" });
     await control("Pan view").and(page.locator(":enabled")).waitFor({ state: "attached" });
     await activate("Preview start");
     await expectFrame(page, clip, frame => atStart(frame) === fill && atFirstEnd(frame) === blank,
       "backward seeking did not restore the Move start");
+    assert.ok((await exportFrame()).data.equals(layoutImage.data), "the PNG did not rewind with the drawing");
     await activate("Return to layout");
     await control("Preview drawing").waitFor({ state: "attached" });
 

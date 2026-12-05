@@ -47,6 +47,7 @@ Pass `--equations` to either command to include the Typst compiler. Use a new de
 - **Properties** offers fill colors and sets whether new shapes use a hand-drawn outline.
 - **Source** shows the Python generated from the committed scene. Select text for an excerpt or use **Copy Python** to copy the whole file at any scroll position. You can also save it on desktop or download it in the browser.
 - The folder icon opens a `.noon` drawing or saves your current work. Use **Download drawing** in the browser. Sketch keeps the tab’s recovery copy because the browser can still cancel a download. Sketch asks before replacing a drawing with unsaved edits.
+- Use **Export frame PNG** on desktop or **Download frame PNG** in the browser to save a 1280 × 720 still. Export from Layout or pause Preview at the frame you want. The PNG uses the authored camera on an opaque black background.
 - After a short pause, Sketch keeps a recovery copy of unsaved edits. Reopen the desktop app or reload the same browser tab to restore it. To keep a separate file, use the folder menu.
 - Select a shape and open **Animate** to reveal it or place a Move destination on the canvas. **Preview drawing** opens Play, Pause, and scrub controls for the whole drawing. **Return to layout** or **Escape** resumes editing. Open **Timeline** to see the selected object's actions in start-time order. Select a bar to adjust its start time, duration, easing, or Move destination. The trash icon removes that action and Undo restores it.
 
