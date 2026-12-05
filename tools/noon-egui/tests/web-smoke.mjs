@@ -446,7 +446,29 @@ async function recoverySmoke({ hasTouch = false } = {}) {
     await page.keyboard.press("Escape");
     await page.mouse.up();
 
-    await page.reload();
+    // Reload as soon as the nudge publishes, before the autosave delay elapses.
+    const beforeReloadKey = "noon-sketch-test-before-reload";
+    await page.locator("#sketch").focus();
+    await page.locator("#sketch").evaluate((canvas, { recoveryKey, beforeReloadKey }) => {
+      const watch = new MutationObserver(() => {
+        if (!Array.from(canvas.querySelectorAll("button")).some(button => button.textContent === "Undo move object")) return;
+        watch.disconnect();
+        sessionStorage.setItem(beforeReloadKey, sessionStorage.getItem(recoveryKey));
+        location.reload();
+      });
+      watch.observe(canvas, { subtree: true, childList: true, characterData: true });
+    }, { recoveryKey, beforeReloadKey });
+    await Promise.all([
+      page.waitForEvent("framenavigated", { predicate: frame => frame === page.mainFrame(), timeout: 5000 }),
+      page.keyboard.press("ArrowRight"),
+    ]);
+    await page.locator("#startup[hidden]").waitFor({ state: "attached" });
+    const beforeReload = await page.evaluate(key => sessionStorage.getItem(key), beforeReloadKey);
+    assert.equal(beforeReload, committedBackup, "the ordinary autosave already included the nudge");
+    const latest = await backup();
+    const priorX = JSON.parse(committedBackup).objects[0].transform.translation.x;
+    const restoredX = JSON.parse(latest).objects[0].transform.translation.x;
+    assert.ok(Math.abs(restoredX - priorX - 0.1) < 1e-6, "reload lost the last committed nudge");
     await control("Restore drawing").waitFor({ state: "attached" });
     await activate("Restore drawing");
     await expectFrame(page, clip, frame => original(frame) === fill && destination(frame) === blank,
@@ -458,18 +480,7 @@ async function recoverySmoke({ hasTouch = false } = {}) {
     assert.equal(file.suggestedFilename(), "recovered.noon");
     assert.ok(await file.failure(), "the test must deny the browser download");
     await control("Download drawing").waitFor({ state: "detached" });
-    assert.equal(await backup(), committedBackup, "a denied download removed the recovery copy");
-
-    await page.mouse.move(440, 330);
-    await page.mouse.down();
-    await page.mouse.move(568, 355, { steps: 4 });
-    await page.mouse.up();
-    await control("Undo move object").waitFor({ state: "attached" });
-    await page.reload();
-    await control("Restore drawing").waitFor({ state: "attached" });
-    await activate("Restore drawing");
-    await expectFrame(page, clip, frame => original(frame) === blank && destination(frame) === fill,
-      "reloading after a committed move recovered an older drawing");
+    assert.equal(await backup(), latest, "a denied download removed the recovery copy");
   } finally {
     await page.close();
   }
