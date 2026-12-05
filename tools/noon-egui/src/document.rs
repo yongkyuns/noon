@@ -727,6 +727,54 @@ impl Document {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "equations")]
+    #[test]
+    fn bundled_slope_lesson_previews_without_editing_the_drawing() {
+        let mut document =
+            Document::open_project(include_bytes!("../examples/rise-over-run.noon")).unwrap();
+        let objects = document.canvas_objects().unwrap();
+        let scene = document.execution.scene();
+        let point = objects
+            .iter()
+            .find(|object| {
+                scene.authored_name((*object).into()).unwrap().as_deref() == Some("Moving point")
+            })
+            .unwrap();
+        let start = scene.effective(point).unwrap().transform.translation;
+        let track = scene.planar_tracks(point).unwrap().remove(0);
+        let (mut timing, end) = track.planar_track().unwrap();
+        let end = end.unwrap();
+        let project = document.project_bytes().unwrap();
+
+        let duration = document.execution.begin_drawing_preview().unwrap().unwrap();
+        document.execution.seek_authoring_preview(duration).unwrap();
+        let position = |document: &Document| {
+            document
+                .execution
+                .scene()
+                .effective(point)
+                .unwrap()
+                .transform
+                .translation
+        };
+        assert!((f64::from(position(&document).x) - end.x).abs() < 1e-6);
+        assert!((f64::from(position(&document).y) - end.y).abs() < 1e-6);
+        document.execution.seek_authoring_preview(0.0).unwrap();
+        assert_eq!(position(&document), start);
+        document.execution.show_authoring_layout().unwrap();
+        assert_eq!(document.project_bytes().unwrap(), project);
+        assert!(!document.is_dirty());
+
+        timing.duration = 1.4;
+        assert!(document.edit_animation(&track, timing, None).unwrap());
+        assert_eq!(
+            document.execution.begin_drawing_preview().unwrap(),
+            Some(duration)
+        );
+        document.execution.seek_authoring_preview(2.0).unwrap();
+        assert!((f64::from(position(&document).x) - end.x).abs() < 1e-6);
+    }
+
     #[test]
     fn freehand_strokes_save_as_ordinary_smoothed_paths() {
         let mut document = Document::new().unwrap();

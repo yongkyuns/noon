@@ -32,6 +32,12 @@ Use Python 3.9 or later and the repository's pinned Rust toolchain.
 
 Pass `--equations` to either command to include the Typst compiler. Use a new destination each time. Both packages run the editor without a Python interpreter.
 
+## Try a slope lesson
+
+In an equations build, open **Drawing files → Rise over run**. Preview the lesson to watch a point travel along the line. The marked run of 2 and rise of 4 explain the slope.
+
+Return to Layout, select the purple point at the lower end of the line, then open Timeline and shorten the Move to 1.4 seconds. In **Scene**, select **Slope calculation** and use **Edit equation** to enter `m = frac(5 - 1, 2 - 0) = 2`. Replay to see the point arrive earlier and the revised equation reveal at its original time. Save the drawing or export its Python from **Source**.
+
 ## Draw and inspect
 
 - **R** draws a rectangle. **C** draws a circle. Drag diagonally on the canvas to set the size. **V** selects and moves shapes. **H**, middle drag, or Space+drag pans the view. Scroll or pinch over the canvas to zoom. **Fit frame** returns to the authored output frame.

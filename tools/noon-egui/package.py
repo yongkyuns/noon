@@ -130,9 +130,13 @@ def main():
             stage = Path(staging) / "package"
             stage.mkdir()
             launch = (web_package if args.target == "web" else macos_package)(artifact, stage, package)
-            equations = "This package includes the Typst equation compiler." if args.equations else (
-                "Build with --equations to create or open drawings that use Typst equations."
-            )
+            if args.equations:
+                examples = stage / "examples"
+                examples.mkdir()
+                shutil.copy2(APP / "examples" / "rise-over-run.noon", examples)
+                equations = "Open Drawing files and choose Rise over run to try the editable Typst lesson."
+            else:
+                equations = "Build with --equations to create or open drawings that use Typst equations."
             (stage / "README.txt").write_text(f"Noon Sketch\n\n{launch}\n\n{equations}\n", encoding="utf-8")
             # mkdir is exclusive and leaves other packages alone if two builds use
             # the same destination. Move the finished directory on this filesystem.

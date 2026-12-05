@@ -1188,7 +1188,101 @@ async function equationSmoke() {
     await activate("Download .py");
     assert.match(await readFile(await (await exported).path(), "utf8"), /MathTypst\("sqrt\(x\) = 4", font_size=36/);
     await activate("Undo edit label");
+    await control("Redo edit label").waitFor({ state: "attached" });
     await expectFrame(page, clip, frame => frame.data.equals(initial.data), "undo did not restore the fraction");
+  } finally {
+    await page.close();
+  }
+}
+
+async function slopeLessonSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const plot = { x: 155, y: 185, width: 180, height: 305 };
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    const button = control(name).and(page.locator(":enabled"));
+    await button.focus({ timeout: 5000 });
+    await page.keyboard.press("Enter");
+  };
+  const dotAt = (frame, x, y) => {
+    const color = pixel(frame, x, y);
+    const red = color >>> 24;
+    const green = (color >>> 16) & 255;
+    const blue = (color >>> 8) & 255;
+    return red > green + 20 && blue > red - 20 && blue < 140;
+  };
+  const runIsVisible = (frame) => {
+    const color = pixel(frame, 84, 286);
+    return (color >>> 8 & 255) > (color >>> 24) + 45;
+  };
+  const playhead = control("Preview").and(page.locator('[role="slider"]'));
+  const atTime = (time) => playhead.and(page.locator(`[aria-valuenow="${time}"]`));
+  const atEnd = (frame) => dotAt(frame, 148, 19) && runIsVisible(frame);
+
+  try {
+    await activate("Drawing files");
+    await activate("Rise over run");
+    await expectFrame(page, plot, runIsVisible, "the slope lesson did not open");
+    await activate("Preview drawing");
+    await atTime(0).waitFor({ state: "attached" });
+    const first = await expectFrame(page, plot, frame => dotAt(frame, 18, 286) && !runIsVisible(frame),
+      "the point or its reveal was already at the final position");
+    await activate("Preview end");
+    await atTime(4.4).waitFor({ state: "attached" });
+    await expectFrame(page, plot, atEnd, "the point did not reach (2, 5) with the run visible");
+    await activate("Preview start");
+    await expectFrame(page, plot, frame => frame.data.equals(first.data), "rewinding did not restore the first lesson frame");
+    await activate("Play preview");
+    await atTime(4.4).waitFor({ state: "attached", timeout: 10000 });
+    await expectFrame(page, plot, atEnd, "playback did not arrive at the same endpoint as the seek");
+
+    await activate("Return to layout");
+    await playhead.waitFor({ state: "detached" });
+    await page.mouse.click(166, 468);
+    await activate("Timeline");
+    await activate("Edit Move duration (s)");
+    await page.locator("input:focus").waitFor({ state: "attached" });
+    const command = process.platform === "darwin" ? "Meta" : "Control";
+    await page.keyboard.press(`${command}+a`);
+    await page.keyboard.insertText("1.4");
+    await page.keyboard.press("Enter");
+    await control("Undo edit animation").waitFor({ state: "attached" });
+
+    await activate("View");
+    await activate("Timeline");
+    await activate("View");
+    await activate("Scene");
+    await page.mouse.move(125, 210);
+    await page.mouse.wheel(0, 1600);
+    await activate("Slope calculation");
+    await activate("Edit equation");
+    await activate("Edit Equation (Typst)");
+    await page.locator("input:focus").waitFor({ state: "attached" });
+    const formula = "m = frac(5 - 1, 2 - 0) = 2";
+    await page.keyboard.press(`${command}+a`);
+    await page.keyboard.insertText(formula);
+    await control("Edit Equation (Typst)").and(page.locator(`[aria-description="${formula}"]`))
+      .waitFor({ state: "attached" });
+    await activate("Apply equation");
+    await control("Undo edit label").waitFor({ state: "attached" });
+
+    await activate("Drawing files");
+    const saved = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const project = JSON.parse(await readFile(await (await saved).path(), "utf8"));
+    const expected = JSON.parse(await readFile(new URL("../examples/rise-over-run.noon", import.meta.url)));
+    expected.tracks[0].timing.duration = 1.4;
+    expected.objects.find(object => object.name === "Slope calculation").content.source = formula;
+    assert.deepEqual(project, expected, "revising the lesson changed another authored value");
+
+    await activate("View");
+    await activate("Source");
+    const exported = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download .py");
+    const source = await readFile(await (await exported).path(), "utf8");
+    assert.match(source, /MathTypst\("y = 2x \+ 1",/);
+    assert.ok(source.includes(`MathTypst(${JSON.stringify(formula)},`));
+    assert.match(source, /animate\.shift\(.*run_time=1\.4/);
   } finally {
     await page.close();
   }
@@ -1285,7 +1379,10 @@ try {
   await duplicateSmoke();
   await groupingSmoke();
   if (!useWebKit) await labelsSmoke();
-  if (equations) await equationSmoke();
+  if (equations) {
+    await equationSmoke();
+    await slopeLessonSmoke();
+  }
   await freehandSmoke();
   await connectorSmoke();
   assert.deepEqual(browserErrors, []);

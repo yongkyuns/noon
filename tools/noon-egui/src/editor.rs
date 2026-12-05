@@ -385,18 +385,19 @@ impl Editor {
             return;
         };
         self.project_picker = None;
-        let opened = result.and_then(|file| {
-            file.map(|opened| {
-                prepare_project(&opened.bytes).map(|document| (document, opened.file))
-            })
-            .transpose()
-        });
-        match opened {
-            Ok(Some((document, file))) if self.document.is_dirty() => {
+        match result {
+            Ok(Some(opened)) => self.open_project(&opened.bytes, opened.file),
+            Ok(None) => {}
+            Err(error) => self.status = format!("Could not open drawing. {error}"),
+        }
+    }
+
+    fn open_project(&mut self, bytes: &[u8], file: ProjectFile) {
+        match prepare_project(bytes) {
+            Ok(document) if self.document.is_dirty() => {
                 self.replacement = Some(PendingDrawing::Open(document, file))
             }
-            Ok(Some((document, file))) => self.replace_document(document, file),
-            Ok(None) => {}
+            Ok(document) => self.replace_document(document, file),
             Err(error) => self.status = format!("Could not open drawing. {error}"),
         }
     }
@@ -818,6 +819,21 @@ impl Editor {
                     .into_owned();
                 self.canvas.request_frame_export(ui.ctx(), name);
                 self.status = "Rendering frame…".to_owned();
+            }
+            #[cfg(feature = "equations")]
+            {
+                ui.separator();
+                if ui
+                    .add_enabled(self.project_picker.is_none(), Button::new("Rise over run"))
+                    .on_hover_text("Open an editable example")
+                    .clicked()
+                {
+                    ui.close();
+                    self.open_project(
+                        include_bytes!("../examples/rise-over-run.noon"),
+                        ProjectFile::named("rise-over-run.noon"),
+                    );
+                }
             }
             if self.document.is_dirty() {
                 ui.separator();
