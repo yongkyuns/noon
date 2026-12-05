@@ -615,6 +615,28 @@ impl Editor {
         for (tool, _, key, _) in Tool::BUTTONS {
             if plain(key) {
                 self.change_tool(tool);
+                if matches!(tool, Tool::Draw(_) | Tool::Text) {
+                    ctx.memory_mut(|memory| memory.request_focus(Self::canvas_id()));
+                }
+            }
+        }
+        if matches!(self.tool, Tool::Draw(_) | Tool::Text)
+            && self.gesture.is_none()
+            && ctx.memory(|memory| memory.focused().is_none_or(|id| id == Self::canvas_id()))
+            && plain(Key::Enter)
+        {
+            if let Some(center) = self.canvas.view_center() {
+                match self.tool {
+                    Tool::Draw(shape) => {
+                        let half = match shape {
+                            Shape::Rectangle => Vec2::new(1.0, 0.6),
+                            Shape::Circle => Vec2::new(0.7, 0.7),
+                        };
+                        self.place_shape(shape, center - half, center + half);
+                    }
+                    Tool::Text => self.start_label(center),
+                    _ => {}
+                }
             }
         }
         self.selected_shortcuts(ctx);
@@ -1247,22 +1269,7 @@ impl Editor {
             Gesture::Draw { shape, start, end } => {
                 let end = self.canvas.point(pointer).unwrap_or(end);
                 if released {
-                    match self.document.add_shape(
-                        shape,
-                        start,
-                        end,
-                        PALETTE[self.fill].1,
-                        self.sketch,
-                    ) {
-                        Ok(Some(object)) => {
-                            self.select(Some(object));
-                            self.tool = Tool::Select;
-                            self.python = None;
-                            self.refresh_drag_targets();
-                        }
-                        Ok(None) => {}
-                        Err(error) => self.status = error.to_string(),
-                    }
+                    self.place_shape(shape, start, end);
                 } else {
                     self.gesture = Some(Gesture::Draw { shape, start, end });
                 }
@@ -1305,6 +1312,22 @@ impl Editor {
                     });
                 }
             }
+        }
+    }
+
+    fn place_shape(&mut self, shape: Shape, start: Vec2, end: Vec2) {
+        match self
+            .document
+            .add_shape(shape, start, end, PALETTE[self.fill].1, self.sketch)
+        {
+            Ok(Some(object)) => {
+                self.select(Some(object));
+                self.tool = Tool::Select;
+                self.python = None;
+                self.refresh_drag_targets();
+            }
+            Ok(None) => {}
+            Err(error) => self.status = error.to_string(),
         }
     }
 
@@ -1386,6 +1409,11 @@ impl Editor {
             } else {
                 self.tool.cursor()
             });
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_role(egui::Role::Group);
+            node.set_label("Drawing canvas");
+            node.set_description("Press R, C, or T to choose a tool, then Enter to place it.");
+        });
         let scale = ui.ctx().pixels_per_point();
         if self.canvas.surface_changed(rect, scale) {
             self.cancel_gesture(NativePointerCancellation::CaptureLost);
@@ -1482,17 +1510,19 @@ impl Editor {
                 self.endpoint_overlay(ui, rect, layout);
             }
         } else if let Some(hint) = match self.tool {
-            Tool::Draw(Shape::Rectangle) => Some("Drag to draw a rectangle"),
-            Tool::Draw(Shape::Circle) => Some("Drag diagonally to draw a circle"),
+            Tool::Draw(Shape::Rectangle) => Some("Drag to draw a rectangle\nPress Enter to place"),
+            Tool::Draw(Shape::Circle) => {
+                Some("Drag diagonally to draw a circle\nPress Enter to place")
+            }
             Tool::Freehand => Some("Drag to draw a stroke"),
-            Tool::Text if self.label.is_none() => Some("Place a label on the canvas"),
+            Tool::Text if self.label.is_none() => Some("Click or press Enter to place a label"),
             _ => None,
         }
         .filter(|_| self.document.is_empty())
         {
             ui.painter().text(
-                rect.center() + egui::vec2(0.0, 24.0),
-                Align2::CENTER_CENTER,
+                rect.center() + egui::vec2(0.0, 16.0),
+                Align2::CENTER_TOP,
                 hint,
                 egui::FontId::proportional(15.0),
                 ui.visuals().weak_text_color(),

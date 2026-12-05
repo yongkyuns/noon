@@ -1195,6 +1195,73 @@ async function equationSmoke() {
   }
 }
 
+async function keyboardPlacementSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const canvas = page.locator("#sketch");
+  const control = (name) => canvas.getByText(name, { exact: true });
+  const place = async (key, name) => {
+    await page.keyboard.press(key);
+    await control(name).and(page.locator('[aria-pressed="true"]')).waitFor({ state: "attached" });
+    await page.keyboard.press("Enter");
+  };
+  const center = { x: 550, y: 360, width: 1, height: 1 };
+  const command = process.platform === "darwin" ? "Meta" : "Control";
+  try {
+    const blank = await capture(page, center);
+    await control("Circle").focus();
+    await page.keyboard.press("Enter");
+    await control("Circle").and(page.locator('[aria-pressed="true"]')).waitFor({ state: "attached" });
+    assert.equal(await control("Undo draw circle").count(), 0,
+      "Enter on the toolbar placed a circle instead of selecting the tool");
+
+    for (const name of ["Rectangle", "Select"]) {
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(await page.locator(":focus").textContent(), name);
+    }
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.locator(":focus").getAttribute("id"), "sketch");
+    await place("r", "Rectangle");
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    await expectFrame(page, center, frame => !frame.data.equals(blank.data),
+      "keyboard placement did not paint a rectangle at the center of the view");
+    await page.keyboard.press("ArrowRight");
+    await control("Undo move object").waitFor({ state: "attached" });
+    await place("c", "Circle");
+    await control("Undo draw circle").waitFor({ state: "attached" });
+
+    const field = control("Edit Label text");
+    await place("t", "Text");
+    await field.waitFor({ state: "attached" });
+    await page.keyboard.press("Escape");
+    await field.waitFor({ state: "detached" });
+    await page.keyboard.press("Enter");
+    await page.locator("input:focus, textarea:focus").waitFor({ state: "attached" });
+    await page.keyboard.type("center");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("label");
+    await page.waitForFunction(() => [...document.querySelectorAll("#sketch button")].some(
+      button => button.textContent === "Edit Label text"
+        && button.getAttribute("aria-description") === "center\nlabel"));
+    await page.keyboard.press(`${command}+Enter`);
+    await control("Undo add label").waitFor({ state: "attached" });
+
+    await canvas.focus();
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 5000 }),
+      page.keyboard.press(`${command}+s`),
+    ]);
+    const project = JSON.parse(await readFile(await file.path(), "utf8"));
+    assert.deepEqual(project.objects.map(object => object.content.shape), ["rectangle", "circle", "text"]);
+    assert.ok(Math.abs(project.objects[0].transform.translation.x - 0.1) < 1e-6);
+    for (const object of project.objects.slice(1)) {
+      assert.deepEqual(object.transform.translation, { x: 0, y: 0, z: 0 });
+    }
+    assert.equal(project.objects[2].content.source, "center\nlabel");
+  } finally {
+    await page.close();
+  }
+}
+
 async function signalHandoffSmoke() {
   const page = await openSketch({ width: 1100, height: 720 });
   const clip = { x: 125, y: 245, width: 850, height: 315 };
@@ -1343,8 +1410,10 @@ async function slopeLessonSmoke() {
 
     await activate("View");
     await activate("Timeline");
+    await control("Edit Move duration (s)").waitFor({ state: "detached" });
     await activate("View");
     await activate("Scene");
+    await control("Lesson paper").waitFor({ state: "attached" });
     await page.mouse.move(125, 210);
     await page.mouse.wheel(0, 1600);
     await activate("Slope calculation");
@@ -1472,6 +1541,7 @@ try {
   await duplicateSmoke();
   await groupingSmoke();
   if (!useWebKit) await labelsSmoke();
+  await keyboardPlacementSmoke();
   await signalHandoffSmoke();
   if (equations) {
     await equationSmoke();

@@ -374,8 +374,12 @@ impl CanvasAccessibility {
     }
 
     pub(crate) fn receive(&self, input: &mut egui::RawInput) {
-        if self.active_button().is_some() && self.document.has_focus().unwrap_or(false) {
-            // Moving from the canvas to one of its controls is an internal focus change.
+        let editor_focused = self.document.active_element().is_some_and(|element| {
+            element.dyn_ref::<HtmlCanvasElement>() == Some(&self.canvas)
+                || self.region.contains(Some(&element))
+        });
+        if editor_focused && self.document.has_focus().unwrap_or(false) {
+            // The canvas and its controls share one editor focus boundary.
             input.focused = true;
             input
                 .events
