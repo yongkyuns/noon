@@ -9,7 +9,7 @@ use noon_core::{
 };
 use noon_render_wgpu::{Camera2D, FramePreparer, GpuRenderer};
 
-use crate::document::Document;
+use crate::document::{Document, EditKind};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -268,11 +268,14 @@ impl Canvas {
         };
         self.sequence += 1;
         let input = pointer_input(self.sequence, &token, modifiers, kind);
-        Ok(document
+        let applied = document
             .execution
-            .submit_translation_drag_input(&token, input)?
-            .undo
-            .is_some())
+            .submit_translation_drag_input(&token, input)?;
+        let Some(undo) = applied.undo else {
+            return Ok(false);
+        };
+        let receipt = undo.into_scene_edit(document.execution.scene())?;
+        Ok(document.record_edit(EditKind::Move, receipt))
     }
 
     pub fn cancel_drag(
