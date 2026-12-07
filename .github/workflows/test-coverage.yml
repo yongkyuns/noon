@@ -62,7 +62,7 @@ jobs:
           rustup show active-toolchain
           rustc --version --verbose
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960
         with:
           tool: cargo-llvm-cov
           fallback: none
