@@ -2,18 +2,19 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use eframe::egui::{
     self,
-    accesskit::{Action, ActionRequest, NodeId, Role, Toggled, TreeId, TreeUpdate},
+    accesskit::{Action, ActionData, ActionRequest, NodeId, Role, Toggled, TreeId, TreeUpdate},
 };
 use wasm_bindgen::prelude::*;
 use web_sys::{Document, Event, HtmlButtonElement, HtmlCanvasElement, HtmlElement, KeyboardEvent};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Control {
     id: NodeId,
     name: String,
     shortcut: Option<String>,
     description: Option<String>,
     checked: Option<Toggled>,
+    range: Option<[f64; 3]>,
     role: Role,
     disabled: bool,
 }
@@ -33,6 +34,7 @@ impl Control {
         let role = match self.role {
             Role::CheckBox => Some("checkbox"),
             Role::RadioButton => Some("radio"),
+            Role::Slider => Some("slider"),
             _ => None,
         };
         set_attribute(button, "role", role)?;
@@ -49,6 +51,14 @@ impl Control {
         )?;
         set_attribute(button, "aria-keyshortcuts", self.shortcut.as_deref())?;
         set_attribute(button, "aria-description", self.description.as_deref())?;
+        for (attribute, index) in [
+            ("aria-valuemin", 0),
+            ("aria-valuemax", 1),
+            ("aria-valuenow", 2),
+        ] {
+            let value = self.range.map(|range| range[index].to_string());
+            set_attribute(button, attribute, value.as_deref())?;
+        }
         set_attribute(
             button,
             "data-edit",
@@ -88,6 +98,7 @@ fn controls(update: &TreeUpdate) -> Vec<Control> {
                 node.supports_action(Action::Click)
             }
             Role::TextInput => !node.is_read_only() && node.supports_action(Action::Focus),
+            Role::Slider => node.supports_action(Action::SetValue),
             _ => false,
         };
         if !actionable {
@@ -119,6 +130,11 @@ fn controls(update: &TreeUpdate) -> Vec<Control> {
                 None
             },
             checked: node.toggled(),
+            range: node
+                .min_numeric_value()
+                .zip(node.max_numeric_value())
+                .zip(node.numeric_value())
+                .map(|((min, max), current)| [min, max, current]),
             role: node.role(),
             disabled: node.is_disabled(),
         });
@@ -135,6 +151,43 @@ fn action_request(id: NodeId, action: Action) -> egui::Event {
         target_node: id,
         data: None,
     })
+}
+
+fn slider_key(
+    id: NodeId,
+    control: &HtmlButtonElement,
+    event: &KeyboardEvent,
+) -> Option<egui::Event> {
+    if control.get_attribute("role").as_deref() != Some("slider")
+        || event.alt_key()
+        || event.ctrl_key()
+        || event.meta_key()
+        || event.shift_key()
+    {
+        return None;
+    }
+    let (action, data) = match event.key().as_str() {
+        "ArrowLeft" | "ArrowDown" => (Action::Decrement, None),
+        "ArrowRight" | "ArrowUp" => (Action::Increment, None),
+        key @ ("Home" | "End") => {
+            let bound = if key == "Home" {
+                "aria-valuemin"
+            } else {
+                "aria-valuemax"
+            };
+            let value = control.get_attribute(bound)?.parse().ok()?;
+            (Action::SetValue, Some(ActionData::NumericValue(value)))
+        }
+        _ => return None,
+    };
+    event.prevent_default();
+    event.stop_propagation();
+    Some(egui::Event::AccessKitActionRequest(ActionRequest {
+        action,
+        target_tree: TreeId::ROOT,
+        target_node: id,
+        data,
+    }))
 }
 
 fn focus_controls(region: &HtmlElement, from: Option<&HtmlButtonElement>, key: &KeyboardEvent) {
@@ -244,6 +297,9 @@ impl CanvasAccessibility {
                         let _ = canvas.focus();
                         action_request(NodeId(id), Action::Focus)
                     }
+                    "click" if button.get_attribute("role").as_deref() == Some("slider") => {
+                        action_request(NodeId(id), Action::Focus)
+                    }
                     "click" => action_request(NodeId(id), Action::Click),
                     kind => {
                         let Some(key) = event.dyn_ref::<KeyboardEvent>() else {
@@ -252,7 +308,11 @@ impl CanvasAccessibility {
                         if key.key() == "Tab" && kind == "keydown" {
                             focus_controls(&region, Some(button), key);
                         }
-                        let Some(input) = control_key(key, kind == "keydown") else {
+                        let pressed = kind == "keydown";
+                        let sample = pressed
+                            .then(|| slider_key(NodeId(id), button, key))
+                            .flatten();
+                        let Some(input) = sample.or_else(|| control_key(key, pressed)) else {
                             return;
                         };
                         input

@@ -1,10 +1,10 @@
 use std::error::Error;
 
 use noon::{
-    ManimGeometryOptions, Mobject, MobjectFamily, Scene, SceneEditError, SceneEditReceipt,
-    SceneExecution, SceneFileError,
+    DeclaredAnimation, ManimGeometryOptions, Mobject, MobjectFamily, PlanarAnimation, Scene,
+    SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError,
 };
-use noon_core::{Color, SemanticNodeId, Vec2};
+use noon_core::{Color, SemanticNodeId, TrackTiming, Vec2};
 
 const STROKE: Color = Color::from_hex(0xA9BAFF);
 const FILL_OPACITY: f64 = 0.38;
@@ -16,6 +16,8 @@ pub enum EditKind {
     Move,
     Fill,
     Delete,
+    Animate,
+    EditAnimation,
 }
 
 impl EditKind {
@@ -25,6 +27,8 @@ impl EditKind {
             Self::Move => "move object",
             Self::Fill => "change fill",
             Self::Delete => "delete object",
+            Self::Animate => "add animation",
+            Self::EditAnimation => "edit animation",
         }
     }
 
@@ -182,6 +186,33 @@ impl Document {
         Ok(self.record_edit(EditKind::Delete, receipt))
     }
 
+    pub fn add_animation(
+        &mut self,
+        object: &Mobject,
+        action: PlanarAnimation,
+        timing: TrackTiming,
+    ) -> Result<(), SceneEditError> {
+        let (_, receipt) = self
+            .execution
+            .scene_mut()
+            .add_planar_track(object, action, timing)?;
+        self.record_edit(EditKind::Animate, Some(receipt));
+        Ok(())
+    }
+
+    pub fn edit_animation(
+        &mut self,
+        animation: &DeclaredAnimation,
+        timing: TrackTiming,
+        endpoint: Option<(f64, f64)>,
+    ) -> Result<bool, SceneEditError> {
+        let receipt = self
+            .execution
+            .scene_mut()
+            .edit_planar_track(animation, timing, endpoint)?;
+        Ok(self.record_edit(EditKind::EditAnimation, receipt))
+    }
+
     pub fn record_edit(&mut self, kind: EditKind, receipt: Option<SceneEditReceipt>) -> bool {
         let Some(receipt) = receipt else {
             return false;
@@ -251,6 +282,92 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn animation_preview_and_layout_preserve_the_committed_project_and_history() {
+        use noon_core::RateFunction;
+
+        let mut document = Document::new().unwrap();
+        let object = document
+            .add_rectangle(
+                Vec2::new(-0.5, -0.5),
+                Vec2::new(0.5, 0.5),
+                Color::TEAL,
+                false,
+            )
+            .unwrap()
+            .unwrap();
+        let timing = TrackTiming::new(0.0, 1.0, RateFunction::Linear);
+        document
+            .add_animation(
+                &object,
+                PlanarAnimation::Move {
+                    from: (0.0, 0.0),
+                    to: (3.0, 0.0),
+                },
+                timing,
+            )
+            .unwrap();
+        let tracks = document.execution.scene().planar_tracks(&object).unwrap();
+        assert!(document
+            .edit_animation(&tracks[0], timing, Some((2.0, 0.0)))
+            .unwrap());
+        let stored = document.project_bytes().unwrap();
+        document.mark_saved();
+        let checkpoint = document.recovery_checkpoint();
+
+        assert_eq!(
+            document.execution.begin_drawing_preview().unwrap(),
+            Some(1.0)
+        );
+        for (time, expected) in [(1.0, 2.0), (0.0, 0.0), (0.5, 1.0)] {
+            document.execution.seek_authoring_preview(time).unwrap();
+            assert_eq!(
+                document
+                    .execution
+                    .scene()
+                    .effective(&object)
+                    .unwrap()
+                    .transform
+                    .translation
+                    .x,
+                expected
+            );
+        }
+        document.execution.show_authoring_layout().unwrap();
+        assert_eq!(
+            document
+                .execution
+                .scene()
+                .effective(&object)
+                .unwrap()
+                .transform
+                .translation
+                .x,
+            0.0
+        );
+        assert_eq!(document.project_bytes().unwrap(), stored);
+        assert_eq!(document.recovery_checkpoint(), checkpoint);
+        assert_eq!(
+            document.step_history(HistoryDirection::Undo).unwrap(),
+            Some(EditKind::EditAnimation)
+        );
+        assert_eq!(tracks[0].planar_track().unwrap().1.unwrap().x, 3.0);
+        assert_eq!(
+            document.step_history(HistoryDirection::Undo).unwrap(),
+            Some(EditKind::Animate)
+        );
+        assert!(document
+            .execution
+            .scene()
+            .planar_tracks(&object)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            document.step_history(HistoryDirection::Redo).unwrap(),
+            Some(EditKind::Animate)
+        );
+    }
 
     #[test]
     fn project_reopens_hierarchy_at_a_clean_savepoint() {
