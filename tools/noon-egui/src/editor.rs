@@ -24,7 +24,7 @@ use stroke::StrokeSamples;
 
 use crate::{
     canvas::Canvas,
-    document::{Document, HistoryDirection, Shape},
+    document::{Document, HistoryDirection, Shape, DEFAULT_INK},
     files::{
         export_frame, pick_project, save_project, ProjectFile, ProjectPicker, SaveDestination,
     },
@@ -55,9 +55,10 @@ const NUDGE_DIRECTIONS: [(Key, Vec2); 4] = [
     (Key::ArrowDown, Vec2::new(0.0, -1.0)),
     (Key::ArrowUp, Vec2::new(0.0, 1.0)),
 ];
-const TWO_ROW_TOOLBAR_WIDTH: f32 = 488.0;
+const TWO_ROW_TOOLBAR_WIDTH: f32 = 538.0;
 const COMPACT_PANEL_TOP: f32 = 142.0;
-const DEFAULT_INK: Color = Color::from_hex(0x7D7497);
+const LINE_TOOL: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::NONE, Key::L);
 
 const PALETTE: [(&str, Color); 4] = [
     ("Iris", Color::from_hex(0x738DFF)),
@@ -617,7 +618,11 @@ impl Editor {
         if plain(Key::Delete) || plain(Key::Backspace) {
             self.delete_selection();
         }
-        for (tool, _, key, _) in Tool::BUTTONS {
+        for (tool, key) in Tool::BUTTONS
+            .into_iter()
+            .map(|(tool, _, key, _)| (tool, key))
+            .chain([(Tool::Draw(Shape::Line), LINE_TOOL.logical_key)])
+        {
             if plain(key) {
                 self.change_tool(tool);
                 if matches!(tool, Tool::Draw(_) | Tool::Text) {
@@ -634,8 +639,9 @@ impl Editor {
                 match self.tool {
                     Tool::Draw(shape) => {
                         let half = match shape {
-                            Shape::Rectangle => Vec2::new(1.0, 0.6),
                             Shape::Circle => Vec2::new(0.7, 0.7),
+                            Shape::Line => Vec2::new(1.0, 0.0),
+                            _ => Vec2::new(1.0, 0.6),
                         };
                         self.place_shape(shape, center - half, center + half);
                     }
@@ -651,6 +657,7 @@ impl Editor {
         let width = ctx.content_rect().width();
         let preview = self.preview_open();
         let separate_workspace = !preview && width < TWO_ROW_TOOLBAR_WIDTH;
+        let narrow = !preview && width < 350.0;
         egui::Area::new(egui::Id::unique("tools"))
             .anchor(Align2::CENTER_TOP, egui::vec2(0.0, 14.0))
             .order(egui::Order::Foreground)
@@ -659,7 +666,11 @@ impl Editor {
                     .inner_margin(egui::Margin::same(6))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            if width < 450.0 {
+                            if narrow {
+                                let spacing = ui.spacing_mut();
+                                spacing.item_spacing.x = 1.0;
+                                spacing.button_padding.x = 4.0;
+                            } else if width < 450.0 {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                             }
                             for (tool, label, key, glyph) in Tool::BUTTONS {
@@ -685,6 +696,9 @@ impl Editor {
                                 );
                                 if control.clicked() {
                                     self.change_tool(tool);
+                                }
+                                if tool == Tool::Draw(Shape::Circle) {
+                                    self.shape_menu(ui, narrow);
                                 }
                             }
                             if !separate_workspace {
@@ -741,6 +755,38 @@ impl Editor {
                     });
                 });
         }
+    }
+
+    fn shape_menu(&mut self, ui: &mut egui::Ui, narrow: bool) {
+        let selected = Shape::MORE
+            .iter()
+            .any(|&(shape, _)| self.tool == Tool::Draw(shape));
+        let button = theme::icon(theme::DOWN)
+            .min_size(egui::vec2(if narrow { 34.0 } else { 44.0 }, 44.0))
+            .selected(selected)
+            .frame_when_inactive(selected);
+        let (menu, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+            for (shape, label) in Shape::MORE {
+                let active = self.tool == Tool::Draw(shape);
+                let button = Button::selectable(active, label).min_size(egui::vec2(112.0, 32.0));
+                let response = if shape == Shape::Line {
+                    theme::describe_shortcut(
+                        ui.add(button.shortcut_text(LINE_TOOL.logical_key.name())),
+                        label,
+                        Some(active),
+                        LINE_TOOL,
+                    )
+                } else {
+                    theme::describe(ui.add(button), label, Some(active))
+                };
+                if response.clicked() {
+                    self.change_tool(Tool::Draw(shape));
+                    ui.close();
+                    ui.memory_mut(|memory| memory.request_focus(Self::canvas_id()));
+                }
+            }
+        });
+        theme::describe(menu, "More shapes", Some(selected));
     }
 
     fn workspace_controls(&mut self, ui: &mut egui::Ui) {
@@ -1052,6 +1098,12 @@ impl Editor {
     }
 
     fn properties(&mut self, ui: &mut egui::Ui) {
+        let show_fill = self
+            .selected
+            .as_ref()
+            .map_or(self.tool != Tool::Draw(Shape::Line), |object| {
+                object_kind(object) != "Line"
+            });
         let fill = self
             .selected
             .as_ref()
@@ -1063,35 +1115,39 @@ impl Editor {
             });
         let current = fill.and_then(|fill| PALETTE.iter().position(|(_, color)| *color == fill));
         let mut chosen = None;
-        let label = ui.label(self.selected.as_ref().map_or_else(
-            || "New shape fill".to_owned(),
-            |object| format!("{} fill", object_kind(object)),
-        ));
+        let label = show_fill.then(|| {
+            ui.label(self.selected.as_ref().map_or_else(
+                || "New shape fill".to_owned(),
+                |object| format!("{} fill", object_kind(object)),
+            ))
+        });
         ui.horizontal(|ui| {
-            let name = current.map_or("Custom", |index| PALETTE[index].0);
-            let combo = egui::ComboBox::from_id_salt("shape-fill").width(116.0);
-            let combo = if let Some(fill) = fill {
-                combo.selected_text((fill_swatch(fill), name))
-            } else {
-                combo.selected_text(name)
-            };
-            combo
-                .show_ui(ui, |ui| {
-                    for (index, (name, color)) in PALETTE.iter().enumerate() {
-                        if ui
-                            .add(Button::selectable(
-                                current == Some(index),
-                                (fill_swatch(*color), *name),
-                            ))
-                            .clicked()
-                        {
-                            chosen = Some(index);
-                            ui.close();
+            if let Some(label) = label {
+                let name = current.map_or("Custom", |index| PALETTE[index].0);
+                let combo = egui::ComboBox::from_id_salt("shape-fill").width(116.0);
+                let combo = if let Some(fill) = fill {
+                    combo.selected_text((fill_swatch(fill), name))
+                } else {
+                    combo.selected_text(name)
+                };
+                combo
+                    .show_ui(ui, |ui| {
+                        for (index, (name, color)) in PALETTE.iter().enumerate() {
+                            if ui
+                                .add(Button::selectable(
+                                    current == Some(index),
+                                    (fill_swatch(*color), *name),
+                                ))
+                                .clicked()
+                            {
+                                chosen = Some(index);
+                                ui.close();
+                            }
                         }
-                    }
-                })
-                .response
-                .labelled_by(label.id);
+                    })
+                    .response
+                    .labelled_by(label.id);
+            }
             let deletable = self
                 .selected
                 .as_ref()
@@ -1417,7 +1473,7 @@ impl Editor {
         ui.ctx().accesskit_node_builder(response.id, |node| {
             node.set_role(egui::Role::Group);
             node.set_label("Drawing canvas");
-            node.set_description("Press R, C, or T to choose a tool, then Enter to place it.");
+            node.set_description("Press R, C, L, or T to choose a tool, then Enter to place it.");
         });
         let scale = ui.ctx().pixels_per_point();
         if self.canvas.surface_changed(rect, scale) {
@@ -1491,18 +1547,32 @@ impl Editor {
         } else if let Some(Gesture::Draw { shape, start, end }) = self.gesture {
             let center = (start + end) * 0.5;
             let half = shape.half_extents(start, end);
+            let project = |point| self.canvas.project(rect, point);
+            let stroke = ui.visuals().selection.stroke;
             match shape {
                 Shape::Rectangle => self.outline(ui, rect, start, end),
-                Shape::Circle => {
-                    if let (Some(center), Some(edge)) = (
-                        self.canvas.project(rect, center),
-                        self.canvas.project(rect, center + Vec2::new(half.x, 0.0)),
-                    ) {
-                        ui.painter().circle_stroke(
-                            center,
-                            center.distance(edge),
-                            ui.visuals().selection.stroke,
-                        );
+                Shape::Line => {
+                    if let (Some(start), Some(end)) = (project(start), project(end)) {
+                        ui.painter().line_segment([start, end], stroke);
+                    }
+                }
+                Shape::Circle | Shape::Ellipse => {
+                    if let (Some(origin), Some(edge)) = (project(center), project(center + half)) {
+                        let radius = edge - origin;
+                        ui.painter().add(egui::Shape::ellipse_stroke(
+                            origin,
+                            egui::vec2(radius.x.abs(), radius.y.abs()),
+                            stroke,
+                        ));
+                    }
+                }
+                Shape::Triangle | Shape::Diamond => {
+                    let points: Option<Vec<_>> = shape
+                        .polygon_vertices(half)
+                        .map(|point| project(center + point))
+                        .collect();
+                    if let Some(points) = points {
+                        ui.painter().add(egui::Shape::closed_line(points, stroke));
                     }
                 }
             }
@@ -1519,6 +1589,8 @@ impl Editor {
             Tool::Draw(Shape::Circle) => {
                 Some("Drag diagonally to draw a circle\nPress Enter to place")
             }
+            Tool::Draw(Shape::Line) => Some("Drag to draw a line\nPress Enter to place"),
+            Tool::Draw(_) => Some("Drag to draw the shape\nPress Enter to place"),
             Tool::Freehand => Some("Drag to draw a stroke"),
             Tool::Text if self.label.is_none() => Some("Click or press Enter to place a label"),
             _ => None,

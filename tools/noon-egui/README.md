@@ -42,7 +42,7 @@ Return to Layout, select the purple point at the lower end of the line, then ope
 
 ## Draw and inspect
 
-- **R** draws a rectangle. **C** draws a circle. Drag diagonally on the canvas to set the size. To draw with a keyboard, focus the canvas and press **R**, **C**, or **T**, then **Enter** to place a shape or start a label at the center of the view. Use the arrow keys to move the selected object after placement. **V** selects and moves shapes. **H**, middle drag, or Space+drag pans the view. Scroll or pinch over the canvas to zoom. **Fit frame** returns to the authored output frame.
+- **R** draws a rectangle, **C** draws a circle, and **L** draws a line. Open **More shapes** beside Circle for ellipse, triangle, and diamond. Drag on the canvas to size a shape or press **Enter** with the drawing tool active to place it at the center. Use the arrow keys to move the selected object. **V** selects and moves shapes. **H**, middle drag, or Space+drag pans the view. Scroll or pinch over the canvas to zoom. **Fit frame** returns to the authored output frame.
 - **Escape** cancels the active gesture. **Delete** removes the selected object. Use the undo and redo icons, **Ctrl+Z** and **Ctrl+Shift+Z** on Windows/Linux, or **⌘Z** and **⌘⇧Z** on macOS to reverse drawing edits.
 - Select a top-level shape and use the copy icon or **Shift+D** to duplicate it at the same position. Drag the copy or tap the arrow keys to place it. Each nudge moves the selection by 0.1 scene units.
 - To group adjacent objects in scene order, select the first object and use **Select objects to group**. Click or tap the other objects on the canvas and confirm with the group icon. **Escape** cancels the selection.
@@ -61,7 +61,7 @@ Return to Layout, select the purple point at the lower end of the line, then ope
 
 Generated Python supports actions that start together and actions that play one after the other. The `.noon` drawing preserves the shared engine's supported preview tracks, including staggered overlaps.
 
-The editor draws rectangles, circles, labels, and freehand paths, and authors Reveal and Move actions. The shared Rust engine handles picking, edits, preview, rendering, and Python generation. Edit the drawing on the canvas or copy the generated code into a Python scene of your own.
+The shared Rust engine handles picking, edits, preview, rendering, and Python generation. Edit the drawing on the canvas or copy the generated code into a Python scene of your own.
 
 The toolbar uses a local subset of [Google Material Symbols Rounded](https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/variablefont) under the [Apache 2.0 license](assets/material-symbols-LICENSE.txt). Each drawing tool shows its shortcut. Hover for the control name. Use **Tab** or **Shift+Tab** to move among controls, and **Enter** or **Space** to activate the focused one. **Escape** closes the View menu.
 

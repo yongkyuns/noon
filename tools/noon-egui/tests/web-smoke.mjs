@@ -157,9 +157,9 @@ async function touchSmoke() {
 async function panelSmoke() {
   const clip = { x: 300, y: 240, width: 360, height: 220 };
   const panel = { x: 860, y: 70, width: 225, height: 185 };
-  const menu = { x: 620, y: 75, width: 110, height: 160 };
+  const menu = { x: 645, y: 75, width: 110, height: 160 };
   const page = await openSketch({ width: 1100, height: 720 });
-  const view = { x: 656, y: 44 };
+  const view = { x: 681, y: 44 };
   const original = (image) => pixel(image, 118, 75);
   const destination = (image) => pixel(image, 292, 92);
   const toggleView = async (closed, label, y) => {
@@ -245,14 +245,14 @@ async function accessibilitySmoke() {
   try {
     await control("Rectangle").waitFor({ state: "attached" });
     const { nodes } = await input.send("Accessibility.getFullAXTree");
-    for (const name of ["Select", "Rectangle", "Circle", "Freehand", "Text", "Pan view", "View", "Drawing files", "Preview drawing", "Fit frame"]) {
+    for (const name of ["Select", "Rectangle", "Circle", "More shapes", "Freehand", "Text", "Pan view", "View", "Drawing files", "Preview drawing", "Fit frame"]) {
       assert.ok(nodes.some((node) => !node.ignored && node.role?.value === "button" && node.name?.value === name),
         `${name} is missing from Chromium's accessibility tree`);
     }
     assert.equal(await control("Rectangle").getAttribute("aria-keyshortcuts"), "R");
     assert.equal(await control("Rectangle").getAttribute("aria-pressed"), "true");
     await page.locator("#sketch").focus();
-    for (const name of ["Select", "Rectangle", "Circle", "Freehand", "Text", "Pan view"]) {
+    for (const name of ["Select", "Rectangle", "Circle", "More shapes", "Freehand", "Text", "Pan view"]) {
       await page.keyboard.press("Tab");
       assert.equal(await page.locator(":focus").textContent(), name, "Tab did not follow the canvas controls");
     }
@@ -1340,6 +1340,52 @@ async function keyboardMoveSmoke() {
   }
 }
 
+async function shapePaletteSmoke() {
+  const page = await openSketch({ width: 320, height: 750 }, { colorScheme: "dark" });
+  const canvas = page.locator("#sketch");
+  const control = name => canvas.getByText(name, { exact: true });
+  const activate = async name => {
+    await control(name).and(page.locator(":enabled")).focus();
+    await page.keyboard.press("Enter");
+  };
+  try {
+    const shapes = ["Line", "Ellipse", "Triangle", "Diamond"];
+    for (const shape of shapes.slice(1)) {
+      await activate("More shapes");
+      assert.equal(await control("Line").getAttribute("aria-keyshortcuts"), "L");
+      for (const entry of shapes) {
+        await page.keyboard.press("Tab");
+        assert.equal(await page.locator(":focus").textContent(), entry);
+        if (entry === shape) break;
+      }
+      await page.keyboard.press("Enter");
+      await control(shape).waitFor({ state: "detached" });
+      await canvas.and(page.locator(":focus")).waitFor({ state: "attached" });
+      await page.keyboard.press("Enter");
+      await control(`Undo draw ${shape.toLowerCase()}`).waitFor({ state: "attached" });
+    }
+    await page.keyboard.press("l");
+    await page.keyboard.press("Enter");
+    await control("Undo draw line").waitFor({ state: "attached" });
+
+    const command = process.platform === "darwin" ? "Meta" : "Control";
+    await canvas.focus();
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 5000 }),
+      page.keyboard.press(`${command}+s`),
+    ]);
+    const { objects } = JSON.parse(await readFile(await file.path(), "utf8"));
+    assert.deepEqual(objects.map(({ content }) => content.shape), ["circle", "path", "path", "line"]);
+    assert.deepEqual(objects.slice(0, 3).map(({ name }) => name), ["Ellipse", "Triangle", "Diamond"]);
+    assert.equal(objects[0].transform.scale.x, 1);
+    assert.ok(Math.abs(objects[0].transform.scale.y - 0.6) < 1e-6);
+    assert.deepEqual(objects[3].content.start, { x: -1, y: 0 });
+    assert.deepEqual(objects[3].content.end, { x: 1, y: 0 });
+  } finally {
+    await page.close();
+  }
+}
+
 async function signalHandoffSmoke() {
   const page = await openSketch({ width: 1100, height: 720 });
   const clip = { x: 125, y: 245, width: 850, height: 315 };
@@ -1613,6 +1659,7 @@ try {
   if (!useWebKit) await labelsSmoke();
   await keyboardPlacementSmoke();
   await keyboardMoveSmoke();
+  await shapePaletteSmoke();
   await signalHandoffSmoke();
   if (equations) {
     await equationSmoke();
