@@ -11,12 +11,13 @@ const webRoot = fileURLToPath(new URL("../web", import.meta.url));
 const server = await serveRepository(webRoot, 0);
 let browser;
 
-async function openSketch(viewport, { hasTouch = false } = {}) {
+async function openSketch(viewport, { hasTouch = false, acceptDownloads = true } = {}) {
   const page = await browser.newPage({
     viewport,
     deviceScaleFactor: 2,
     colorScheme: "light",
     hasTouch,
+    acceptDownloads,
   });
   page.on("pageerror", (error) => browserErrors.push(error.message));
   await page.goto(`${server.baseUrl}/index.html`);
@@ -101,9 +102,9 @@ async function touchSmoke() {
 async function panelSmoke() {
   const clip = { x: 300, y: 240, width: 360, height: 220 };
   const panel = { x: 860, y: 70, width: 225, height: 185 };
-  const menu = { x: 640, y: 75, width: 95, height: 160 };
+  const menu = { x: 612, y: 75, width: 95, height: 160 };
   const page = await openSketch({ width: 1100, height: 720 });
-  const view = { x: 655, y: 44 };
+  const view = { x: 627, y: 44 };
   const original = (image) => pixel(image, 118, 75);
   const destination = (image) => pixel(image, 292, 92);
   const toggleView = async (y) => {
@@ -177,7 +178,7 @@ async function accessibilitySmoke() {
   try {
     await control("Rectangle").waitFor({ state: "attached" });
     const { nodes } = await input.send("Accessibility.getFullAXTree");
-    for (const name of ["Select", "Rectangle", "Pan view", "View", "Fit frame"]) {
+    for (const name of ["Select", "Rectangle", "Pan view", "View", "Drawing files", "Fit frame"]) {
       assert.ok(nodes.some((node) => !node.ignored && node.role?.value === "button" && node.name?.value === name),
         `${name} is missing from Chromium's accessibility tree`);
     }
@@ -227,23 +228,67 @@ async function accessibilitySmoke() {
     await expectFrame(page, clip, (frame) => destination(frame) === mint, "move preview did not reach the destination");
     await control("Undo change fill").waitFor({ state: "attached" });
     await page.mouse.up();
-    await control("Undo move rectangle").waitFor({ state: "attached" });
+    await control("Undo move object").waitFor({ state: "attached" });
 
     const command = process.platform === "darwin" ? "Meta" : "Control";
-    assert.equal(await control("Undo move rectangle").getAttribute("aria-keyshortcuts"), `${command}+Z`);
+    assert.equal(await control("Undo move object").getAttribute("aria-keyshortcuts"), `${command}+Z`);
     await page.keyboard.press(`${command}+z`);
-    await control("Redo move rectangle").waitFor({ state: "attached", timeout: 5_000 });
+    await control("Redo move object").waitFor({ state: "attached", timeout: 5_000 });
     await expectFrame(page, clip, (frame) => frame.data.equals(beforeMove.data), "one undo did not reverse the whole drag");
-    await control("Redo move rectangle").focus();
-    assert.equal(await page.locator(":focus").textContent(), "Redo move rectangle");
+    await control("Redo move object").focus();
+    assert.equal(await page.locator(":focus").textContent(), "Redo move object");
     await page.keyboard.press(`${command}+Shift+z`);
     await expectFrame(page, clip, (frame) => destination(frame) === mint, "redo did not restore the moved rectangle");
 
     await page.keyboard.press("Delete");
-    await control("Undo delete rectangle").waitFor({ state: "attached" });
+    await control("Undo delete object").waitFor({ state: "attached" });
     await expectFrame(page, clip, (frame) => destination(frame) !== mint, "the deleted rectangle still appears");
     await page.keyboard.press(`${command}+z`);
     await expectFrame(page, clip, (frame) => destination(frame) === mint, "undo did not restore the deleted rectangle");
+
+    await activate("Drawing files");
+    const projectDownload = page.waitForEvent("download", { timeout: 5_000 });
+    await activate("Download drawing");
+    const project = await projectDownload;
+    assert.equal(project.suggestedFilename(), "drawing.noon");
+    const bytes = await readFile(await project.path());
+    await control("Download drawing").waitFor({ state: "detached" });
+    await activate("Undo move object");
+    const atOriginal = (frame) => original(frame) === mint && destination(frame) !== mint;
+    await expectFrame(page, clip, atOriginal, "undo after saving did not change the drawing");
+
+    const chooseProject = async () => {
+      await activate("Drawing files");
+      const fileChooser = page.waitForEvent("filechooser", { timeout: 5_000 });
+      await activate("Open drawing…");
+      return fileChooser;
+    };
+    const openProject = async (buffer) => {
+      await (await chooseProject()).setFiles({ name: "restored.noon", mimeType: "application/json", buffer });
+      await page.locator('input[type="file"]').waitFor({ state: "detached" });
+    };
+    await (await chooseProject()).element().dispatchEvent("cancel");
+    await page.locator('input[type="file"]').waitFor({ state: "detached" });
+    await openProject(Buffer.from('{"version":99}'));
+    assert.equal(await control("Discard changes and open").count(), 0);
+    await expectFrame(page, clip, atOriginal, "an unsupported file replaced the active drawing");
+
+    await openProject(bytes);
+    await activate("Keep editing");
+    await control("Discard changes and open").waitFor({ state: "detached" });
+    await expectFrame(page, clip, atOriginal, "cancelling replacement discarded the unsaved edit");
+
+    await openProject(bytes);
+    await activate("Discard changes and open");
+    await expectFrame(page, clip, (frame) => destination(frame) === mint && original(frame) !== mint,
+      "opening the drawing did not repaint the saved scene");
+    await control("Undo move object").waitFor({ state: "detached" });
+    await page.mouse.move(588, 345);
+    await page.mouse.down();
+    await page.mouse.move(460, 320, { steps: 4 });
+    await expectFrame(page, clip, atOriginal, "the re-opened object could not be moved");
+    await page.mouse.up();
+    await control("Undo move object").waitFor({ state: "attached" });
 
     await activate("View");
     await control("Source").waitFor({ state: "attached" });
@@ -278,6 +323,69 @@ async function accessibilitySmoke() {
   }
 }
 
+async function recoverySmoke() {
+  const page = await openSketch({ width: 1100, height: 720 }, { acceptDownloads: false });
+  const clip = { x: 300, y: 240, width: 360, height: 220 };
+  const original = (frame) => pixel(frame, 118, 75);
+  const destination = (frame) => pixel(frame, 292, 92);
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).focus();
+    await page.keyboard.press("Enter");
+  };
+  const recoveryKey = "noon-sketch-recovery";
+  const backup = () => page.evaluate((key) => sessionStorage.getItem(key), recoveryKey);
+  try {
+    const empty = await capture(page, clip);
+    const blank = original(empty);
+    await page.mouse.move(360, 280);
+    await page.mouse.down();
+    await page.mouse.move(535, 388, { steps: 4 });
+    await expectFrame(page, clip, frame => !frame.data.equals(empty.data), "the drawing preview did not paint");
+    await page.mouse.up();
+    const drawing = await expectFrame(page, clip, frame => original(frame) !== blank, "the drawing was never committed");
+    const fill = original(drawing);
+    await page.waitForFunction((key) => sessionStorage.getItem(key), recoveryKey);
+    const committedBackup = await backup();
+
+    await page.mouse.move(440, 330);
+    await page.mouse.down();
+    await page.mouse.move(568, 355, { steps: 4 });
+    await expectFrame(page, clip, frame => destination(frame) === fill, "move did not preview");
+    await page.waitForTimeout(900);
+    assert.equal(await backup(), committedBackup, "an uncommitted preview changed the recovery copy");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+
+    await page.reload();
+    await control("Restore drawing").waitFor({ state: "attached" });
+    await activate("Restore drawing");
+    await expectFrame(page, clip, frame => original(frame) === fill && destination(frame) === blank,
+      "recovery did not reopen the last committed drawing");
+    await activate("Drawing files");
+    const download = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const file = await download;
+    assert.equal(file.suggestedFilename(), "recovered.noon");
+    assert.ok(await file.failure(), "the test must deny the browser download");
+    await control("Download drawing").waitFor({ state: "detached" });
+    assert.equal(await backup(), committedBackup, "a denied download removed the recovery copy");
+
+    await page.mouse.move(440, 330);
+    await page.mouse.down();
+    await page.mouse.move(568, 355, { steps: 4 });
+    await page.mouse.up();
+    await control("Undo move object").waitFor({ state: "attached" });
+    await page.reload();
+    await control("Restore drawing").waitFor({ state: "attached" });
+    await activate("Restore drawing");
+    await expectFrame(page, clip, frame => original(frame) === blank && destination(frame) === fill,
+      "reloading after a committed move recovered an older drawing");
+  } finally {
+    await page.close();
+  }
+}
+
 try {
   browser = await chromium.launch({
     args: [...browserArgs("webgpu"), "--force-device-scale-factor=2"],
@@ -285,8 +393,9 @@ try {
   await touchSmoke();
   await panelSmoke();
   await accessibilitySmoke();
+  await recoverySmoke();
   assert.deepEqual(browserErrors, []);
-  console.log("Noon Sketch WebGPU touch, Space-drag, floating-panel, resize, accessibility, and history checks passed.");
+  console.log("Noon Sketch WebGPU touch, navigation, accessibility, history, project round-trip, and recovery checks passed.");
 } finally {
   await browser?.close();
   await server.close();

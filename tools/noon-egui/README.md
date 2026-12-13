@@ -28,6 +28,8 @@ Open [Noon Sketch](http://127.0.0.1:8080) in a WebGPU browser.
 - **View** opens the scene list, properties, or source. **Focus canvas** hides the panels and restores the same arrangement when unchecked.
 - **Properties** offers fill colors and chooses straight or hand-drawn outlines for new rectangles.
 - **Source** generates ordinary Noon Python from the committed scene for copy, native save, or browser download.
+- The folder icon opens a `.noon` drawing or saves your current work. Use **Download drawing** in the browser. Sketch keeps the tab’s recovery copy because the browser can still cancel a download. Sketch asks before replacing a drawing with unsaved edits.
+- After a short pause, Sketch keeps a recovery copy of unsaved edits. Reopen the desktop app or reload the same browser tab to restore it. To keep a separate file, use the folder menu.
 
 The editor currently draws static rectangles. The shared Rust engine handles picking, edits, rendering, and Python generation. Edit the drawing on the canvas or copy the generated code into a Python scene of your own.
 
@@ -35,7 +37,7 @@ The toolbar uses a local subset of [Google Material Symbols Rounded](https://git
 
 ## Check browser interactions
 
-After building the browser package, run the WebGPU smoke test from the repository root. It exercises touch cancellation, canvas navigation, floating panels, resize, and the browser accessibility tree through the real editor.
+After building the browser package, run the WebGPU smoke test from the repository root. It exercises touch cancellation, canvas navigation, floating panels, resize, keyboard access, and saving and reopening a drawing through the real editor.
 
 ```sh
 npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1 pngjs@7.0.0

@@ -2,7 +2,7 @@ use std::error::Error;
 
 use noon::{
     ManimGeometryOptions, Mobject, MobjectFamily, Scene, SceneEditError, SceneEditReceipt,
-    SceneExecution,
+    SceneExecution, SceneFileError,
 };
 use noon_core::{Color, SemanticNodeId, Vec2};
 
@@ -22,9 +22,9 @@ impl EditKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Create => "draw rectangle",
-            Self::Move => "move rectangle",
+            Self::Move => "move object",
             Self::Fill => "change fill",
-            Self::Delete => "delete rectangle",
+            Self::Delete => "delete object",
         }
     }
 
@@ -48,17 +48,51 @@ pub struct Document {
     pub execution: SceneExecution,
     history: Vec<HistoryEntry>,
     history_position: usize,
+    saved_position: Option<usize>,
+    edit_sequence: u64,
 }
 
 impl Document {
     pub fn new() -> Result<Self, Box<dyn Error + Send + Sync>> {
-        Ok(Self {
-            execution: Scene::new()
-                .into_execution()
-                .map_err(|error| error.to_string())?,
+        let execution = Scene::new()
+            .into_execution()
+            .map_err(|error| error.to_string())?;
+        Ok(Self::from_execution(execution))
+    }
+
+    fn from_execution(execution: SceneExecution) -> Self {
+        Self {
+            execution,
             history: Vec::new(),
             history_position: 0,
-        })
+            saved_position: Some(0),
+            edit_sequence: 0,
+        }
+    }
+
+    pub fn open_project(bytes: &[u8]) -> Result<Self, SceneFileError> {
+        Scene::decode_authoring_file(bytes).map(Self::from_execution)
+    }
+
+    pub fn project_bytes(&self) -> Result<Vec<u8>, SceneFileError> {
+        self.execution.scene().encode_authoring_file()
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.saved_position != Some(self.history_position)
+    }
+
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    pub fn mark_saved(&mut self) {
+        self.saved_position = Some(self.history_position);
+    }
+
+    pub fn mark_recovered(&mut self) {
+        self.saved_position = None;
+    }
+
+    pub fn recovery_checkpoint(&self) -> (u64, bool) {
+        (self.edit_sequence, self.is_dirty())
     }
 
     pub fn add_rectangle(
@@ -100,26 +134,35 @@ impl Document {
         Ok(Some(rectangle))
     }
 
-    pub fn rectangles(&self) -> Result<Vec<Mobject>, noon::AuthoringError> {
+    pub fn root_objects(&self) -> Result<Vec<Mobject>, noon::AuthoringError> {
         let scene = self.execution.scene();
-        scene
-            .root_member_ids()?
+        let mut roots = scene.root_member_ids()?;
+        let store = scene.integration_store();
+        {
+            let arena = store.borrow();
+            roots.retain(|&id| {
+                arena
+                    .node(id)
+                    .is_some_and(|node| node.semantic_object_state().is_some())
+            });
+        }
+        roots
             .into_iter()
-            .map(|id| Mobject::from_node(scene.integration_store().clone(), id))
+            .map(|id| Mobject::from_node(store.clone(), id))
             .collect()
     }
 
-    pub fn rectangle(&self, id: SemanticNodeId) -> Option<Mobject> {
+    pub fn root_object(&self, id: SemanticNodeId) -> Option<Mobject> {
         let scene = self.execution.scene();
         let object = Mobject::from_node(scene.integration_store().clone(), id).ok()?;
         scene.contains_direct(&object).ok()?.then_some(object)
     }
 
     pub fn refresh_drag_targets(&mut self) -> Result<(), Box<dyn Error>> {
-        let rectangles = self.rectangles()?;
+        let objects = self.root_objects()?;
         self.execution
             .live()
-            .set_translation_drag_targets(&rectangles)?;
+            .set_translation_drag_targets(&objects)?;
         Ok(())
     }
 
@@ -143,6 +186,12 @@ impl Document {
         let Some(receipt) = receipt else {
             return false;
         };
+        if self
+            .saved_position
+            .is_some_and(|saved| saved > self.history_position)
+        {
+            self.saved_position = None;
+        }
         let scene = self.execution.scene_mut();
         // Retire newer dependents first. Ownership checks keep shared members alive.
         for discarded in self.history.drain(self.history_position..).rev() {
@@ -159,6 +208,7 @@ impl Document {
         }
         self.history.push(HistoryEntry { kind, receipt });
         self.history_position = self.history.len();
+        self.edit_sequence += 1;
         true
     }
 
@@ -194,12 +244,57 @@ impl Document {
             HistoryDirection::Undo => index,
             HistoryDirection::Redo => index + 1,
         };
+        self.edit_sequence += 1;
         Ok(Some(entry.kind))
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_reopens_hierarchy_at_a_clean_savepoint() {
+        let mut document = Document::new().unwrap();
+        let card = document
+            .add_rectangle(Vec2::ZERO, Vec2::new(2.0, 1.0), Color::BLUE, true)
+            .unwrap()
+            .unwrap();
+        let scene = document.execution.scene_mut();
+        let child = scene
+            .geometry(ManimGeometryOptions::circle(0.5).unwrap())
+            .unwrap();
+        let group = scene.family(&[(&child).into()]).unwrap();
+        scene.place_root_member((&group).into(), None).unwrap();
+        scene.rename((&group).into(), Some("Legend")).unwrap();
+
+        assert!(document.is_dirty());
+        let project = document.project_bytes().unwrap();
+        document.mark_saved();
+        assert!(!document.is_dirty());
+        document.set_fill(&card, Color::TEAL).unwrap();
+        assert!(document.is_dirty());
+        document.step_history(HistoryDirection::Undo).unwrap();
+        assert!(!document.is_dirty());
+        document.step_history(HistoryDirection::Redo).unwrap();
+        document.mark_saved();
+        document.step_history(HistoryDirection::Undo).unwrap();
+        document.set_fill(&card, Color::RED).unwrap();
+        assert!(
+            document.is_dirty(),
+            "another edit at the same history position is a different savepoint"
+        );
+
+        let mut reopened = Document::open_project(&project).unwrap();
+        reopened.refresh_drag_targets().unwrap();
+        assert_eq!(reopened.project_bytes().unwrap(), project);
+        assert_eq!(reopened.root_objects().unwrap().len(), 1);
+        assert!(!reopened.has_history());
+        assert!(!reopened.is_dirty());
+        assert!(matches!(
+            Document::open_project(br#"{"version":99}"#),
+            Err(SceneFileError::Version(99))
+        ));
+    }
 
     #[test]
     fn generated_source_follows_the_canonical_rectangle() {
@@ -303,11 +398,11 @@ mod tests {
         assert!(document.set_fill(&rectangle, Color::TEAL).unwrap());
         let edited = rectangle.state().unwrap();
         assert!(document.remove(&rectangle).unwrap());
-        assert!(document.rectangles().unwrap().is_empty());
+        assert!(document.root_objects().unwrap().is_empty());
 
         assert_eq!(document.step_history(Undo).unwrap(), Some(EditKind::Delete));
         assert_eq!(
-            document.rectangles().unwrap(),
+            document.root_objects().unwrap(),
             std::slice::from_ref(&rectangle)
         );
         assert_eq!(rectangle.state().unwrap().transform, edited.transform);
@@ -333,12 +428,12 @@ mod tests {
         assert_eq!(document.step_history(Undo).unwrap(), Some(EditKind::Move));
         assert_eq!(rectangle.state().unwrap().transform, original.transform);
         assert_eq!(document.step_history(Undo).unwrap(), Some(EditKind::Create));
-        assert!(document.rectangles().unwrap().is_empty());
+        assert!(document.root_objects().unwrap().is_empty());
         assert_eq!(document.step_history(Undo).unwrap(), None);
 
         assert_eq!(document.step_history(Redo).unwrap(), Some(EditKind::Create));
         assert_eq!(
-            document.rectangles().unwrap(),
+            document.root_objects().unwrap(),
             std::slice::from_ref(&rectangle)
         );
         assert_eq!(document.step_history(Redo).unwrap(), Some(EditKind::Move));
