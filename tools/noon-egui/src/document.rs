@@ -5,8 +5,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use noon::{
-    AuthoringError, DeclaredAnimation, ManimGeometryOptions, Mobject, MobjectFamily, MobjectTarget,
-    PlanarAnimation, Scene, SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError, Text,
+    AuthoringError, ConnectionKind, ConnectionStyle, DeclaredAnimation, GraphAuthoringError,
+    ManimGeometryOptions, Mobject, MobjectFamily, MobjectTarget, PlanarAnimation, Scene,
+    SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError, Text,
 };
 #[cfg(feature = "equations")]
 use noon::{MathTypst, Typst};
@@ -169,6 +170,7 @@ pub enum EditKind {
     Create(Shape),
     DrawStroke,
     EditPath,
+    AddConnector,
     EditConnector,
     AddLabel,
     EditLabel,
@@ -195,6 +197,7 @@ impl EditKind {
             Self::Create(Shape::Diamond) => "draw diamond",
             Self::DrawStroke => "draw stroke",
             Self::EditPath => "edit path",
+            Self::AddConnector => "add attached arrow",
             Self::EditConnector => "edit connector",
             Self::AddLabel => "add label",
             Self::EditLabel => "edit label",
@@ -216,6 +219,7 @@ impl EditKind {
             self,
             Self::Create(_)
                 | Self::DrawStroke
+                | Self::AddConnector
                 | Self::AddLabel
                 | Self::Duplicate
                 | Self::Group
@@ -448,6 +452,23 @@ impl Document {
     }
 
     pub fn connection_anchors(&self, object: &Mobject) -> Option<ConnectionAnchors> {
+        self.connection_for(object.node_id())
+            .map(|(_, anchors)| anchors)
+    }
+
+    pub fn connector_line(&self, part: SemanticNodeId) -> Option<SemanticNodeId> {
+        self.connection_for(part).map(|(line, _)| line)
+    }
+
+    pub fn is_connector_line(&self, object: &Mobject) -> bool {
+        self.execution
+            .scene()
+            .integration_store()
+            .borrow()
+            .is_semantic_graph_line(object.node_id())
+    }
+
+    fn connection_for(&self, node: SemanticNodeId) -> Option<(SemanticNodeId, ConnectionAnchors)> {
         let scene = self.execution.scene();
         let store = scene.integration_store();
         let arena = store.borrow();
@@ -455,25 +476,56 @@ impl Document {
             let endpoint = Mobject::from_node(store.clone(), id).ok()?;
             Some(scene.effective(&endpoint).ok()?.transform)
         };
-        arena
-            .node(object.node_id())?
-            .parents()
+        let parents = arena.node(node)?.parents();
+        // An owned endpoint is a direct member. The shaft and tip belong to
+        // the connection's nested edge family.
+        parents
             .iter()
-            .find_map(|&id| {
+            .copied()
+            .chain(parents.iter().flat_map(|&id| {
+                arena
+                    .node(id)
+                    .into_iter()
+                    .flat_map(|node| node.parents().iter().copied())
+            }))
+            .find_map(|id| {
                 let family = MobjectFamily::from_node(store.clone(), id).ok()?;
                 let points = scene.connection_anchors(&family).ok()??;
                 let graph = arena.semantic_graph_declaration(id).ok()??;
-                let (edge, _) = graph.edges().next()?;
+                let (edge, binding) = graph.edges().next()?;
                 let poses = [
                     endpoint_pose(graph.vertex_node(edge.start)?)?,
                     endpoint_pose(graph.vertex_node(edge.end)?)?,
                 ];
-                Some(ConnectionAnchors {
-                    family,
-                    points,
-                    poses,
-                })
+                Some((
+                    binding.line(),
+                    ConnectionAnchors {
+                        family,
+                        points,
+                        poses,
+                    },
+                ))
             })
+    }
+
+    pub fn add_connector(
+        &mut self,
+        start: (&Mobject, Vec2),
+        end: (&Mobject, Vec2),
+    ) -> Result<(), GraphAuthoringError> {
+        let point = |anchor: Vec2| (f64::from(anchor.x), f64::from(anchor.y));
+        let (_, receipt) = self.execution.scene_mut().connect_mounted(
+            start.0,
+            end.0,
+            point(start.1),
+            point(end.1),
+            ConnectionStyle {
+                kind: ConnectionKind::Arrow,
+                color: DEFAULT_INK,
+            },
+        )?;
+        self.record_edit(EditKind::AddConnector, Some(receipt));
+        Ok(())
     }
 
     pub fn edit_connection_anchors(
@@ -1138,6 +1190,72 @@ mod tests {
             .canvas_objects()
             .unwrap();
         assert_eq!((x(&reopened[0]), x(&reopened[1])), (0.0, 0.1));
+    }
+
+    #[test]
+    fn attached_arrow_is_one_edit_and_reopens_with_independent_endpoints() {
+        use HistoryDirection::{Redo, Undo};
+
+        let mut document = Document::new().unwrap();
+        let mut shape = |x: f32| {
+            document
+                .add_shape(
+                    Shape::Rectangle,
+                    Vec2::new(x - 1.0, -0.5),
+                    Vec2::new(x + 1.0, 0.5),
+                    Color::BLUE,
+                    false,
+                )
+                .unwrap()
+                .unwrap()
+        };
+        let start = shape(-2.0);
+        let end = shape(2.0);
+        let before = document.project_bytes().unwrap();
+        assert!(document
+            .add_connector((&start, Vec2::ZERO), (&start, Vec2::ZERO))
+            .is_err());
+        assert_eq!(document.project_bytes().unwrap(), before);
+        document
+            .add_connector((&start, Vec2::new(1.0, 0.0)), (&end, Vec2::new(-1.0, 0.0)))
+            .unwrap();
+        let attached = document.project_bytes().unwrap();
+        assert_ne!(attached, before);
+        assert_eq!(
+            document.step_history(Undo).unwrap(),
+            Some(EditKind::AddConnector)
+        );
+        assert_eq!(document.project_bytes().unwrap(), before);
+        assert_eq!(
+            document.step_history(Redo).unwrap(),
+            Some(EditKind::AddConnector)
+        );
+        let mut reopened = Document::open_project(&attached).unwrap();
+        assert_eq!(reopened.project_bytes().unwrap(), attached);
+
+        let scene = reopened.execution.scene();
+        let root = scene.root_member_ids().unwrap();
+        assert_eq!(root.len(), 3);
+        let line = {
+            let store = scene.integration_store().borrow();
+            let graph = store.semantic_graph_declaration(root[2]).unwrap().unwrap();
+            let (_, binding) = graph.edges().next().unwrap();
+            binding.line()
+        };
+        let line = reopened.drawing_object(line).unwrap();
+        let target = reopened.drawing_object(root[1]).unwrap();
+        assert_eq!(
+            reopened.connection_anchors(&line).unwrap().points,
+            [(1.0, 0.0), (-1.0, 0.0)]
+        );
+        reopened.nudge(&target, 0.0, 1.0).unwrap();
+        let end = reopened
+            .execution
+            .scene()
+            .effective_line_endpoints(&line)
+            .unwrap()
+            .end;
+        assert!(end.1 > 0.8);
     }
 
     #[test]

@@ -2071,6 +2071,104 @@ async function slopeLessonSmoke() {
   }
 }
 
+async function drawConnectorSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const canvas = page.locator("#sketch");
+  const clip = { x: 500, y: 315, width: 100, height: 120 };
+  const control = (name) => canvas.getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).focus();
+    await page.keyboard.press("Enter");
+  };
+  const drag = async (x, y, toX, toY) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(toX, toY, { steps: 5 });
+    await page.screenshot();
+    await page.mouse.up();
+  };
+  const added = control("Undo add attached arrow");
+  try {
+    await drag(345, 306, 470, 414);
+    await activate("Rectangle");
+    await drag(645, 306, 770, 414);
+    const empty = await capture(page, clip);
+    await activate("More shapes");
+    assert.equal(await control("Attached arrow").getAttribute("aria-keyshortcuts"), "A");
+    await activate("Attached arrow");
+    await control("Attached arrow").waitFor({ state: "detached" });
+    await page.locator("#sketch:focus").waitFor({ state: "attached" });
+
+    await page.mouse.move(455, 360);
+    await page.mouse.down();
+    await page.mouse.move(657, 360, { steps: 5 });
+    await expectFrame(page, clip, frame => !frame.data.equals(empty.data), "the arrow draft did not appear");
+    await page.keyboard.press("Escape");
+    await expectFrame(page, clip, frame => frame.data.equals(empty.data), "Escape left the arrow draft on the canvas");
+    await page.mouse.up();
+    assert.equal(await added.count(), 0);
+
+    await drag(455, 360, 657, 360);
+    await added.waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => !frame.data.equals(empty.data), "the attached arrow did not render");
+    await page.mouse.click(550, 360);
+    await control("Edit connector anchors").waitFor({ state: "attached" });
+    await activate("Undo add attached arrow");
+    await control("Redo add attached arrow").waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => frame.data.equals(empty.data), "Undo left the arrow on the canvas");
+
+    const cursor = { x: 440, y: 345, width: 28, height: 30 };
+    const unmarked = await capture(page, cursor);
+    await canvas.focus();
+    await page.keyboard.press("a");
+    for (let index = 0; index < 12; index++) await page.keyboard.press("ArrowLeft");
+    const hovering = await expectFrame(page, cursor, frame => !frame.data.equals(unmarked.data),
+      "the keyboard cursor did not reach the first shape");
+    await page.keyboard.press("Enter");
+    await expectFrame(page, cursor, frame => !frame.data.equals(hovering.data),
+      "the first keyboard anchor did not settle");
+    for (let index = 0; index < 25; index++) await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await added.waitFor({ state: "attached" });
+
+    await page.mouse.click(706, 360);
+    await activate("Animate");
+    await activate("Move");
+    await page.mouse.click(706, 464);
+    await control("Undo add animation").waitFor({ state: "attached" });
+    await activate("Preview drawing");
+    await activate("Preview start");
+    const start = await expectFrame(page, clip, frame => !frame.data.equals(empty.data), "the preview lost the attached arrow");
+    await activate("Preview end");
+    await expectFrame(page, clip, frame => !frame.data.equals(start.data)
+      && !frame.data.equals(empty.data), "the arrow did not follow the animated endpoint");
+    await activate("Preview start");
+    await expectFrame(page, clip, frame => frame.data.equals(start.data), "seeking backward changed the start arrow");
+    await activate("Return to layout");
+    await control("Preview drawing").waitFor({ state: "attached" });
+
+    await activate("Drawing files");
+    const download = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const bytes = await readFile(await (await download).path());
+    const project = JSON.parse(bytes);
+    assert.equal(project.objects.length, 2);
+    assert.equal(project.roots.length, 3);
+    assert.deepEqual(project.roots[2].connection.endpoints, [0, 1]);
+    assert.equal(project.roots[2].connection.reference_endpoints, true);
+    await activate("Drawing files");
+    const chooser = page.waitForEvent("filechooser", { timeout: 5000 });
+    await activate("Open drawing…");
+    await (await chooser).setFiles({ name: "attached-arrow.noon", mimeType: "application/json", buffer: bytes });
+    await activate("Discard changes and open");
+    await control("Discard changes and open").waitFor({ state: "detached" });
+    await expectFrame(page, clip, frame => frame.data.equals(start.data), "reopening moved or lost the attached arrow");
+    assert.equal(await added.count(), 0);
+  } finally {
+    await page.close();
+  }
+}
+
 async function connectorSmoke() {
   const page = await openSketch({ width: 1100, height: 720 }, { colorScheme: "dark" });
   const clip = { x: 510, y: 270, width: 80, height: 100 };
@@ -2223,6 +2321,7 @@ try {
   }
   await freehandSmoke();
   await connectorSmoke();
+  await drawConnectorSmoke();
   assert.deepEqual(browserErrors, []);
   console.log(`Noon Sketch WebGPU checks passed in ${useWebKit ? "WebKit" : "Chromium"}.`);
 } finally {
