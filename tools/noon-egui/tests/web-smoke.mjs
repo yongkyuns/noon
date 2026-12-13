@@ -1018,6 +1018,62 @@ async function groupingSmoke() {
   }
 }
 
+async function labelCompositionSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const canvas = page.locator("#sketch");
+  const control = name => canvas.getByText(name, { exact: true });
+  const command = process.platform === "darwin" ? "Meta" : "Control";
+  const agent = page.locator("input:focus, textarea:focus");
+  const draft = value => control("Edit Label text").and(page.locator(`[aria-description="${value}"]`));
+  const apply = control("Apply label");
+  // Use the browser's text-agent event path on both engines.
+  const composition = (text, ending = false) => agent.evaluate((input, { text, ending }) => {
+    input.value = text;
+    input.setSelectionRange(text.length, text.length);
+    if (ending) {
+      input.dispatchEvent(new CompositionEvent("compositionend", { data: text, bubbles: true }));
+    } else {
+      input.dispatchEvent(new InputEvent("input", {
+        data: text, inputType: "insertCompositionText", isComposing: true, bubbles: true,
+      }));
+    }
+  }, { text, ending });
+
+  try {
+    await canvas.focus();
+    await page.keyboard.press("t");
+    await page.keyboard.press("Enter");
+    await agent.waitFor({ state: "attached" });
+    await page.keyboard.insertText("Café");
+    await draft("Café").waitFor({ state: "attached" });
+    await page.keyboard.press(command + "+a");
+    await composition("Cambio");
+    await draft("Cambio").waitFor({ state: "attached" });
+    await apply.and(page.locator(":disabled")).waitFor({ state: "attached" });
+    await page.keyboard.press(command + "+Enter");
+    await composition("", true);
+    await draft("Café").waitFor({ state: "attached" });
+    assert.equal(await control("Undo add label").count(), 0);
+
+    await page.keyboard.press(command + "+a");
+    await composition("Resumé");
+    await draft("Resumé").waitFor({ state: "attached" });
+    await composition("Résumé", true);
+    await draft("Résumé").waitFor({ state: "attached" });
+    await apply.and(page.locator(":enabled")).waitFor({ state: "attached" });
+    assert.equal(await control("Undo add label").count(), 0);
+    await page.keyboard.press(command + "+Enter");
+    await control("Undo add label").waitFor({ state: "attached" });
+    await control("Edit label").focus();
+    await page.keyboard.press("Enter");
+    await draft("Résumé").waitFor({ state: "attached" });
+    await page.keyboard.press("Escape");
+    await draft("Résumé").waitFor({ state: "detached" });
+  } finally {
+    await page.close();
+  }
+}
+
 async function labelsSmoke() {
   const page = await openSketch({ width: 1100, height: 720 });
   const clip = { x: 398, y: 210, width: 244, height: 53 };
@@ -1064,6 +1120,7 @@ async function labelsSmoke() {
     await page.evaluate(() => navigator.clipboard.writeText("Step two"));
     await page.keyboard.press(command + "+v");
     await fieldValue("Café\nStep two");
+    await control("Apply label").and(page.locator(":enabled")).waitFor({ state: "attached" });
     await activate("Apply label");
     await control("Undo add label").waitFor({ state: "attached" });
     const written = await expectFrame(page, clip, frame => !frame.data.equals(blank.data), "the label did not render");
@@ -1843,6 +1900,7 @@ try {
   await circleSmoke();
   await duplicateSmoke();
   await groupingSmoke();
+  await labelCompositionSmoke();
   if (!useWebKit) await labelsSmoke();
   await keyboardPlacementSmoke();
   await keyboardMoveSmoke();

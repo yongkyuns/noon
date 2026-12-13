@@ -587,11 +587,7 @@ impl Editor {
             self.rename = None;
             return;
         }
-        if self.replacement.is_none() && self.label.is_some() {
-            self.label_shortcuts(ctx);
-            return;
-        }
-        if self.replacement.is_some() || ctx.text_edit_focused() {
+        if self.replacement.is_some() || self.label.is_some() || ctx.text_edit_focused() {
             return;
         }
         if let Some(command) = take_file_shortcut(ctx) {
