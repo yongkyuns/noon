@@ -152,7 +152,7 @@ pub(crate) struct Editor {
 }
 
 impl Editor {
-    fn canvas_id() -> egui::Id {
+    pub(super) fn canvas_id() -> egui::Id {
         egui::Id::unique("Sketch canvas input")
     }
 
@@ -613,6 +613,9 @@ impl Editor {
             }
         }
         if self.point_edit.is_some() {
+            return;
+        }
+        if self.timeline_shortcuts(ctx) {
             return;
         }
         if plain(Key::Delete) || plain(Key::Backspace) {
@@ -1635,6 +1638,7 @@ impl eframe::App for Editor {
         };
         let painted = publication(self);
 
+        self.motion.timeline_rows.clear();
         self.panels(&ctx);
         self.floating_controls(&ctx);
         self.motion_controls(&ctx);

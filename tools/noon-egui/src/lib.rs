@@ -57,7 +57,7 @@ mod web {
 
         fn output_hook(
             &mut self,
-            _: &eframe::egui::Context,
+            ctx: &eframe::egui::Context,
             output: &mut eframe::egui::FullOutput,
         ) {
             if let Some(update) = &output.platform_output.accesskit_update {
@@ -65,6 +65,7 @@ mod web {
                     web_sys::console::error_1(&error);
                 }
             }
+            self.accessibility.apply_focus_request(ctx);
         }
 
         fn ui(&mut self, ui: &mut eframe::egui::Ui, frame: &mut eframe::Frame) {

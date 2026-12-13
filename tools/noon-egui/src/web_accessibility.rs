@@ -7,7 +7,7 @@ use eframe::egui::{
 use wasm_bindgen::prelude::*;
 use web_sys::{Document, Event, HtmlButtonElement, HtmlCanvasElement, HtmlElement, KeyboardEvent};
 
-use crate::editor::file_shortcut;
+use crate::editor::{file_shortcut, Editor};
 
 #[derive(Clone, Debug, PartialEq)]
 struct Control {
@@ -229,7 +229,11 @@ fn focus_controls(region: &HtmlElement, from: Option<&HtmlButtonElement>, key: &
     }
 }
 
-fn control_key(event: &KeyboardEvent, pressed: bool) -> Option<egui::Event> {
+fn control_key(
+    button: &HtmlButtonElement,
+    event: &KeyboardEvent,
+    pressed: bool,
+) -> Option<egui::Event> {
     let modifiers = egui::Modifiers {
         alt: event.alt_key(),
         ctrl: event.ctrl_key(),
@@ -245,6 +249,18 @@ fn control_key(event: &KeyboardEvent, pressed: bool) -> Option<egui::Event> {
         "ArrowRight" if modifiers == egui::Modifiers::NONE => egui::Key::ArrowRight,
         "ArrowUp" if modifiers == egui::Modifiers::NONE => egui::Key::ArrowUp,
         "ArrowDown" if modifiers == egui::Modifiers::NONE => egui::Key::ArrowDown,
+        key @ ("Home" | "End" | "Delete" | "Backspace")
+            if modifiers == egui::Modifiers::NONE
+                && button
+                    .get_attribute("aria-keyshortcuts")
+                    .is_some_and(|shortcuts| {
+                        shortcuts
+                            .split_ascii_whitespace()
+                            .any(|shortcut| shortcut == key)
+                    }) =>
+        {
+            egui::Key::from_name(key)?
+        }
         key => file_shortcut(egui::Key::from_name(key)?, modifiers)?.logical_key,
     };
     event.prevent_default();
@@ -339,7 +355,8 @@ impl CanvasAccessibility {
                         let sample = pressed
                             .then(|| slider_key(NodeId(id), button, key))
                             .flatten();
-                        let Some(input) = sample.or_else(|| control_key(key, pressed)) else {
+                        let Some(input) = sample.or_else(|| control_key(button, key, pressed))
+                        else {
                             return;
                         };
                         input
@@ -431,25 +448,67 @@ impl CanvasAccessibility {
                 if self.active_button().as_ref() != Some(&focused) {
                     focused.focus()?;
                 }
-            } else if let Some(window) = self.document.default_view() {
-                let (canvas, document) = (self.canvas.clone(), self.document.clone());
-                // Restore browser focus after eframe releases its output hook.
-                let restore = Closure::once_into_js(move || {
-                    if canvas.is_connected()
-                        && document
-                            .active_element()
-                            .is_none_or(|element| element.tag_name() == "BODY")
-                    {
-                        if let Err(error) = canvas.focus() {
-                            web_sys::console::error_1(&error);
-                        }
-                    }
-                });
-                window.queue_microtask(restore.unchecked_ref());
+            } else {
+                self.focus_after_output(self.canvas.clone().unchecked_into(), None);
             }
         }
         Ok(())
     }
+
+    pub(crate) fn apply_focus_request(&self, ctx: &egui::Context) {
+        let Some(id) = ctx.data_mut(|data| {
+            data.remove_temp::<Option<egui::Id>>(focus_request_id())
+                .flatten()
+        }) else {
+            return;
+        };
+        let from = self.active_button();
+        let target = if id == Editor::canvas_id() {
+            self.canvas.clone().unchecked_into()
+        } else {
+            let Some((_, button)) = self
+                .rendered
+                .iter()
+                .find(|(control, _)| control.id == id.accesskit_id() && !control.disabled)
+            else {
+                return;
+            };
+            button.clone().unchecked_into()
+        };
+        self.focus_after_output(target, from);
+    }
+
+    fn focus_after_output(&self, target: HtmlElement, from: Option<HtmlButtonElement>) {
+        let Some(window) = self.document.default_view() else {
+            return;
+        };
+        let (canvas, document) = (self.canvas.clone(), self.document.clone());
+        // Wait until eframe has released the runner before dispatching focus.
+        let focus = Closure::once_into_js(move || {
+            if target.is_connected()
+                && document.active_element().is_none_or(|element| {
+                    element.tag_name() == "BODY"
+                        || element.dyn_ref::<HtmlCanvasElement>() == Some(&canvas)
+                        || from.as_ref().is_some_and(|button| {
+                            element.dyn_ref::<HtmlButtonElement>() == Some(button)
+                        })
+                })
+            {
+                if let Err(error) = target.focus() {
+                    web_sys::console::error_1(&error);
+                }
+            }
+        });
+        window.queue_microtask(focus.unchecked_ref());
+    }
+}
+
+fn focus_request_id() -> egui::Id {
+    egui::Id::unique("Sketch browser focus")
+}
+
+pub(super) fn request_focus(ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|data| data.insert_temp(focus_request_id(), Some(id)));
 }
 
 impl Drop for CanvasAccessibility {

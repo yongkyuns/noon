@@ -1340,6 +1340,104 @@ async function keyboardMoveSmoke() {
   }
 }
 
+async function timelineKeyboardSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const canvas = page.locator("#sketch");
+  const control = name => canvas.getByText(name, { exact: true });
+  const activate = async name => {
+    await control(name).and(page.locator(":enabled")).focus();
+    await page.keyboard.press("Enter");
+  };
+  const command = process.platform === "darwin" ? "Meta" : "Control";
+  const download = async () => {
+    await canvas.focus();
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 5000 }),
+      page.keyboard.press(`${command}+s`),
+    ]);
+    return JSON.parse(await readFile(await file.path(), "utf8"));
+  };
+  const focused = name => control(name).and(page.locator(":focus"));
+  const active = name => focused(name).and(page.locator('[aria-pressed="true"]'));
+  const reveal = "Reveal action, 0 to 1 seconds";
+  const move = "Move action, 1 to 2 seconds";
+  try {
+    await canvas.focus();
+    await page.keyboard.press("r");
+    await page.keyboard.press("Enter");
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    await activate("Animate");
+    await activate("Reveal");
+    await control("Undo add animation").waitFor({ state: "attached" });
+    await activate("Animate");
+    await activate("Move");
+    await control("Cancel Move destination").waitFor({ state: "attached" });
+    await canvas.and(page.locator(":focus")).waitFor({ state: "attached" });
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await control("Cancel Move destination").waitFor({ state: "detached" });
+    await activate("Timeline");
+    await activate("Move action, 0 to 1 seconds");
+    await activate("Edit Move start (s)");
+    await page.locator("input:focus").waitFor({ state: "attached" });
+    await page.keyboard.press("End");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.insertText("1");
+    await page.keyboard.press("Enter");
+    await control(move).waitFor({ state: "attached" });
+    const original = await download();
+
+    await activate(reveal);
+    await active(reveal).waitFor({ state: "attached" });
+    await page.keyboard.press("ArrowDown");
+    await active(move).waitFor({ state: "attached" });
+    await page.keyboard.press("ArrowUp");
+    await active(reveal).waitFor({ state: "attached" });
+    await page.keyboard.press("End");
+    await active(move).waitFor({ state: "attached" });
+    await page.keyboard.press("Home");
+    await active(reveal).waitFor({ state: "attached" });
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await active(reveal).count(), 1);
+    await page.keyboard.press("End");
+    await active(move).waitFor({ state: "attached" });
+    await page.keyboard.press("Delete");
+    await control(move).waitFor({ state: "detached" });
+    await active(reveal).waitFor({ state: "attached" });
+    await control("Undo remove animation").waitFor({ state: "attached" });
+    const edited = await download();
+    assert.deepEqual(edited, { ...original, tracks: original.tracks.filter(track => track.action.kind === "reveal") });
+
+    await activate(reveal);
+    await page.keyboard.press(`${command}+z`);
+    await control(move).waitFor({ state: "attached" });
+    await active(reveal).waitFor({ state: "attached" });
+    assert.deepEqual(await download(), original);
+    await activate("Edit Reveal duration (s)");
+    await page.locator("input:focus").waitFor({ state: "attached" });
+    await page.keyboard.press("End");
+    await page.keyboard.insertText("2");
+    const duration = control("Edit Reveal duration (s)");
+    await duration.and(page.locator('[aria-description="12"]')).waitFor({ state: "attached" });
+    await page.keyboard.press("Backspace");
+    await duration.and(page.locator('[aria-description="1"]')).waitFor({ state: "attached" });
+    await page.keyboard.press("Enter");
+
+    await activate(reveal);
+    await active(reveal).waitFor({ state: "attached" });
+    await page.keyboard.press("Backspace");
+    await active(move).waitFor({ state: "attached" });
+    await page.keyboard.press("Delete");
+    await control(move).waitFor({ state: "detached" });
+    await canvas.and(page.locator(":focus")).waitFor({ state: "attached" });
+    const withoutActions = { ...original };
+    delete withoutActions.tracks;
+    assert.deepEqual(await download(), withoutActions);
+  } finally {
+    await page.close();
+  }
+}
+
 async function shapePaletteSmoke() {
   const page = await openSketch({ width: 320, height: 750 }, { colorScheme: "dark" });
   const canvas = page.locator("#sketch");
@@ -1659,6 +1757,7 @@ try {
   if (!useWebKit) await labelsSmoke();
   await keyboardPlacementSmoke();
   await keyboardMoveSmoke();
+  await timelineKeyboardSmoke();
   await shapePaletteSmoke();
   await signalHandoffSmoke();
   if (equations) {
