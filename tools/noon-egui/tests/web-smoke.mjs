@@ -2108,7 +2108,20 @@ async function drawConnectorSmoke() {
     await page.mouse.up();
     assert.equal(await added.count(), 0);
 
-    await drag(455, 360, 657, 360);
+    const releaseWithoutMove = async (x) => {
+      await canvas.evaluate((element, x) => {
+        for (const [type, clientX, buttons] of [["pointerdown", 455, 1], ["pointerup", x, 0]]) {
+          element.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, cancelable: true, clientX, clientY: 360,
+            button: 0, buttons, pointerId: 1, pointerType: "mouse", isPrimary: true,
+          }));
+        }
+      }, x);
+    };
+    await canvas.focus();
+    await releaseWithoutMove(457);
+    assert.equal(await added.count(), 0, "a click-sized release created an arrow");
+    await releaseWithoutMove(657);
     await added.waitFor({ state: "attached" });
     await expectFrame(page, clip, frame => !frame.data.equals(empty.data), "the attached arrow did not render");
     await page.mouse.click(550, 360);
