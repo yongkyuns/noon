@@ -7,6 +7,9 @@ use noon_core::{
     DEFAULT_FRAME_WIDTH,
 };
 
+mod motion;
+use motion::Motion;
+
 use crate::{
     canvas::Canvas,
     document::{Document, HistoryDirection},
@@ -83,6 +86,7 @@ pub(crate) struct Editor {
     source_open: bool,
     fit_requested: bool,
     focus_canvas: bool,
+    motion: Motion,
     python: Option<Result<String, String>>,
     output: String,
     project_name: String,
@@ -114,6 +118,7 @@ impl Editor {
             source_open: false,
             fit_requested: true,
             focus_canvas: false,
+            motion: Motion::default(),
             python: None,
             output: "diagram.py".into(),
             project_name: "drawing.noon".into(),
@@ -142,6 +147,7 @@ impl Editor {
             self.status = error.to_string();
         }
         self.gesture = None;
+        self.motion.endpoint = None;
     }
 
     fn change_tool(&mut self, tool: Tool) {
@@ -152,6 +158,9 @@ impl Editor {
     }
 
     fn select(&mut self, selected: Option<Mobject>) {
+        if self.selected != selected {
+            self.motion.endpoint = None;
+        }
         self.selected = selected;
         if let Some(SemanticPaint::Solid(color)) = self
             .selected
@@ -379,12 +388,26 @@ impl Editor {
         if self.replacement.is_some() || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
             return;
         }
+        let plain = |key| ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
+        if self.preview_open() {
+            if plain(Key::Escape) {
+                self.leave_preview(ctx);
+            } else if plain(Key::H) {
+                self.change_tool(Tool::Hand);
+            }
+            return;
+        }
+        if self.motion.endpoint.is_some() {
+            if plain(Key::Escape) {
+                self.cancel_gesture(NativePointerCancellation::Cancelled);
+            }
+            return;
+        }
         if ctx.input_mut(|input| input.consume_shortcut(&REDO)) {
             self.step_history(HistoryDirection::Redo);
         } else if ctx.input_mut(|input| input.consume_shortcut(&UNDO)) {
             self.step_history(HistoryDirection::Undo);
         }
-        let plain = |key| ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
         if plain(Key::Escape) {
             if self.gesture.is_some() {
                 self.cancel_gesture(NativePointerCancellation::Cancelled);
@@ -416,8 +439,14 @@ impl Editor {
                                 let button = theme::icon(glyph)
                                     .shortcut_text(key.name())
                                     .selected(selected);
-                                let control =
-                                    theme::describe(ui.add(button), label, Some(selected));
+                                let control = theme::describe(
+                                    ui.add_enabled(
+                                        !self.preview_open() || tool == Tool::Hand,
+                                        button,
+                                    ),
+                                    label,
+                                    Some(selected),
+                                );
                                 ctx.accesskit_node_builder(control.id, |node| {
                                     node.set_keyboard_shortcut(key.name())
                                 });
@@ -436,6 +465,7 @@ impl Editor {
                                     ui.checkbox(&mut self.scene_open, "Insert / Scene");
                                     ui.checkbox(&mut self.properties_open, "Properties");
                                     ui.checkbox(&mut self.source_open, "Source");
+                                    ui.checkbox(&mut self.motion.timeline_open, "Timeline");
                                 });
                             });
                             theme::describe(view, "View", None);
@@ -452,7 +482,7 @@ impl Editor {
                     .inner_margin(egui::Margin::same(5))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            if self.document.has_history() {
+                            if self.document.has_history() && !self.preview_open() {
                                 self.history_button(ui, HistoryDirection::Undo);
                                 self.history_button(ui, HistoryDirection::Redo);
                             }
@@ -467,11 +497,18 @@ impl Editor {
                     });
             });
         if !self.status.is_empty() {
+            let narrow = ctx.content_rect().width() < 570.0;
+            let (corner, offset) = if narrow {
+                (Align2::CENTER_TOP, egui::vec2(0.0, 83.0))
+            } else {
+                (Align2::LEFT_BOTTOM, egui::vec2(14.0, -14.0))
+            };
             egui::Area::new(egui::Id::unique("status"))
-                .anchor(Align2::LEFT_BOTTOM, egui::vec2(14.0, -14.0))
+                .anchor(corner, offset)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_max_width((ctx.content_rect().width() - 40.0).max(0.0));
                         ui.label(&self.status);
                     });
                 });
@@ -740,7 +777,12 @@ impl Editor {
                 },
                 previous: origin,
             });
-        } else if response.drag_started_by(primary) {
+        } else if !pan_mode && self.motion.endpoint.is_some() {
+            if response.clicked_by(primary) || response.drag_stopped_by(primary) {
+                self.place_endpoint(pointer);
+            }
+            return;
+        } else if !self.preview_open() && response.drag_started_by(primary) {
             match self.tool {
                 Tool::Rectangle => {
                     if let (Some(start), Some(end)) =
@@ -760,7 +802,11 @@ impl Editor {
             }
         }
         let Some(gesture) = self.gesture.take() else {
-            if self.tool == Tool::Select && !pan_mode && response.clicked_by(primary) {
+            if !self.preview_open()
+                && self.tool == Tool::Select
+                && !pan_mode
+                && response.clicked_by(primary)
+            {
                 self.select_at(pointer, modifiers, false);
             }
             if response.hovered() {
@@ -901,6 +947,10 @@ impl Editor {
             .allocate_rect(rect, egui::Sense::click_and_drag())
             .on_hover_cursor(if matches!(self.gesture, Some(Gesture::Pan { .. })) {
                 egui::CursorIcon::Grabbing
+            } else if self.motion.endpoint.is_some() {
+                egui::CursorIcon::Crosshair
+            } else if self.preview_open() && self.tool != Tool::Hand {
+                egui::CursorIcon::Default
             } else {
                 self.tool.cursor()
             });
@@ -940,6 +990,9 @@ impl Editor {
                 StrokeKind::Inside,
             );
         }
+        if self.preview_open() {
+            return;
+        }
         if let Some(Gesture::Draw { start, end }) = self.gesture {
             self.outline(ui, rect, start, end);
         } else if let Some(object) = &self.selected {
@@ -947,6 +1000,7 @@ impl Editor {
                 let center = Vec2::new(layout.center.0 as f32, layout.center.1 as f32);
                 let half = Vec2::new(layout.width as f32, layout.height as f32) * 0.5;
                 self.outline(ui, rect, center - half, center + half);
+                self.endpoint_overlay(ui, rect, layout);
             }
         } else if self.tool == Tool::Rectangle {
             ui.painter().text(
@@ -965,14 +1019,17 @@ impl eframe::App for Editor {
         let ctx = ui.ctx().clone();
         self.receive_open();
         self.shortcuts(&ctx);
+        self.tick_preview(&ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas_ui(ui));
 
         if !self.focus_canvas {
             self.panels(&ctx);
+            self.timeline(&ctx);
         }
         self.floating_controls(&ctx);
+        self.motion_controls(&ctx);
         self.replace_dialog(&ctx);
         if let Err(error) = self.recovery.tick(&ctx, &self.document) {
             self.status = format!("Could not update the recovery copy. {error}");
@@ -1017,7 +1074,9 @@ impl Editor {
             .anchor(Align2::LEFT_TOP, egui::vec2(14.0, 72.0))
             .collapsible(false)
             .default_width(182.0)
-            .show(ctx, |ui| self.scene_panel(ui));
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(!self.preview_open(), |ui| self.scene_panel(ui))
+            });
         self.scene_open = scene_open;
 
         let mut properties_open = self.properties_open;
@@ -1026,7 +1085,9 @@ impl Editor {
             .anchor(Align2::RIGHT_TOP, egui::vec2(-14.0, 72.0))
             .collapsible(false)
             .default_width(214.0)
-            .show(ctx, |ui| self.properties(ui));
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(!self.preview_open(), |ui| self.properties(ui))
+            });
         self.properties_open = properties_open;
 
         let mut source_open = self.source_open;

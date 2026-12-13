@@ -1895,6 +1895,7 @@ dependencies = [
  "noon",
  "noon-core",
  "noon-render-wgpu",
+ "noon-runtime",
  "rfd",
  "tempfile",
  "wasm-bindgen",
