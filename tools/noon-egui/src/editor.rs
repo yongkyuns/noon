@@ -637,17 +637,24 @@ impl Editor {
         } else if ctx.input_mut(|input| input.consume_shortcut(&UNDO)) {
             self.step_history(HistoryDirection::Undo);
         }
+        if let Some(edit) = &mut self.point_edit {
+            if plain(Key::Escape) {
+                if self.gesture.is_some() {
+                    self.cancel_gesture(NativePointerCancellation::Cancelled);
+                } else if !edit.discard_nudge() {
+                    self.point_edit = None;
+                }
+            } else {
+                self.point_shortcuts(ctx);
+            }
+            return;
+        }
         if plain(Key::Escape) {
             if self.gesture.is_some() {
                 self.cancel_gesture(NativePointerCancellation::Cancelled);
-            } else if self.point_edit.is_some() {
-                self.point_edit = None;
             } else {
                 self.select(None);
             }
-        }
-        if self.point_edit.is_some() {
-            return;
         }
         if self.timeline_shortcuts(ctx) || self.scene_navigation(ctx) {
             return;
@@ -1549,6 +1556,8 @@ impl Editor {
             node.set_label("Drawing canvas");
             node.set_description(if self.preview_open() {
                 "Tap Space to play or pause. Hold Space while dragging to pan."
+            } else if self.point_edit.is_some() {
+                "Use square brackets to select points, arrow keys to move, and Enter to apply."
             } else {
                 "Press R, C, L, or T to choose a tool, then Enter to place it."
             });

@@ -139,7 +139,7 @@ fn controls(update: &TreeUpdate) -> Vec<Control> {
             description: if text_input(node.role()) || node.role() == Role::ComboBox {
                 node.value().map(str::to_owned)
             } else {
-                None
+                node.description().map(str::to_owned)
             },
             checked: node.toggled(),
             range: node

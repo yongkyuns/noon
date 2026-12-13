@@ -368,14 +368,14 @@ impl Editor {
         if let Some(path) = self.document.vector_path(object) {
             let edit = ui.add_enabled(self.gesture.is_none(), theme::icon(theme::PATH));
             if theme::describe(edit, "Edit path points", None).clicked() {
-                self.begin_path_edit(object, path);
+                self.begin_path_edit(ui.ctx(), object, path);
                 return;
             }
         }
         if let Some(connection) = self.document.connection_anchors(object) {
             let edit = ui.add_enabled(self.gesture.is_none(), theme::icon(theme::EDIT));
             if theme::describe(edit, "Edit connector anchors", None).clicked() {
-                self.begin_connection_edit(connection);
+                self.begin_connection_edit(ui.ctx(), connection);
                 return;
             }
         }

@@ -1227,7 +1227,37 @@ async function freehandSmoke() {
     await control("Animate").waitFor({ state: "attached" });
 
     await activate("Edit path points");
-    await control("Finish editing path").waitFor({ state: "attached" });
+    const finish = control("Finish editing path");
+    const applyPoint = control("Apply point position");
+    await finish.waitFor({ state: "attached" });
+    await page.locator("#sketch:focus").waitFor({ state: "attached" });
+    await page.keyboard.press("BracketRight");
+    await finish.and(page.locator('[aria-description^="Point 2 of "]')).waitFor({ state: "attached" });
+    await page.keyboard.press("ArrowUp");
+    await applyPoint.waitFor({ state: "attached" });
+    assert.equal(await control("Undo edit path").count(), 0);
+    await page.keyboard.press("Escape");
+    await finish.waitFor({ state: "attached" });
+    assert.equal(await control("Undo edit path").count(), 0);
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowUp");
+    await applyPoint.waitFor({ state: "attached" });
+    await page.keyboard.press("Enter");
+    await control("Undo edit path").waitFor({ state: "attached" });
+    await activate("Finish editing path");
+    await finish.waitFor({ state: "detached" });
+    await activate("Drawing files");
+    const keyboardSave = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const [nudged] = JSON.parse(await readFile(await (await keyboardSave).path())).objects;
+    assert.notDeepEqual(nudged.content.path.commands[1], object.content.path.commands[1]);
+    nudged.content.path.commands[1] = object.content.path.commands[1];
+    assert.deepEqual(nudged, object, "moving the second point changed another path command or property");
+    await activate("Undo edit path");
+    await control("Redo edit path").waitFor({ state: "attached" });
+    await activate("Edit path points");
+    await finish.waitFor({ state: "attached" });
+
     const dragStart = async () => {
       const target = { x: 394, y: 312, width: 6, height: 6 };
       const before = await capture(page, target);
@@ -1912,6 +1942,15 @@ async function connectorSmoke() {
     await activate("Open drawing…");
     await (await picker).setFiles({ name: "connected-cards.noon", mimeType: "application/json", buffer });
   };
+  const download = async (name) => {
+    await activate("Drawing files");
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 5000 }),
+      activate(name),
+    ]);
+    await control(name).waitFor({ state: "detached" });
+    return readFile(await file.path());
+  };
   const arrowNear = (frame, y) => [-2, -1, 0, 1, 2].some(
     offset => pixel(frame, 40, y - clip.y + offset) > 0xf0f0f0ff,
   );
@@ -1928,9 +1967,49 @@ async function connectorSmoke() {
     const reference = await readFile(new URL("fixtures/connected-cards.noon", import.meta.url));
     await open(reference);
     await expectFrame(page, clip, frame => arrowNear(frame, 360), "the reference arrow did not render");
+    const frameBefore = await download("Download frame PNG");
     await page.mouse.click(705, 391);
     await activate("Edit connector anchors");
-    await control("Finish editing connector").waitFor({ state: "attached" });
+    const finish = control("Finish editing connector");
+    await finish.waitFor({ state: "attached" });
+    await page.locator("#sketch:focus").waitFor({ state: "attached" });
+    await page.keyboard.press("BracketLeft");
+    await finish.and(page.locator('[aria-description="Anchor 2 of 2"]')).waitFor({ state: "attached" });
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await control("Apply point position").waitFor({ state: "attached" });
+    assert.ok((await download("Download frame PNG")).equals(frameBefore), "PNG included the uncommitted anchor preview");
+    await activate("Apply point position");
+    await control("Undo edit connector").waitFor({ state: "attached" });
+    await activate("Finish editing connector");
+    await finish.waitFor({ state: "detached" });
+    const keyboardDrawing = JSON.parse(await download("Download drawing"));
+    const original = JSON.parse(reference);
+    const [, keyAnchor] = keyboardDrawing.roots[0].connection.anchors;
+    assert.equal(keyAnchor[0], -1.2);
+    assert.ok(Math.abs(keyAnchor[1] - 0.2) < 1e-6, "the second connector anchor did not move up");
+    keyboardDrawing.roots[0].connection.anchors[1] = original.roots[0].connection.anchors[1];
+    assert.deepEqual(keyboardDrawing, original, "moving an anchor changed another authored value");
+    const editedFrame = await download("Download frame PNG");
+    assert.ok(!editedFrame.equals(frameBefore), "PNG missed the committed anchor move");
+    await activate("Preview drawing");
+    await control("Preview drawing").waitFor({ state: "detached" });
+    const previewAt = (time) => page.locator(`#sketch [role="slider"][aria-label="Preview"][aria-valuenow="${time}"]`);
+    await previewAt(0).waitFor({ state: "attached" });
+    const previewStart = await download("Download frame PNG");
+    await activate("Preview end");
+    await previewAt(2).waitFor({ state: "attached" });
+    assert.ok(!(await download("Download frame PNG")).equals(previewStart), "the PNG missed the new preview time");
+    await activate("Preview start");
+    await previewAt(0).waitFor({ state: "attached" });
+    assert.ok((await download("Download frame PNG")).equals(previewStart), "backward seeking did not restore the preview PNG");
+    await activate("Return to layout");
+    await activate("Undo edit connector");
+    await control("Redo edit connector").waitFor({ state: "attached" });
+    assert.ok((await download("Download frame PNG")).equals(frameBefore), "Undo did not restore the original PNG");
+    await activate("Edit connector anchors");
+    await finish.waitFor({ state: "attached" });
+
     await dragAnchor();
     await page.keyboard.press("Escape");
     await page.mouse.up();
@@ -1946,10 +2025,7 @@ async function connectorSmoke() {
     await expectFrame(page, clip, frame => arrowNear(frame, 360), "undo did not restore the old anchor");
     await activate("Redo edit connector");
     await expectFrame(page, clip, frame => arrowNear(frame, 344), "redo did not restore the edited anchor");
-    await activate("Drawing files");
-    const saved = page.waitForEvent("download", { timeout: 5000 });
-    await activate("Download drawing");
-    const revised = await readFile(await (await saved).path());
+    const revised = await download("Download drawing");
     const before = JSON.parse(reference);
     const after = JSON.parse(revised);
     const [start, end] = after.roots[0].connection.anchors;
@@ -1959,7 +2035,6 @@ async function connectorSmoke() {
     assert.deepEqual(after.objects, before.objects);
     assert.deepEqual(after.tracks, before.tracks);
 
-    await control("Download drawing").waitFor({ state: "detached" });
     await open(revised);
     await activate("Discard changes and open");
     await control("Undo edit connector").waitFor({ state: "detached" });
