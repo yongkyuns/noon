@@ -638,6 +638,21 @@ async function motionSmoke() {
     await expectFrame(page, clip, frame => atStart(frame) === fill && atFirstEnd(frame) === blank,
       "backward seeking did not restore the Move start");
     assert.ok((await exportFrame()).data.equals(layoutImage.data), "the PNG did not rewind with the drawing");
+    const previewTime = control("Preview").and(page.locator('[role="slider"]'));
+    await page.locator("#sketch").focus();
+    await page.keyboard.down("Space");
+    await page.mouse.move(620, 420);
+    await page.mouse.down();
+    await page.mouse.move(800, 420, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.up("Space");
+    await expectFrame(page, clip, frame => atStart(frame) === blank && atFirstEnd(frame) === fill,
+      "Space-drag did not pan the paused preview");
+    assert.equal(await previewTime.getAttribute("aria-valuenow"), "0", "panning started playback");
+    assert.ok((await exportFrame()).data.equals(layoutImage.data), "panning changed the exported frame");
+    await activate("Fit frame");
+    await expectFrame(page, clip, frame => atStart(frame) === fill && atFirstEnd(frame) === blank,
+      "Fit frame did not reset the Preview camera");
     await activate("Return to layout");
     await control("Preview drawing").waitFor({ state: "attached" });
 
@@ -672,13 +687,18 @@ async function motionSmoke() {
     await activate("Preview drawing");
     const slider = control("Preview").and(page.locator('[role="slider"]'));
     await slider.and(page.locator('[aria-valuenow="0"][aria-valuemax="2"]')).waitFor({ state: "attached" });
-    await activate("Play preview");
+    await page.locator("#sketch").focus();
+    await page.keyboard.press("Space");
+    await control("Pause preview").waitFor({ state: "attached" });
     await page.waitForFunction(() => {
       const time = Number(document.querySelector('#sketch [role="slider"]')?.getAttribute("aria-valuenow"));
       return time > 0.06 && time < 2;
     });
-    await activate("Pause preview");
-    await control("Play preview").waitFor({ state: "attached" });
+    const playShortcut = control("Play preview").and(page.locator('[aria-keyshortcuts="Space"]'));
+    await slider.focus();
+    await page.keyboard.press("Space");
+    await playShortcut.waitFor({ state: "attached" });
+    assert.ok(await slider.evaluate(element => element === document.activeElement), "Space moved focus from the playhead");
     const paused = await slider.getAttribute("aria-valuenow");
     assert.ok(Number(paused) > 0 && Number(paused) < 2);
     await page.waitForTimeout(120);

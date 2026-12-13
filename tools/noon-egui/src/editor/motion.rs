@@ -10,12 +10,16 @@ use super::{Editor, Panel, Tool, DUPLICATE, NUDGE_DIRECTIONS, NUDGE_STEP, TWO_RO
 use crate::theme;
 
 const FIRST_ACTION: TrackTiming = TrackTiming::new(0.0, 1.0, RateFunction::Smooth);
+const PLAYBACK_SPACE: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(Modifiers::NONE, Key::Space);
 const AXIS_LEFT: f32 = 58.0;
 const AXIS_RIGHT: f32 = 10.0;
 
 #[derive(Default)]
 pub(super) struct Motion {
     pub(super) endpoint: Option<Endpoint>,
+    pub(super) space_playback_armed: bool,
+    scrubber: Option<Id>,
     inspected_track: Option<SemanticNodeId>,
     pub(super) timeline_rows: Vec<TimelineRow>,
     reveal_row: Option<Id>,
@@ -62,7 +66,13 @@ impl Editor {
     pub(super) fn enter_preview(&mut self, ctx: &egui::Context) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         match self.document.execution.begin_drawing_preview() {
-            Ok(Some(_)) => self.seek_preview(ctx, 0.0),
+            Ok(Some(_)) => {
+                let canvas = Self::canvas_id();
+                ctx.memory_mut(|memory| memory.request_focus(canvas));
+                #[cfg(target_arch = "wasm32")]
+                crate::web_accessibility::request_focus(ctx, canvas);
+                self.seek_preview(ctx, 0.0);
+            }
             Ok(None) => {
                 self.status = "Select an object and add a Reveal or Move from Animate.".to_owned()
             }
@@ -125,6 +135,50 @@ impl Editor {
                 ctx.request_repaint();
             }
             Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    pub(super) fn preview_space_shortcut(&mut self, ctx: &egui::Context, mut armed: bool) {
+        let focused = ctx.memory(|memory| memory.focused());
+        if self.gesture.is_some()
+            || !focused.is_none_or(|id| id == Self::canvas_id() || Some(id) == self.motion.scrubber)
+        {
+            return;
+        }
+        let toggle = ctx.input_mut(|input| {
+            // Holding Space still enables panning. A pointer press or release
+            // in the same frame also disqualifies the tap.
+            let idle = !input.pointer.any_down()
+                && !input.pointer.any_pressed()
+                && !input.pointer.any_released()
+                && input.modifiers == Modifiers::NONE;
+            armed &= idle;
+            let mut toggle = false;
+            input.events.retain(|event| {
+                let Event::Key {
+                    key: Key::Space,
+                    modifiers: Modifiers::NONE,
+                    pressed,
+                    repeat,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                if !pressed {
+                    toggle |= std::mem::take(&mut armed);
+                } else if !repeat {
+                    armed = idle;
+                }
+                false
+            });
+            toggle
+        });
+        self.motion.space_playback_armed = armed;
+        if toggle {
+            if let Some(status) = self.document.execution.authoring_preview_status() {
+                self.toggle_preview_playback(ctx, status.playing);
+            }
         }
     }
 
@@ -262,6 +316,7 @@ impl Editor {
     }
 
     pub(super) fn motion_controls(&mut self, ctx: &egui::Context) {
+        self.motion.scrubber = None;
         if self.label.is_some() {
             return;
         }
@@ -407,7 +462,7 @@ impl Editor {
             (theme::PLAY, "Play preview")
         };
         let play = ui.add(theme::primary_icon(glyph, ui.visuals()));
-        if theme::describe(play, name, None).clicked() {
+        if theme::describe_shortcut(play, name, None, PLAYBACK_SPACE).clicked() {
             self.toggle_preview_playback(ui.ctx(), status.playing);
         }
         if theme::describe(ui.add(theme::icon(theme::START)), "Preview start", None).clicked() {
@@ -424,14 +479,16 @@ impl Editor {
         let visuals = ui.visuals_mut();
         let rail = visuals.widgets.inactive.bg_fill;
         visuals.widgets.inactive.bg_fill = rail.lerp_to_gamma(visuals.weak_text_color(), 0.62);
-        if ui
-            .add(
-                egui::Slider::new(&mut time, 0.0..=duration)
-                    .suffix(format!(" / {}", time_label(duration)))
-                    .text("Preview"),
-            )
-            .changed()
-        {
+        let slider = ui.add(
+            egui::Slider::new(&mut time, 0.0..=duration)
+                .suffix(format!(" / {}", time_label(duration)))
+                .text("Preview"),
+        );
+        self.motion.scrubber = Some(slider.id);
+        ui.ctx().accesskit_node_builder(slider.id, |node| {
+            node.set_keyboard_shortcut(PLAYBACK_SPACE.logical_key.name());
+        });
+        if slider.changed() {
             self.seek_preview(ui.ctx(), time);
         }
     }

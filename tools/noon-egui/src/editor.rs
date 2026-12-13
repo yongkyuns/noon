@@ -216,6 +216,7 @@ impl Editor {
         self.gesture = None;
         self.group_draft = None;
         self.motion.endpoint = None;
+        self.motion.space_playback_armed = false;
     }
 
     fn change_tool(&mut self, tool: Tool) {
@@ -545,6 +546,7 @@ impl Editor {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        let space_armed = std::mem::take(&mut self.motion.space_playback_armed);
         if ctx.input(|input| {
             !input.focused || input.events.contains(&egui::Event::WindowFocused(false))
         }) {
@@ -611,6 +613,8 @@ impl Editor {
                 self.leave_preview(ctx);
             } else if plain(Key::H) {
                 self.change_tool(Tool::Hand);
+            } else {
+                self.preview_space_shortcut(ctx, space_armed);
             }
             return;
         }
@@ -1250,8 +1254,11 @@ impl Editor {
             }
             return;
         };
-        let pan_mode =
-            self.tool == Tool::Hand || space && !response.ctx.egui_wants_keyboard_input();
+        let pan_mode = self.tool == Tool::Hand
+            || space
+                && response
+                    .ctx
+                    .memory(|memory| memory.focused().is_none_or(|id| id == Self::canvas_id()));
         let origin = press.unwrap_or(pointer);
         let primary = PointerButton::Primary;
         let middle = PointerButton::Middle;
@@ -1506,7 +1513,11 @@ impl Editor {
         ui.ctx().accesskit_node_builder(response.id, |node| {
             node.set_role(egui::Role::Group);
             node.set_label("Drawing canvas");
-            node.set_description("Press R, C, L, or T to choose a tool, then Enter to place it.");
+            node.set_description(if self.preview_open() {
+                "Tap Space to play or pause. Hold Space while dragging to pan."
+            } else {
+                "Press R, C, L, or T to choose a tool, then Enter to place it."
+            });
         });
         let scale = ui.ctx().pixels_per_point();
         if self.canvas.surface_changed(rect, scale) {

@@ -60,6 +60,7 @@ Return to Layout, select the purple point at the lower end of the line, then ope
 - If the browser loses its graphics device, choose **Retry graphics**. Sketch restores Layout with the same drawing and Undo history. The desktop app tries to reopen the same drawing automatically. If graphics stops again, use the system dialog to retry or save a copy and close.
 - Select a shape and open **Animate** to reveal it or place a Move destination on the canvas. Click to place the destination, or move it with the arrow keys and press **Enter** to apply. **Escape** cancels placement. **Preview drawing** opens Play, Pause, and scrub controls for the whole drawing. **Return to layout** resumes editing. Open **Timeline** to see the selected object's actions in start-time order. Select a bar to adjust its start time, duration, easing, or Move destination. The trash icon removes that action and Undo restores it.
 - With a Timeline action focused, use **Up** and **Down** to select adjacent actions or **Home** and **End** to jump to the first or last action. **Delete** or **Backspace** removes the focused action.
+- In Preview, tap **Space** with the canvas or playhead focused to play or pause. Hold **Space** and drag the canvas to pan.
 
 Generated Python supports actions that start together and actions that play one after the other. The `.noon` drawing preserves the shared engine's supported preview tracks, including staggered overlaps.
 

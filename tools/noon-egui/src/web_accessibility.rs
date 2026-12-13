@@ -249,6 +249,12 @@ fn control_key(
         "ArrowRight" if modifiers == egui::Modifiers::NONE => egui::Key::ArrowRight,
         "ArrowUp" if modifiers == egui::Modifiers::NONE => egui::Key::ArrowUp,
         "ArrowDown" if modifiers == egui::Modifiers::NONE => egui::Key::ArrowDown,
+        " " if modifiers == egui::Modifiers::NONE
+            && button.get_attribute("role").as_deref() == Some("slider")
+            && button.get_attribute("aria-keyshortcuts").as_deref() == Some("Space") =>
+        {
+            egui::Key::Space
+        }
         key @ ("Home" | "End" | "Delete" | "Backspace")
             if modifiers == egui::Modifiers::NONE
                 && button
