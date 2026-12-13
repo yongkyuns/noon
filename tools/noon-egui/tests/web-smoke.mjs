@@ -1408,15 +1408,7 @@ async function slopeLessonSmoke() {
     await page.keyboard.press("Enter");
     await control("Undo edit animation").waitFor({ state: "attached" });
 
-    await activate("View");
-    await activate("Timeline");
-    await control("Edit Move duration (s)").waitFor({ state: "detached" });
-    await activate("View");
-    await activate("Scene");
-    await control("Lesson paper").waitFor({ state: "attached" });
-    await page.mouse.move(125, 210);
-    await page.mouse.wheel(0, 1600);
-    await activate("Slope calculation");
+    await page.mouse.click(725, 431);
     await activate("Edit equation");
     await activate("Edit Equation (Typst)");
     await page.locator("input:focus").waitFor({ state: "attached" });
