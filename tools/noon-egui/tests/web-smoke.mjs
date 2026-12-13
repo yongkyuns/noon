@@ -276,6 +276,43 @@ async function panelSmoke() {
     await expectFrame(page, panel, panelVisible, "leaving Focus canvas did not restore Properties");
     await expectFrame(page, clip, (frame) => frame.data.equals(panned.data), "restoring Properties changed the canvas");
 
+    const control = name => page.locator("#sketch").getByText(name, { exact: true });
+    const activate = async name => {
+      await control(name).focus();
+      await page.keyboard.press("Enter");
+    };
+    const showPanel = async name => {
+      await activate("View");
+      await activate(name);
+    };
+    const sceneSelection = control("Rectangle 1").and(page.locator('[aria-pressed="true"]'));
+    const source = control("Copy Python");
+    await showPanel("Scene");
+    await sceneSelection.waitFor({ state: "attached" });
+    await fillControl.waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => frame.data.equals(panned.data), "two panels changed the panned canvas");
+
+    const compact = { width: 390, height: 750 };
+    await page.setViewportSize(compact);
+    await expectViewport(page, compact);
+    await sceneSelection.waitFor({ state: "attached" });
+    await fillControl.waitFor({ state: "detached" });
+    await showPanel("Source");
+    await source.waitFor({ state: "attached" });
+    await sceneSelection.waitFor({ state: "detached" });
+    await showPanel("Source");
+    await source.waitFor({ state: "detached" });
+    await sceneSelection.waitFor({ state: "detached" });
+
+    const wide = { width: 1100, height: 720 };
+    await page.setViewportSize(wide);
+    await expectViewport(page, wide);
+    await sceneSelection.waitFor({ state: "attached", timeout: 4000 });
+    await fillControl.waitFor({ state: "attached", timeout: 4000 });
+    await source.waitFor({ state: "detached" });
+    await expectFrame(page, clip, frame => frame.data.equals(panned.data),
+      "changing the compact panel changed the panned canvas or selection");
+
     await page.mouse.click(1055, 677); // Fit frame
     await expectFrame(page, clip, (frame) => frame.data.equals(drawn.data),
       "Fit frame did not restore the selected drawing after Space-drag");

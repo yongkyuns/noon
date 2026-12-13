@@ -19,7 +19,7 @@ mod stroke;
 use drawing_dialogs::{prepare_project, DrawingDialog, OpenFailure};
 use label::LabelDraft;
 use motion::Motion;
-use panels::{Panel, SceneRows};
+use panels::{CompactPanel, Panel, SceneRows};
 use points::PointEdit;
 use source::GeneratedPython;
 use stroke::StrokeSamples;
@@ -134,7 +134,8 @@ pub(crate) struct Editor {
     label: Option<LabelDraft>,
     fill: usize,
     sketch: bool,
-    open_panels: Vec<Panel>,
+    desktop_panels: Vec<Panel>,
+    compact_panel: CompactPanel,
     scene_rows: SceneRows,
     rename: Option<String>,
     fit_requested: bool,
@@ -180,7 +181,8 @@ impl Editor {
             label: None,
             fill: 0,
             sketch: true,
-            open_panels: Vec::new(),
+            desktop_panels: Vec::new(),
+            compact_panel: CompactPanel::default(),
             scene_rows: SceneRows::default(),
             rename: None,
             fit_requested: true,
