@@ -1439,6 +1439,9 @@ async function equationSmoke() {
   const page = await openSketch({ width: 1100, height: 720 });
   const clip = { x: 400, y: 226, width: 240, height: 68 };
   const status = { x: 8, y: 657, width: 380, height: 56 };
+  const equationInk = Buffer.from([0x7d, 0x74, 0x97, 0xff]);
+  // Sample the artboard under the draft popup and look for the equation glyphs.
+  const committedEquation = frame => pixel(frame, 20, 58) === 0xfef7ffff && frame.data.includes(equationInk);
   const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
   const activate = async (name) => {
     const button = control(name).and(page.locator(":enabled"));
@@ -1456,7 +1459,6 @@ async function equationSmoke() {
     await equation(source).waitFor({ state: "attached" });
   };
   try {
-    const empty = await capture(page, clip);
     await activate("Text");
     await page.mouse.click(520, 258);
     await activate("Math equation");
@@ -1464,7 +1466,7 @@ async function equationSmoke() {
     await enterFormula("frac(x, 2) = 3");
     await activate("Apply equation");
     await control("Undo add label").waitFor({ state: "attached" });
-    const initial = await expectFrame(page, clip, frame => !frame.data.equals(empty.data), "the fraction did not render");
+    const initial = await expectFrame(page, clip, committedEquation, "the committed fraction did not render");
 
     await activate("Drawing files");
     const download = page.waitForEvent("download", { timeout: 5000 });
@@ -1494,7 +1496,8 @@ async function equationSmoke() {
     await enterFormula("sqrt(x) = 4", true);
     await activate("Apply equation");
     await control("Undo edit label").waitFor({ state: "attached" });
-    await expectFrame(page, clip, frame => !frame.data.equals(initial.data), "the revised equation did not render");
+    await expectFrame(page, clip, frame => committedEquation(frame) && !frame.data.equals(initial.data),
+      "the revised equation did not render");
     await activate("View");
     await activate("Source");
     const exported = page.waitForEvent("download", { timeout: 5000 });
