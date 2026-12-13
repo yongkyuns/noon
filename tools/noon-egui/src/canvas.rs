@@ -150,6 +150,13 @@ impl Canvas {
         self.surface != Some((rect, scale))
     }
 
+    pub fn reset_document(&mut self) {
+        self.displayed = None;
+        self.preparer = FramePreparer::new();
+        self.renderer.reset_retained_source_state(&self.gpu.device);
+        self.sequence = 0;
+    }
+
     fn pointer_position(&self, position: egui::Pos2) -> Option<NativePointerPosition> {
         let frame = self.displayed.as_ref()?;
         let local = position - self.surface?.0.min;

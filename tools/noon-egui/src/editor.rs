@@ -3,14 +3,15 @@ use eframe::egui::{
 };
 use noon::Mobject;
 use noon_core::{
-    Color, NativePointerCancellation, SemanticPaint, Vec2, DEFAULT_FRAME_HEIGHT,
+    Color, NativePointerCancellation, SemanticPaint, StoredGeometry, Vec2, DEFAULT_FRAME_HEIGHT,
     DEFAULT_FRAME_WIDTH,
 };
 
 use crate::{
     canvas::Canvas,
     document::{Document, HistoryDirection},
-    files::save_python,
+    files::{pick_project, save_project, save_python, ProjectPicker},
+    recovery::Recovery,
     theme,
 };
 
@@ -64,6 +65,11 @@ enum Gesture {
     },
 }
 
+enum PendingDrawing {
+    Open(Document, String),
+    Recover(Document),
+}
+
 pub(crate) struct Editor {
     document: Document,
     canvas: Canvas,
@@ -77,8 +83,12 @@ pub(crate) struct Editor {
     source_open: bool,
     fit_requested: bool,
     focus_canvas: bool,
-    python: Option<String>,
+    python: Option<Result<String, String>>,
     output: String,
+    project_name: String,
+    project_picker: Option<ProjectPicker>,
+    replacement: Option<PendingDrawing>,
+    recovery: Recovery,
     status: String,
 }
 
@@ -91,7 +101,7 @@ impl Editor {
             .clone()
             .ok_or("Noon Sketch requires a WGPU device")?;
         theme::configure(&cc.egui_ctx);
-        Ok(Self {
+        let mut editor = Self {
             document: Document::new()?,
             canvas: Canvas::new(gpu),
             tool: Tool::Rectangle,
@@ -106,8 +116,25 @@ impl Editor {
             focus_canvas: false,
             python: None,
             output: "diagram.py".into(),
+            project_name: "drawing.noon".into(),
+            project_picker: None,
+            replacement: None,
+            recovery: Recovery::new(),
             status: String::new(),
-        })
+        };
+        match editor
+            .recovery
+            .load()
+            .and_then(|bytes| bytes.as_deref().map(prepare_project).transpose())
+        {
+            Ok(Some(mut project)) => {
+                project.mark_recovered();
+                editor.replacement = Some(PendingDrawing::Recover(project));
+            }
+            Ok(None) => {}
+            Err(error) => editor.status = format!("Could not read the recovery copy. {error}"),
+        }
+        Ok(editor)
     }
 
     fn cancel_gesture(&mut self, reason: NativePointerCancellation) {
@@ -161,7 +188,7 @@ impl Editor {
                 let selected = self
                     .selected
                     .as_ref()
-                    .and_then(|object| self.document.rectangle(object.node_id()));
+                    .and_then(|object| self.document.root_object(object.node_id()));
                 self.select(selected);
                 self.python = None;
                 self.status.clear();
@@ -180,6 +207,137 @@ impl Editor {
             .refresh_drag_targets()
             .err()
             .map_or_else(String::new, |error| error.to_string());
+    }
+
+    fn begin_open(&mut self, ctx: &egui::Context) {
+        self.cancel_gesture(NativePointerCancellation::Cancelled);
+        match pick_project(ctx) {
+            Ok(picker) => self.project_picker = Some(picker),
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn receive_open(&mut self) {
+        let Some(result) = self.project_picker.as_ref().and_then(ProjectPicker::take) else {
+            return;
+        };
+        self.project_picker = None;
+        let opened = result.and_then(|file| {
+            file.map(|file| prepare_project(&file.bytes).map(|document| (document, file.name)))
+                .transpose()
+        });
+        match opened {
+            Ok(Some((document, name))) if self.document.is_dirty() => {
+                self.replacement = Some(PendingDrawing::Open(document, name))
+            }
+            Ok(Some((document, name))) => self.replace_document(document, name),
+            Ok(None) => {}
+            Err(error) => self.status = format!("Could not open drawing. {error}"),
+        }
+    }
+
+    fn replace_document(&mut self, document: Document, name: String) {
+        self.cancel_gesture(NativePointerCancellation::Cancelled);
+        self.selected = None;
+        self.python = None;
+        self.canvas.reset_document();
+        self.document = document;
+        self.fit_requested = true;
+        self.tool = Tool::Select;
+        self.status = if self.document.is_dirty() {
+            "Restored the recovery copy.".to_owned()
+        } else {
+            match self.recovery.clear() {
+                Ok(()) => format!("Opened {name}."),
+                Err(error) => format!("Opened {name}. Could not remove the recovery copy. {error}"),
+            }
+        };
+        self.recovery.follow(&self.document);
+        self.project_name = name;
+    }
+
+    fn save_drawing(&mut self) {
+        self.cancel_gesture(NativePointerCancellation::Cancelled);
+        let bytes = match self.document.project_bytes() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.status = format!("Could not save drawing. {error}");
+                return;
+            }
+        };
+        #[cfg(target_arch = "wasm32")]
+        let recovery = self.recovery.flush_with_bytes(&self.document, Some(&bytes));
+        match save_project(&self.project_name, &bytes) {
+            Ok(Some(name)) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.document.mark_saved();
+                    self.status = format!("Saved {name}.");
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.status = format!("Download requested for {name}.");
+                    if let Err(error) = recovery {
+                        self.status
+                            .push_str(&format!(" Could not update the recovery copy. {error}"));
+                    }
+                }
+                self.project_name = name;
+            }
+            Ok(None) => {}
+            Err(error) => self.status = format!("Could not save drawing. {error}"),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn flush_recovery(&mut self) -> Result<(), String> {
+        self.recovery.flush(&self.document)
+    }
+
+    fn replace_dialog(&mut self, ctx: &egui::Context) {
+        let Some(pending) = &self.replacement else {
+            return;
+        };
+        let recovering = matches!(pending, PendingDrawing::Recover(_));
+        let (heading, message, cancel, accept) = if recovering {
+            (
+                "Recover your drawing?",
+                "Sketch saved a copy of your unsaved edits.",
+                "Discard recovery copy",
+                "Restore drawing",
+            )
+        } else {
+            (
+                "Open another drawing?",
+                "The current drawing has unsaved changes.",
+                "Keep editing",
+                "Discard changes and open",
+            )
+        };
+        let dialog = egui::Modal::new(egui::Id::unique("replace drawing")).show(ctx, |ui| {
+            ui.heading(heading);
+            ui.label(message);
+            ui.horizontal(|ui| (ui.button(cancel).clicked(), ui.button(accept).clicked()))
+                .inner
+        });
+        let (cancelled, accepted) = dialog.inner;
+        if accepted {
+            match self.replacement.take() {
+                Some(PendingDrawing::Open(document, name)) => self.replace_document(document, name),
+                Some(PendingDrawing::Recover(document)) => {
+                    self.replace_document(document, "recovered.noon".to_owned())
+                }
+                None => {}
+            }
+            ctx.request_repaint();
+        } else if cancelled || dialog.should_close() {
+            self.replacement = None;
+            if recovering && cancelled {
+                if let Err(error) = self.recovery.clear() {
+                    self.status = format!("Could not remove the recovery copy. {error}");
+                }
+            }
+        }
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -218,7 +376,7 @@ impl Editor {
             self.cancel_gesture(NativePointerCancellation::CaptureLost);
             return;
         }
-        if ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
+        if self.replacement.is_some() || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
             return;
         }
         if ctx.input_mut(|input| input.consume_shortcut(&REDO)) {
@@ -281,6 +439,7 @@ impl Editor {
                                 });
                             });
                             theme::describe(view, "View", None);
+                            self.file_menu(ui);
                         });
                     });
             });
@@ -317,6 +476,35 @@ impl Editor {
                     });
                 });
         }
+    }
+
+    fn file_menu(&mut self, ui: &mut egui::Ui) {
+        let (files, _) = egui::containers::menu::MenuButton::from_button(theme::icon(
+            theme::FOLDER,
+        ))
+        .ui(ui, |ui| {
+            if ui
+                .add_enabled(self.project_picker.is_none(), Button::new("Open drawing…"))
+                .clicked()
+            {
+                ui.close();
+                self.begin_open(ui.ctx());
+            }
+            let label = if cfg!(target_arch = "wasm32") {
+                "Download drawing"
+            } else {
+                "Save drawing…"
+            };
+            if ui.button(label).clicked() {
+                ui.close();
+                self.save_drawing();
+            }
+            if self.document.is_dirty() {
+                ui.separator();
+                ui.label("Unsaved changes");
+            }
+        });
+        theme::describe(files, "Drawing files", None);
     }
 
     fn history_button(&mut self, ui: &mut egui::Ui, direction: HistoryDirection) {
@@ -361,7 +549,7 @@ impl Editor {
         }
         ui.separator();
         let mut selected = None;
-        let objects = match self.document.rectangles() {
+        let objects = match self.document.root_objects() {
             Ok(objects) => objects,
             Err(error) => {
                 ui.label(error.to_string());
@@ -383,11 +571,17 @@ impl Editor {
                             .selected
                             .as_ref()
                             .is_some_and(|item| item.node_id() == object.node_id());
+                        let label = self
+                            .document
+                            .execution
+                            .scene()
+                            .authored_name(object.into())
+                            .ok()
+                            .flatten()
+                            .map(|name| name.to_string())
+                            .unwrap_or_else(|| format!("{} {}", object_kind(object), index + 1));
                         if ui
-                            .add_enabled(
-                                can_edit,
-                                Button::new(format!("Rectangle {}", index + 1)).selected(current),
-                            )
+                            .add_enabled(can_edit, Button::new(label).selected(current))
                             .clicked()
                         {
                             selected = Some(object.clone());
@@ -402,63 +596,76 @@ impl Editor {
     }
 
     fn properties(&mut self, ui: &mut egui::Ui) {
-        let previous = self.fill;
-        let label = ui.label(if self.selected.is_some() {
-            "Rectangle fill"
-        } else {
-            "New rectangle fill"
+        let current = self.selected.as_ref().map_or(Some(self.fill), |object| {
+            let state = object.state().ok()?;
+            let SemanticPaint::Solid(fill) = state.style.fill? else {
+                return None;
+            };
+            PALETTE.iter().position(|(_, color)| *color == fill)
         });
+        let mut chosen = None;
+        let label = ui.label(self.selected.as_ref().map_or_else(
+            || "New rectangle fill".to_owned(),
+            |object| format!("{} fill", object_kind(object)),
+        ));
         egui::ComboBox::from_id_salt("rectangle-fill")
             .width(116.0)
-            .selected_text(PALETTE[self.fill].0)
+            .selected_text(current.map_or("Custom", |index| PALETTE[index].0))
             .show_ui(ui, |ui| {
                 for (index, (name, color)) in PALETTE.iter().enumerate() {
                     let rgb =
                         [color.red, color.green, color.blue].map(|v| (255.0 * v).round() as u8);
                     let swatch = egui::RichText::new(format!("●  {name}"))
                         .color(Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
-                    if ui.selectable_value(&mut self.fill, index, swatch).clicked() {
+                    if ui
+                        .selectable_label(current == Some(index), swatch)
+                        .clicked()
+                    {
+                        chosen = Some(index);
                         ui.close();
                     }
                 }
             })
             .response
             .labelled_by(label.id);
-        if self.fill != previous {
-            if let Some(object) = &self.selected {
-                match self.document.set_fill(object, PALETTE[self.fill].1) {
-                    Ok(changed) => {
-                        if changed {
-                            self.python = None;
-                        }
-                        self.status.clear();
+        if let Some(index) = chosen.filter(|index| Some(*index) != current) {
+            let changed = self.selected.as_ref().map_or(Ok(false), |object| {
+                self.document.set_fill(object, PALETTE[index].1)
+            });
+            match changed {
+                Ok(changed) => {
+                    self.fill = index;
+                    if changed {
+                        self.python = None;
                     }
-                    Err(error) => {
-                        self.fill = previous;
-                        self.status = error.to_string();
-                    }
+                    self.status.clear();
                 }
+                Err(error) => self.status = error.to_string(),
             }
         }
         ui.checkbox(&mut self.sketch, "Hand-drawn outline for new shapes");
         let delete = theme::icon(theme::DELETE).shortcut_text("Del");
         let response = ui.add_enabled(self.selected.is_some(), delete);
-        if theme::describe(response, "Delete rectangle", None).clicked() {
+        if theme::describe(response, "Delete object", None).clicked() {
             self.delete_selection();
         }
     }
 
     fn source(&mut self, ui: &mut egui::Ui) {
-        if self.python.is_none() {
-            match self.document.execution.scene().to_authoring_python() {
-                Ok(python) => self.python = Some(python),
-                Err(error) => {
-                    ui.label(error.to_string());
-                    return;
-                }
+        let output = self.python.get_or_insert_with(|| {
+            self.document
+                .execution
+                .scene()
+                .to_authoring_python()
+                .map_err(|error| error.to_string())
+        });
+        let python = match output.as_deref() {
+            Ok(python) => python,
+            Err(error) => {
+                ui.label(error.as_str());
+                return;
             }
-        }
-        let python = self.python.as_deref().unwrap();
+        };
         ui.horizontal_wrapped(|ui| {
             if theme::describe(ui.add(theme::icon(theme::COPY)), "Copy Python", None).clicked() {
                 ui.ctx().copy_text(python.to_owned());
@@ -495,7 +702,7 @@ impl Editor {
             .press(&mut self.document, pointer, modifiers, drag)
         {
             Ok(target) => {
-                self.select(target.and_then(|id| self.document.rectangle(id)));
+                self.select(target.and_then(|id| self.document.root_object(id)));
                 if self.document.execution.session().translation_drag_active() {
                     self.gesture = Some(Gesture::Move { previous: pointer });
                 }
@@ -756,6 +963,7 @@ impl Editor {
 impl eframe::App for Editor {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.receive_open();
         self.shortcuts(&ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -765,6 +973,39 @@ impl eframe::App for Editor {
             self.panels(&ctx);
         }
         self.floating_controls(&ctx);
+        self.replace_dialog(&ctx);
+        if let Err(error) = self.recovery.tick(&ctx, &self.document) {
+            self.status = format!("Could not update the recovery copy. {error}");
+            ctx.request_repaint();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn on_exit(&mut self) {
+        if let Err(error) = self.recovery.flush(&self.document) {
+            eprintln!("Noon Sketch could not save its recovery copy. {error}");
+        }
+    }
+}
+
+fn prepare_project(bytes: &[u8]) -> Result<Document, String> {
+    let mut document = Document::open_project(bytes).map_err(|error| error.to_string())?;
+    document
+        .refresh_drag_targets()
+        .map_err(|error| error.to_string())?;
+    Ok(document)
+}
+
+fn object_kind(object: &Mobject) -> &'static str {
+    match object
+        .state()
+        .ok()
+        .and_then(|state| state.content.geometry())
+    {
+        Some(StoredGeometry::Rectangle { .. }) => "Rectangle",
+        Some(StoredGeometry::Circle { .. }) => "Circle",
+        Some(StoredGeometry::Line { .. }) => "Line",
+        _ => "Object",
     }
 }
 
