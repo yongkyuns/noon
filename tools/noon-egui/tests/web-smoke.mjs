@@ -1485,6 +1485,93 @@ async function keyboardMoveSmoke() {
   }
 }
 
+async function sceneKeyboardSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const canvas = page.locator("#sketch");
+  const control = name => canvas.getByText(name, { exact: true });
+  const activate = async name => {
+    const button = control(name).and(page.locator(":enabled"));
+    await button.waitFor({ state: "attached" });
+    await button.focus();
+    await page.keyboard.press("Enter");
+  };
+  const count = 1000;
+  const card = index => `Card ${String(index + 1).padStart(4, "0")}`;
+  const selected = index => control(card(index)).and(page.locator(':focus[aria-pressed="true"]'));
+  const command = process.platform === "darwin" ? "Meta" : "Control";
+  const save = async () => {
+    await canvas.focus();
+    const [download] = await Promise.all([
+      page.waitForEvent("download", { timeout: 5000 }),
+      page.keyboard.press(`${command}+s`),
+    ]);
+    return readFile(await download.path());
+  };
+  try {
+    const example = JSON.parse(await readFile(new URL("fixtures/connected-cards.noon", import.meta.url)));
+    const original = {
+      version: example.version,
+      objects: Array.from({ length: count }, (_, index) => {
+        const object = structuredClone(example.objects[0]);
+        object.name = card(index);
+        object.content.size = { x: 0.24, y: 0.18 };
+        object.transform.translation = { x: (index % 40 - 19.5) * 0.31, y: (12 - Math.floor(index / 40)) * 0.24, z: 0 };
+        return object;
+      }),
+      roots: Array.from({ length: count }, (_, object) => ({ object })),
+      tracks: [{ object: count - 1, timing: { start_time: 0, duration: 1, easing: "smooth" }, action: { kind: "reveal" } }],
+    };
+    const picker = page.waitForEvent("filechooser", { timeout: 5000 });
+    await page.keyboard.press(`${command}+o`);
+    await (await picker).setFiles({
+      name: "scene-list.noon", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(original)),
+    });
+    for (const panel of ["Scene", "Source", "Timeline"]) {
+      await activate("View");
+      await activate(panel);
+      await control(panel).waitFor({ state: "detached" });
+    }
+    await control("Copy Python").waitFor({ state: "attached" });
+    const before = await save();
+    assert.equal(JSON.parse(before).objects.length, count);
+    await activate(card(0));
+    await selected(0).waitFor({ state: "attached" });
+    await page.keyboard.press("ArrowDown");
+    await selected(1).waitFor({ state: "attached" });
+    await page.keyboard.press("End");
+    await selected(count - 1).waitFor({ state: "attached" });
+    assert.equal(await control(card(0)).count(), 0);
+    assert.ok(await canvas.getByText(/^Card \d{4}$/).count() <= 12, "too many offscreen Scene rows were exposed");
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await selected(count - 1).count(), 1);
+    await page.keyboard.press("Home");
+    await selected(0).waitFor({ state: "attached" });
+    await page.keyboard.press("End");
+    await selected(count - 1).waitFor({ state: "attached" });
+    assert.ok((await save()).equals(before), "scene navigation changed the drawing");
+    assert.equal(await control("Undo move object").count(), 0);
+
+    const duration = control("Edit Reveal duration (s)");
+    await activate("Edit Reveal duration (s)");
+    await page.locator("input:focus").waitFor({ state: "attached" });
+    await page.keyboard.press(command + "+a");
+    await page.keyboard.insertText("2");
+    await duration.and(page.locator('[aria-description="2"]')).waitFor({ state: "attached" });
+    await page.keyboard.press("Enter");
+    await control("Undo edit animation").waitFor({ state: "attached" });
+    await activate("Preview drawing");
+    await activate("Preview end");
+    await canvas.locator('[role="slider"][aria-label="Preview"][aria-valuenow="2"]').waitFor({ state: "attached" });
+    await activate("Return to layout");
+    await activate("Undo edit animation");
+    await control("Redo edit animation").waitFor({ state: "attached" });
+    await duration.and(page.locator('[aria-description="1"]')).waitFor({ state: "attached" });
+    assert.ok((await save()).equals(before), "Undo after preview did not restore the large drawing");
+  } finally {
+    await page.close();
+  }
+}
+
 async function timelineKeyboardSmoke() {
   const page = await openSketch({ width: 1100, height: 720 });
   const canvas = page.locator("#sketch");
@@ -1904,6 +1991,7 @@ try {
   if (!useWebKit) await labelsSmoke();
   await keyboardPlacementSmoke();
   await keyboardMoveSmoke();
+  await sceneKeyboardSmoke();
   await timelineKeyboardSmoke();
   await shapePaletteSmoke();
   await signalHandoffSmoke();

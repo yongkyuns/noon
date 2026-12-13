@@ -17,7 +17,7 @@ mod source;
 mod stroke;
 use label::LabelDraft;
 use motion::Motion;
-use panels::Panel;
+use panels::{Panel, SceneRows};
 use points::PointEdit;
 use source::GeneratedPython;
 use stroke::StrokeSamples;
@@ -138,6 +138,7 @@ pub(crate) struct Editor {
     fill: usize,
     sketch: bool,
     open_panels: Vec<Panel>,
+    scene_rows: SceneRows,
     rename: Option<String>,
     fit_requested: bool,
     focus_canvas: bool,
@@ -182,6 +183,7 @@ impl Editor {
             fill: 0,
             sketch: true,
             open_panels: Vec::new(),
+            scene_rows: SceneRows::default(),
             rename: None,
             fit_requested: true,
             focus_canvas: false,
@@ -410,6 +412,7 @@ impl Editor {
     fn replace_document(&mut self, document: Document, file: ProjectFile) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         self.motion = Motion::default();
+        self.scene_rows = SceneRows::default();
         self.label = None;
         self.select(None);
         self.python = None;
@@ -476,6 +479,7 @@ impl Editor {
         self.cancel_gesture(NativePointerCancellation::CaptureLost);
         self.project_picker = None;
         self.motion.timeline_rows.clear();
+        self.scene_rows = SceneRows::default();
         if let Err(error) = self.document.execution.show_authoring_layout() {
             self.status = error.to_string();
         }
@@ -645,7 +649,7 @@ impl Editor {
         if self.point_edit.is_some() {
             return;
         }
-        if self.timeline_shortcuts(ctx) {
+        if self.timeline_shortcuts(ctx) || self.scene_navigation(ctx) {
             return;
         }
         if plain(Key::Delete) || plain(Key::Backspace) {
@@ -987,37 +991,71 @@ impl Editor {
             ui.label("No objects yet");
         } else {
             let row_height = ui.spacing().interact_size.y;
-            egui::ScrollArea::vertical()
-                .max_height((ui.available_height() - 59.0).clamp(36.0, 260.0))
-                .show_rows(ui, row_height, objects.len(), |ui, range| {
-                    for index in range {
-                        let object = &objects[index];
-                        let current = self
-                            .group_draft
-                            .as_ref()
-                            .map_or(self.selected.as_ref() == Some(object), |draft| {
-                                draft.contains(object)
-                            });
-                        let available = can_edit
-                            && (self.group_draft.is_none() || self.document.is_root_object(object));
-                        let label = self
-                            .document
-                            .execution
-                            .scene()
-                            .authored_name(object.into())
-                            .ok()
-                            .flatten()
-                            .map(|name| name.to_string())
-                            .unwrap_or_else(|| format!("{} {}", object_kind(object), index + 1));
-                        let row = Button::new(label)
-                            .selected(current)
-                            .truncate()
-                            .min_size(egui::vec2(ui.available_width(), row_height));
-                        if ui.add_enabled(available, row).clicked() {
-                            selected = Some(object.clone());
+            let height = (ui.available_height() - 59.0).clamp(row_height, 260.0);
+            let pending = self.scene_rows.jump.take().and_then(|(node, scroll)| {
+                objects
+                    .iter()
+                    .position(|object| object.node_id() == node)
+                    .map(|index| (index, scroll))
+            });
+            let mut list = egui::ScrollArea::vertical().max_height(height);
+            if let Some((index, true)) = pending {
+                let stride = row_height + ui.spacing().item_spacing.y;
+                let content_height = stride * (objects.len() - 1) as f32 + row_height;
+                let offset = (stride * index as f32).min((content_height - height).max(0.0));
+                list = list.vertical_scroll_offset(offset);
+            }
+            let mut matched_focus = false;
+            list.show_rows(ui, row_height, objects.len(), |ui, range| {
+                for index in range {
+                    let object = &objects[index];
+                    let node = object.node_id();
+                    let current = self
+                        .group_draft
+                        .as_ref()
+                        .map_or(self.selected.as_ref() == Some(object), |draft| {
+                            draft.contains(object)
+                        });
+                    let available = can_edit
+                        && (self.group_draft.is_none() || self.document.is_root_object(object));
+                    let label = self
+                        .document
+                        .execution
+                        .scene()
+                        .authored_name(object.into())
+                        .ok()
+                        .flatten()
+                        .map(|name| name.to_string())
+                        .unwrap_or_else(|| format!("{} {}", object_kind(object), index + 1));
+                    let row = Button::new(label)
+                        .selected(current)
+                        .truncate()
+                        .min_size(egui::vec2(ui.available_width(), row_height));
+                    let scope = ui.make_persistent_id(("Scene object", node));
+                    let row = ui
+                        .scope_builder(egui::UiBuilder::new().scope_id(scope), |ui| {
+                            ui.add_enabled(available, row)
+                        })
+                        .inner;
+                    if row.enabled() && self.group_draft.is_none() && ui.is_rect_visible(row.rect) {
+                        self.scene_rows.record(ui, &row, index, node);
+                        if pending.is_some_and(|(target, _)| index == target) {
+                            matched_focus = true;
+                            row.request_focus();
+                            #[cfg(target_arch = "wasm32")]
+                            crate::web_accessibility::request_focus(ui.ctx(), row.id);
+                            ui.ctx().request_repaint();
                         }
                     }
-                });
+                    if row.clicked() {
+                        selected = Some(object.clone());
+                    }
+                }
+            });
+            if let Some((index, false)) = pending.filter(|_| !matched_focus) {
+                self.scene_rows.jump = Some((objects[index].node_id(), true));
+                ui.ctx().request_repaint();
+            }
         }
         if let Some(object) = selected {
             if self.group_draft.is_some() {
@@ -1676,6 +1714,7 @@ impl eframe::App for Editor {
         let painted = publication(self);
 
         self.motion.timeline_rows.clear();
+        self.scene_rows.clear_visible();
         self.panels(&ctx);
         self.floating_controls(&ctx);
         self.motion_controls(&ctx);
