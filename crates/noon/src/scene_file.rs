@@ -217,9 +217,12 @@ impl FileMember {
                     return Ok(());
                 };
                 let key = |node| {
-                    indices.get(&node).copied().ok_or(SceneFileError::Unsupported(
-                        "both referenced connection endpoints must belong to the drawing",
-                    ))
+                    indices
+                        .get(&node)
+                        .copied()
+                        .ok_or(SceneFileError::Unsupported(
+                            "both referenced connection endpoints must belong to the drawing",
+                        ))
                 };
                 *endpoints = [key(start)?, key(end)?];
             }
