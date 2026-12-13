@@ -406,7 +406,11 @@ async function accessibilitySmoke() {
     await (await chooseProject()).element().dispatchEvent("cancel");
     await page.locator('input[type="file"]').waitFor({ state: "detached" });
     await openProject(Buffer.from('{"version":99}'));
+    await control("Done").waitFor({ state: "attached" });
+    assert.match(await control("Done").getAttribute("aria-description"), /format version 99/);
     assert.equal(await control("Discard changes and open").count(), 0);
+    await activate("Done");
+    await control("Done").waitFor({ state: "detached" });
     await expectFrame(page, clip, atOriginal, "an unsupported file replaced the active drawing");
 
     await openProject(bytes);
@@ -555,6 +559,85 @@ async function recoverySmoke({ hasTouch = false } = {}) {
     assert.ok(await file.failure(), "the test must deny the browser download");
     await control("Download drawing").waitFor({ state: "detached" });
     assert.equal(await backup(), latest, "a denied download removed the recovery copy");
+  } finally {
+    await page.close();
+  }
+}
+
+async function unreadableDrawingSmoke() {
+  const key = "noon-sketch-recovery";
+  const original = '{"version":99}';
+  const page = await openSketch({ width: 390, height: 760 }, {
+    init: () => sessionStorage.setItem("noon-sketch-recovery", '{"version":99}'),
+  });
+  const canvas = page.locator("#sketch");
+  const control = (name) => canvas.getByText(name, { exact: true });
+  const backup = () => page.evaluate((key) => sessionStorage.getItem(key), key);
+  const activate = async (name) => {
+    await control(name).focus();
+    await page.keyboard.press("Enter");
+  };
+  const command = process.platform === "darwin" ? "Meta" : "Control";
+  const open = async (name, buffer, expected) => {
+    const chooser = page.waitForEvent("filechooser", { timeout: 5000 });
+    await page.keyboard.press(`${command}+o`);
+    await (await chooser).setFiles({ name, mimeType: "application/json", buffer });
+    await control("Done").waitFor({ state: "attached" });
+    const description = await control("Done").getAttribute("aria-description");
+    assert.ok(description.includes(name));
+    assert.match(description, expected);
+    assert.equal(await control("Drawing files").count(), 0, "modal exposed the background toolbar");
+    await page.keyboard.press("Escape");
+    await control("Done").waitFor({ state: "detached" });
+  };
+  try {
+    const keep = control("Keep recovery copy");
+    await keep.waitFor({ state: "attached" });
+    assert.match(await keep.getAttribute("aria-description"), /format version 99.*Automatic recovery is paused/s);
+    await page.waitForFunction(() => document.activeElement?.textContent === "Keep recovery copy");
+    assert.equal(await canvas.locator('[role="dialog"]').getAttribute("aria-modal"), "true");
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.locator(":focus").textContent(), "Discard recovery copy");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator(":focus").textContent(), "Keep recovery copy");
+    await page.keyboard.press("Enter");
+    await keep.waitFor({ state: "detached" });
+    await canvas.focus();
+    await page.keyboard.press("r");
+    await page.keyboard.press("Enter");
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+
+    await open("broken.noon", Buffer.from('{"version":'), /incomplete or malformed/);
+    const fixture = await readFile(new URL("../examples/rise-over-run.noon", import.meta.url));
+    if (equations) {
+      const missingFont = Buffer.from(fixture.toString().replace('"font": "Arimo"', '"font": "Noon Missing Test Font"'));
+      await open("missing-font.noon", missingFont, /Noon Missing Test Font.*unavailable/);
+    } else {
+      await open("equations.noon", fixture, /build with equations enabled/);
+    }
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    await activate("Drawing files");
+    const projectDownload = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const drawing = await projectDownload;
+    assert.equal(drawing.suggestedFilename(), "drawing.noon");
+    const authored = await readFile(await drawing.path(), "utf8");
+    assert.equal(JSON.parse(authored).objects.length, 1, "failed open changed the authored drawing");
+    assert.equal(await backup(), original, "saving the new drawing overwrote the protected copy");
+
+    await activate("Drawing files");
+    await activate("Recovery copy…");
+    const copyDownload = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download recovery copy");
+    const copy = await copyDownload;
+    assert.equal(copy.suggestedFilename(), "recovered.noon");
+    assert.equal(await readFile(await copy.path(), "utf8"), original);
+    assert.equal(await backup(), original, "downloading removed the protected copy");
+
+    await activate("Drawing files");
+    await activate("Recovery copy…");
+    await activate("Discard recovery copy");
+    await page.waitForFunction(([key, authored]) => sessionStorage.getItem(key) === authored, [key, authored]);
   } finally {
     await page.close();
   }
@@ -803,6 +886,7 @@ async function motionSmoke() {
     await page.keyboard.press(`${command}+o`);
     await (await picker).setFiles({ name: "animated.noon", mimeType: "application/json", buffer: animatedProject });
     await activate("Discard changes and open");
+    await control("Discard changes and open").waitFor({ state: "detached" });
     await control("Undo edit animation").waitFor({ state: "detached" });
     await control("Animate").waitFor({ state: "detached" });
     await activate("Preview drawing");
@@ -1147,6 +1231,7 @@ async function labelsSmoke() {
     await activate("Open drawing…");
     await (await chooser).setFiles({ name: "label.noon", mimeType: "application/json", buffer: project });
     await activate("Discard changes and open");
+    await control("Discard changes and open").waitFor({ state: "detached" });
     await control("Undo add label").waitFor({ state: "detached" });
     await page.mouse.click(520, 255);
     await control("Edit label").waitFor({ state: "attached" });
@@ -1222,6 +1307,7 @@ async function freehandSmoke() {
     await activate("Open drawing…");
     await (await chooser).setFiles({ name: "ink.noon", mimeType: "application/json", buffer: project });
     await activate("Discard changes and open");
+    await control("Discard changes and open").waitFor({ state: "detached" });
     await control("Undo draw stroke").waitFor({ state: "detached" });
     await page.mouse.click(456, 278);
     await control("Animate").waitFor({ state: "attached" });
@@ -1339,6 +1425,7 @@ async function equationSmoke() {
     await activate("Open drawing…");
     await (await picker).setFiles({ name: "equation.noon", mimeType: "application/json", buffer: original });
     await activate("Discard changes and open");
+    await control("Discard changes and open").waitFor({ state: "detached" });
     await control("Undo add label").waitFor({ state: "detached" });
     await activate("View");
     await activate("Scene");
@@ -1795,6 +1882,7 @@ async function signalHandoffSmoke() {
     await control("Undo draw rectangle").waitFor({ state: "attached" });
     await open();
     await activate("Discard changes and open");
+    await control("Discard changes and open").waitFor({ state: "detached" });
     await control("Undo draw rectangle").waitFor({ state: "detached" });
 
     await activate("Preview drawing");
@@ -2037,6 +2125,7 @@ async function connectorSmoke() {
 
     await open(revised);
     await activate("Discard changes and open");
+    await control("Discard changes and open").waitFor({ state: "detached" });
     await control("Undo edit connector").waitFor({ state: "detached" });
     await activate("Preview drawing");
     await activate("Preview end");
@@ -2057,6 +2146,7 @@ try {
   await graphicsRecoverySmoke();
   if (!useWebKit) await accessibilitySmoke();
   await recoverySmoke();
+  await unreadableDrawingSmoke();
   if (!useWebKit) await recoverySmoke({ hasTouch: true });
   await motionSmoke();
   await circleSmoke();
