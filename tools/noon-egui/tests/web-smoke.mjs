@@ -76,6 +76,14 @@ async function expectFrame(page, clip, predicate, label) {
 async function graphicsRecoverySmoke() {
   const page = await openSketch({ width: 1100, height: 720 }, {
     init: () => {
+      const setItem = Storage.prototype.setItem;
+      window.rejectSketchRecovery = true;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "noon-sketch-recovery" && window.rejectSketchRecovery) {
+          throw new DOMException("Test recovery storage is full", "QuotaExceededError");
+        }
+        return setItem.call(this, key, value);
+      };
       const requestDevice = GPUAdapter.prototype.requestDevice;
       window.sketchDevices = [];
       GPUAdapter.prototype.requestDevice = async function (...args) {
@@ -93,6 +101,7 @@ async function graphicsRecoverySmoke() {
     await page.keyboard.press("Enter");
   };
   const retry = page.getByRole("button", { name: "Retry graphics" });
+  const recoveryWarning = "The recovery copy could not be updated. Save the drawing after graphics restarts.";
   const center = { x: 550, y: 360, width: 8, height: 8 };
 
   try {
@@ -114,12 +123,17 @@ async function graphicsRecoverySmoke() {
     });
     assert.equal(reason, "destroyed");
     await retry.waitFor({ state: "visible" });
+    await page.getByRole("status").filter({ hasText: recoveryWarning }).waitFor({ state: "visible" });
     await page.mouse.up();
     assert.equal(await retry.evaluate(button => button === document.activeElement), true);
     await page.evaluate(() => { window.rejectSketchDevice = true; });
     await page.keyboard.press("Enter");
-    await page.getByText("Sketch could not restart graphics. Try again.", { exact: true }).waitFor({ state: "visible" });
-    await page.evaluate(() => { window.rejectSketchDevice = false; });
+    await page.getByText(`Sketch could not restart graphics. Try again. ${recoveryWarning}`, { exact: true })
+      .waitFor({ state: "visible" });
+    await page.evaluate(() => {
+      window.rejectSketchDevice = false;
+      window.rejectSketchRecovery = false;
+    });
     assert.equal(await retry.evaluate(button => button === document.activeElement), true);
     await page.keyboard.press("Enter");
     await page.locator("#startup[hidden]").waitFor({ state: "attached" });

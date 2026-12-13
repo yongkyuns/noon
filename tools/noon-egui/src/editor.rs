@@ -477,7 +477,11 @@ impl Editor {
         if let Err(error) = self.document.execution.show_authoring_layout() {
             self.status = error.to_string();
         }
-        let saved = self.flush_recovery();
+        let saved = if self.document.is_dirty() && self.recovery.preserved_reason().is_some() {
+            Err("Sketch is still keeping an earlier recovery copy.".to_owned())
+        } else {
+            self.flush_recovery()
+        };
         if let Err(error) = &saved {
             self.status = format!("Could not update the recovery copy. {error}");
         }
