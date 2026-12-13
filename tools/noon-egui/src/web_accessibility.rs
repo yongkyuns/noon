@@ -5,7 +5,10 @@ use eframe::egui::{
     accesskit::{Action, ActionData, ActionRequest, NodeId, Role, Toggled, TreeId, TreeUpdate},
 };
 use wasm_bindgen::prelude::*;
-use web_sys::{Document, Event, HtmlButtonElement, HtmlCanvasElement, HtmlElement, KeyboardEvent};
+use web_sys::{
+    Document, Event, HtmlButtonElement, HtmlCanvasElement, HtmlElement, HtmlInputElement,
+    KeyboardEvent,
+};
 
 use crate::editor::{file_shortcut, Editor};
 
@@ -487,27 +490,47 @@ impl CanvasAccessibility {
         Ok(())
     }
 
-    pub(crate) fn apply_focus_request(&self, ctx: &egui::Context) {
+    fn enabled_control(&self, id: NodeId) -> Option<&(Control, HtmlButtonElement)> {
+        self.rendered
+            .iter()
+            .find(|(control, _)| control.id == id && !control.disabled)
+    }
+
+    pub(crate) fn follow_focus_from_text_agent(&self, id: NodeId) {
+        // eframe inserts its text agent directly after the canvas.
+        let text_agent_focused = self.canvas.next_element_sibling().is_some_and(|element| {
+            element.is_instance_of::<HtmlInputElement>()
+                && self.document.active_element().as_ref() == Some(&element)
+        });
+        if !text_agent_focused {
+            return;
+        }
+        let Some((control, button)) = self.enabled_control(id) else {
+            return;
+        };
+        if !text_input(control.role) {
+            self.focus_after_output(button.clone().unchecked_into(), None);
+        }
+    }
+
+    pub(crate) fn apply_focus_request(&self, ctx: &egui::Context) -> bool {
         let Some(id) = ctx.data_mut(|data| {
             data.remove_temp::<Option<egui::Id>>(focus_request_id())
                 .flatten()
         }) else {
-            return;
+            return false;
         };
         let from = self.active_button();
         let target = if id == Editor::canvas_id() {
             self.canvas.clone().unchecked_into()
         } else {
-            let Some((_, button)) = self
-                .rendered
-                .iter()
-                .find(|(control, _)| control.id == id.accesskit_id() && !control.disabled)
-            else {
-                return;
+            let Some((_, button)) = self.enabled_control(id.accesskit_id()) else {
+                return false;
             };
             button.clone().unchecked_into()
         };
         self.focus_after_output(target, from);
+        true
     }
 
     fn focus_after_output(&self, target: HtmlElement, from: Option<HtmlButtonElement>) {

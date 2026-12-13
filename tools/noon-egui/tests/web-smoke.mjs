@@ -805,10 +805,13 @@ async function motionSmoke() {
     await page.keyboard.press("Backspace");
     await page.keyboard.insertText("1.5");
     await timeValue("Edit Move duration (s)", "1.5").waitFor({ state: "attached" });
-    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await control("Move easing").and(page.locator(":focus")).waitFor({ state: "attached" });
+    await page.keyboard.press("Tab");
+    await control("Change destination").and(page.locator(":focus")).waitFor({ state: "attached" });
+    await control("Undo edit animation").waitFor({ state: "attached" });
     await activate("View");
     await activate("Source");
-    await control("Undo edit animation").waitFor({ state: "attached" });
     await replaceSingleDigit("Edit Move start (s)", "0.5");
     await activate("Move easing");
     await activate("Linear");
