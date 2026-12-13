@@ -49,6 +49,12 @@ const SAVE_DRAWING_AS: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     Key::S,
 );
 const NUDGE_STEP: f64 = 0.1;
+const NUDGE_DIRECTIONS: [(Key, Vec2); 4] = [
+    (Key::ArrowLeft, Vec2::new(-1.0, 0.0)),
+    (Key::ArrowRight, Vec2::new(1.0, 0.0)),
+    (Key::ArrowDown, Vec2::new(0.0, -1.0)),
+    (Key::ArrowUp, Vec2::new(0.0, 1.0)),
+];
 const TWO_ROW_TOOLBAR_WIDTH: f32 = 488.0;
 const COMPACT_PANEL_TOP: f32 = 142.0;
 const DEFAULT_INK: Color = Color::from_hex(0x7D7497);
@@ -307,15 +313,12 @@ impl Editor {
                 if *modifiers != egui::Modifiers::NONE {
                     return true;
                 }
-                let direction = match key {
-                    Key::ArrowLeft => Vec2::new(-1.0, 0.0),
-                    Key::ArrowRight => Vec2::new(1.0, 0.0),
-                    Key::ArrowDown => Vec2::new(0.0, -1.0),
-                    Key::ArrowUp => Vec2::new(0.0, 1.0),
-                    _ => return true,
+                let Some((_, direction)) = NUDGE_DIRECTIONS.iter().find(|(arrow, _)| arrow == key)
+                else {
+                    return true;
                 };
                 if !repeat {
-                    motion += direction;
+                    motion += *direction;
                 }
                 false
             });
@@ -583,6 +586,8 @@ impl Editor {
         if self.motion.endpoint.is_some() {
             if plain(Key::Escape) {
                 self.cancel_gesture(NativePointerCancellation::Cancelled);
+            } else {
+                self.endpoint_shortcuts(ctx);
             }
             return;
         }

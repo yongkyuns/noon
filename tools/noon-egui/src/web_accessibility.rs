@@ -431,8 +431,21 @@ impl CanvasAccessibility {
                 if self.active_button().as_ref() != Some(&focused) {
                     focused.focus()?;
                 }
-            } else {
-                self.canvas.focus()?;
+            } else if let Some(window) = self.document.default_view() {
+                let (canvas, document) = (self.canvas.clone(), self.document.clone());
+                // Restore browser focus after eframe releases its output hook.
+                let restore = Closure::once_into_js(move || {
+                    if canvas.is_connected()
+                        && document
+                            .active_element()
+                            .is_none_or(|element| element.tag_name() == "BODY")
+                    {
+                        if let Err(error) = canvas.focus() {
+                            web_sys::console::error_1(&error);
+                        }
+                    }
+                });
+                window.queue_microtask(restore.unchecked_ref());
             }
         }
         Ok(())

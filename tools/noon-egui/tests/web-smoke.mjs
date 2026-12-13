@@ -1262,6 +1262,84 @@ async function keyboardPlacementSmoke() {
   }
 }
 
+async function keyboardMoveSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const canvas = page.locator("#sketch");
+  const control = (name) => canvas.getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).and(page.locator(":enabled")).focus();
+    await page.keyboard.press("Enter");
+  };
+  const draft = control("Cancel Move destination");
+  const focusDraft = async () => {
+    await draft.waitFor({ state: "attached" });
+    await canvas.and(page.locator(":focus")).waitFor({ state: "attached" });
+  };
+  const start = async () => {
+    await activate("Animate");
+    await activate("Move");
+    await focusDraft();
+  };
+  const download = async () => {
+    const command = process.platform === "darwin" ? "Meta" : "Control";
+    await canvas.focus();
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 5000 }),
+      page.keyboard.press(`${command}+s`),
+    ]);
+    return JSON.parse(await readFile(await file.path(), "utf8"));
+  };
+  const clip = { x: 636, y: 360, width: 1, height: 1 };
+  try {
+    await canvas.focus();
+    await page.keyboard.press("r");
+    await page.keyboard.press("Enter");
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    const original = await download();
+    const before = await capture(page, clip);
+    await start();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Escape");
+    await draft.waitFor({ state: "detached" });
+    assert.deepEqual(await download(), original);
+
+    await start();
+    for (let n = 0; n < 6; n++) await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await control("Undo add animation").waitFor({ state: "attached" });
+    assert.equal(await control("Edit Move duration (s)").count(), 0);
+    await activate("Preview drawing");
+    await activate("Play preview");
+    const slider = canvas.locator('[role="slider"][aria-label="Preview"]');
+    await slider.and(page.locator('[aria-valuenow="1"]')).waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => !frame.data.equals(before.data),
+      "the key-authored Move did not reach its destination");
+    await activate("Preview start");
+    await expectFrame(page, clip, frame => frame.data.equals(before.data),
+      "rewinding did not restore the key-authored Move");
+    await activate("Return to layout");
+    await slider.waitFor({ state: "detached" });
+    const moved = await download();
+    assert.deepEqual(moved.objects, original.objects);
+    assert.equal(moved.tracks.length, 1);
+    assert.ok(Math.abs(moved.tracks[0].action.to[0] - 0.6) < 1e-6);
+
+    await activate("Timeline");
+    await activate("Change destination");
+    await focusDraft();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await control("Undo edit animation").waitFor({ state: "attached" });
+    const revised = await download();
+    const expected = structuredClone(moved);
+    expected.tracks[0].action.to[1] = 0.2;
+    assert.deepEqual(revised, expected, "editing with the arrow keys changed a different authored value");
+  } finally {
+    await page.close();
+  }
+}
+
 async function signalHandoffSmoke() {
   const page = await openSketch({ width: 1100, height: 720 });
   const clip = { x: 125, y: 245, width: 850, height: 315 };
@@ -1534,6 +1612,7 @@ try {
   await groupingSmoke();
   if (!useWebKit) await labelsSmoke();
   await keyboardPlacementSmoke();
+  await keyboardMoveSmoke();
   await signalHandoffSmoke();
   if (equations) {
     await equationSmoke();
