@@ -7,36 +7,102 @@
     <style>
         html, body, canvas { width: 100%; height: 100%; margin: 0; }
         body { background: #fef7ff; color: #1d1b20; font: 16px system-ui, sans-serif; overflow: hidden; }
-        @media (prefers-color-scheme: dark) { body { background: #141218; color: #e6e0e9; } }
+        button { min-height: 44px; border: 0; border-radius: 24px; padding: 0 20px; background: #eaddff; color: #21005d; font: inherit; cursor: pointer; }
+        button:focus-visible { outline: 2px solid #6750a4; outline-offset: 2px; }
+        @media (prefers-color-scheme: dark) {
+            body { background: #141218; color: #e6e0e9; }
+            button { background: #4f378b; color: #eaddff; }
+            button:focus-visible { outline-color: #d0bcff; }
+        }
         canvas { display: block; touch-action: none; }
-        p { position: absolute; inset: 1rem; height: max-content; margin: auto; text-align: center; }
+        #startup { position: absolute; inset: 1rem; height: max-content; max-width: 24rem; margin: auto; text-align: center; }
+        #startup p { margin: 0 0 12px; }
         [hidden] { display: none; }
     </style>
 </head>
 <body>
     <canvas id="sketch" aria-label="Noon Sketch drawing canvas"
       aria-description="Press R, C, L, or T to choose a tool, then Enter to place it."></canvas>
-    <p id="startup" role="status">Opening Noon Sketch…</p>
+    <section id="startup">
+        <p role="status">Opening Noon Sketch…</p>
+        <button type="button" hidden>Retry graphics</button>
+    </section>
     <script type="module">
         const startup = document.getElementById("startup");
-        try {
-            const { default: initialize, start } = await import("./pkg/noon_egui_prototype.js");
-            await initialize();
-            const checkpoint = await start(document.getElementById("sketch"));
-            const saveRecovery = () => {
-                try {
-                    checkpoint();
-                } catch (error) {
-                    console.error("Could not update the Sketch recovery copy.", error);
+        const notice = startup.querySelector("p");
+        const retry = startup.querySelector("button");
+        let canvas = document.getElementById("sketch");
+        let sketch;
+        let generation = 0;
+
+        function saveRecovery() {
+            try {
+                sketch.checkpoint();
+            } catch (error) {
+                console.error("Could not update the Sketch recovery copy.", error);
+            }
+        }
+
+        function showRecovery(message) {
+            try {
+                sketch.suspend();
+            } catch (error) {
+                console.error("Could not update the Sketch recovery copy.", error);
+            }
+            canvas.hidden = true;
+            notice.textContent = message;
+            startup.hidden = false;
+            retry.hidden = false;
+            retry.focus();
+        }
+
+        async function startGraphics(restoring = false) {
+            const lostMessage = "Graphics stopped. Your drawing is still open.";
+            let starting = true;
+            let lost = false;
+            canvas.dataset.renderer = String(++generation);
+            canvas.addEventListener("noon-sketch-device-lost", () => {
+                lost = true;
+                if (!starting) showRecovery(lostMessage);
+            }, { once: true });
+
+            try {
+                await sketch.start(canvas);
+                if (lost) showRecovery(lostMessage);
+                else {
+                    startup.hidden = true;
+                    if (restoring) canvas.focus();
                 }
-            };
+            } catch (error) {
+                if (restoring) showRecovery("Sketch could not restart graphics. Try again.");
+                else notice.textContent = "Noon Sketch could not start. Use a browser with WebGPU enabled.";
+                console.error(error);
+            } finally {
+                starting = false;
+            }
+        }
+
+        retry.addEventListener("click", () => {
+            retry.hidden = true;
+            notice.textContent = "Restoring graphics…";
+            const replacement = canvas.cloneNode(false);
+            replacement.hidden = false;
+            canvas.replaceWith(replacement);
+            canvas = replacement;
+            void startGraphics(true);
+        });
+
+        try {
+            const { default: initialize, Sketch } = await import("./pkg/noon_egui_prototype.js");
+            await initialize();
+            sketch = new Sketch();
             window.addEventListener("pagehide", saveRecovery);
             document.addEventListener("visibilitychange", () => {
                 if (document.hidden) saveRecovery();
             });
-            startup.hidden = true;
+            await startGraphics();
         } catch (error) {
-            startup.textContent = "Noon Sketch could not start. Use a browser with WebGPU enabled.";
+            notice.textContent = "Noon Sketch could not start. Use a browser with WebGPU enabled.";
             console.error(error);
         }
     </script>

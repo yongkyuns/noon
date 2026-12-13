@@ -14,7 +14,7 @@ let browser;
 const equations = process.env.NOON_SKETCH_EQUATIONS === "1";
 const useWebKit = process.env.NOON_SKETCH_BROWSER === "webkit";
 
-async function openSketch(viewport, { hasTouch = false, colorScheme = "light", acceptDownloads = true } = {}) {
+async function openSketch(viewport, { hasTouch = false, colorScheme = "light", acceptDownloads = true, init } = {}) {
   const page = await browser.newPage({
     viewport,
     deviceScaleFactor: 2,
@@ -22,6 +22,7 @@ async function openSketch(viewport, { hasTouch = false, colorScheme = "light", a
     hasTouch,
     acceptDownloads,
   });
+  if (init) await page.addInitScript(init);
   page.on("pageerror", (error) => browserErrors.push(error.message));
   await page.goto(`${server.baseUrl}/index.html`);
   await page.locator("#startup[hidden]").waitFor({ state: "attached" });
@@ -70,6 +71,70 @@ async function expectFrame(page, clip, predicate, label) {
     if (predicate(frame)) return frame;
   } while (Date.now() < limit);
   assert.fail(label);
+}
+
+async function graphicsRecoverySmoke() {
+  const page = await openSketch({ width: 1100, height: 720 }, {
+    init: () => {
+      const requestDevice = GPUAdapter.prototype.requestDevice;
+      window.sketchDevices = [];
+      GPUAdapter.prototype.requestDevice = async function (...args) {
+        if (window.rejectSketchDevice) throw new Error("Test adapter allocation refused");
+        const device = await requestDevice.apply(this, args);
+        window.sketchDevices.push(device);
+        return device;
+      };
+    },
+  });
+  const canvas = page.locator("#sketch");
+  const control = (name) => canvas.getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).focus();
+    await page.keyboard.press("Enter");
+  };
+  const retry = page.getByRole("button", { name: "Retry graphics" });
+  const center = { x: 550, y: 360, width: 8, height: 8 };
+
+  try {
+    const blank = await capture(page, center);
+    await canvas.focus();
+    await page.keyboard.press("r");
+    await page.keyboard.press("Enter");
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    const authored = await expectFrame(page, center, frame => !frame.data.equals(blank.data),
+      "the rectangle did not paint before device loss");
+    await page.mouse.move(550, 360);
+    await page.mouse.down();
+    await page.mouse.move(760, 360, { steps: 6 });
+    await expectFrame(page, center, frame => frame.data.equals(blank.data), "the drag did not preview");
+    const reason = await page.evaluate(async () => {
+      const device = window.sketchDevices.at(-1);
+      device.destroy();
+      return (await device.lost).reason;
+    });
+    assert.equal(reason, "destroyed");
+    await retry.waitFor({ state: "visible" });
+    await page.mouse.up();
+    assert.equal(await retry.evaluate(button => button === document.activeElement), true);
+    await page.evaluate(() => { window.rejectSketchDevice = true; });
+    await page.keyboard.press("Enter");
+    await page.getByText("Sketch could not restart graphics. Try again.", { exact: true }).waitFor({ state: "visible" });
+    await page.evaluate(() => { window.rejectSketchDevice = false; });
+    assert.equal(await retry.evaluate(button => button === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    await page.locator("#startup[hidden]").waitFor({ state: "attached" });
+    await expectViewport(page, { width: 1100, height: 720 });
+    assert.equal(await page.evaluate(() => window.sketchDevices.length), 2);
+    assert.equal(await canvas.evaluate(node => node === document.activeElement), true);
+    await expectFrame(page, center, frame => frame.data.equals(authored.data),
+      "the replacement device did not paint the committed rectangle at its original position");
+    await activate("Undo draw rectangle");
+    await expectFrame(page, center, frame => frame.data.equals(blank.data), "the open drawing lost its undo history");
+    await activate("Redo draw rectangle");
+    await expectFrame(page, center, frame => frame.data.equals(authored.data), "redo after graphics recovery did not repaint");
+  } finally {
+    await page.close();
+  }
 }
 
 async function touchSmoke() {
@@ -797,12 +862,15 @@ async function circleSmoke() {
     await control("Rectangle 2").waitFor({ state: "attached" });
     await activate("View");
     await activate("Properties");
+    const initialOverlap = await expectFrame(page, clip, frame => center(frame) !== center(drawn),
+      "the front rectangle did not render over the circle");
     await activate("Rectangle fill");
     await activate("Mint");
     await control("Rectangle fill").and(page.locator('[aria-description="Mint"]'))
       .waitFor({ state: "attached" });
-    const inFront = await expectFrame(page, clip, frame => center(frame) !== center(drawn),
-      "the front rectangle did not render over the circle");
+    const inFront = await expectFrame(page, clip,
+      frame => center(frame) !== center(initialOverlap) && center(frame) !== center(drawn),
+      "the new fill did not render over the circle");
     await activate("Move earlier in scene order");
     const behind = await expectFrame(page, clip, frame => center(frame) !== center(inFront),
       "reordering did not change the paint order of overlapping shapes");
@@ -1747,6 +1815,7 @@ try {
   });
   if (!useWebKit) await touchSmoke();
   await panelSmoke();
+  await graphicsRecoverySmoke();
   if (!useWebKit) await accessibilitySmoke();
   await recoverySmoke();
   if (!useWebKit) await recoverySmoke({ hasTouch: true });

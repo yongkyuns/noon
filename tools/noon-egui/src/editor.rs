@@ -431,41 +431,71 @@ impl Editor {
 
     fn save_drawing(&mut self, destination: SaveDestination) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
-        let bytes = match self.document.project_bytes() {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.status = format!("Could not save drawing. {error}");
-                return;
-            }
-        };
-        #[cfg(target_arch = "wasm32")]
-        let recovery = self.recovery.flush_with_bytes(&self.document, Some(&bytes));
-        match save_project(&self.project_file, &bytes, destination) {
-            Ok(Some(file)) => {
-                let name = &file.name;
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    self.document.mark_saved();
-                    self.status = format!("Saved {name}.");
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    self.status = format!("Download requested for {name}.");
-                    if let Err(error) = recovery {
-                        self.status
-                            .push_str(&format!(" Could not update the recovery copy. {error}"));
-                    }
-                }
-                self.project_file = file;
-            }
-            Ok(None) => {}
-            Err(error) => self.status = format!("Could not save drawing. {error}"),
+        if let Err(error) = self.try_save_drawing(destination) {
+            self.status = format!("Could not save drawing. {error}");
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn try_save_drawing(
+        &mut self,
+        destination: SaveDestination,
+    ) -> Result<bool, String> {
+        let bytes = self
+            .document
+            .project_bytes()
+            .map_err(|error| error.to_string())?;
+        #[cfg(target_arch = "wasm32")]
+        let recovery = self.recovery.flush_with_bytes(&self.document, Some(&bytes));
+        let Some(file) = save_project(&self.project_file, &bytes, destination)? else {
+            return Ok(false);
+        };
+        let name = &file.name;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.document.mark_saved();
+            self.status = format!("Saved {name}.");
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.status = format!("Download requested for {name}.");
+            if let Err(error) = recovery {
+                self.status
+                    .push_str(&format!(" Could not update the recovery copy. {error}"));
+            }
+        }
+        self.project_file = file;
+        Ok(true)
+    }
+
     pub(crate) fn flush_recovery(&mut self) -> Result<(), String> {
         self.recovery.flush(&self.document)
+    }
+
+    pub(crate) fn suspend_graphics(&mut self) -> Result<(), String> {
+        self.cancel_gesture(NativePointerCancellation::CaptureLost);
+        self.project_picker = None;
+        self.motion.timeline_rows.clear();
+        if let Err(error) = self.document.execution.show_authoring_layout() {
+            self.status = error.to_string();
+        }
+        let saved = self.flush_recovery();
+        if let Err(error) = &saved {
+            self.status = format!("Could not update the recovery copy. {error}");
+        }
+        saved
+    }
+
+    pub(crate) fn restore_graphics(
+        &mut self,
+        cc: &eframe::CreationContext<'_>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let gpu = cc
+            .wgpu_render_state
+            .clone()
+            .ok_or("Noon Sketch requires a WGPU device")?;
+        theme::configure(&cc.egui_ctx);
+        self.canvas = Canvas::new(gpu);
+        Ok(())
     }
 
     fn replace_dialog(&mut self, ctx: &egui::Context) {

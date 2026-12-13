@@ -9,32 +9,25 @@ mod web_accessibility;
 #[cfg(target_arch = "wasm32")]
 mod web_pointer;
 
-use editor::Editor;
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn run_native() -> eframe::Result {
-    eframe::run_native(
-        "Noon Sketch",
-        eframe::NativeOptions {
-            viewport: eframe::egui::ViewportBuilder::default()
-                .with_inner_size([1100.0, 720.0])
-                .with_min_inner_size([420.0, 360.0]),
-            renderer: eframe::Renderer::Wgpu,
-            ..Default::default()
-        },
-        Box::new(|cc| Ok(Box::new(Editor::new(cc)?))),
-    )
-}
+pub use desktop::run_native;
+#[cfg(target_arch = "wasm32")]
+use editor::Editor;
 
 #[cfg(target_arch = "wasm32")]
 mod web {
+    use std::{cell::RefCell, rc::Rc};
+
     use wasm_bindgen::prelude::*;
-    use web_sys::HtmlCanvasElement;
+    use web_sys::{Event, HtmlCanvasElement};
 
     use super::{web_accessibility::CanvasAccessibility, web_pointer::CanvasPointer, Editor};
 
     struct WebEditor {
-        editor: Editor,
+        editor: Rc<RefCell<Option<Editor>>>,
         accessibility: CanvasAccessibility,
         pointer: CanvasPointer,
         canvas: HtmlCanvasElement,
@@ -42,10 +35,6 @@ mod web {
     }
 
     impl eframe::App for WebEditor {
-        fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-            Some(self)
-        }
-
         fn raw_input_hook(
             &mut self,
             ctx: &eframe::egui::Context,
@@ -69,7 +58,9 @@ mod web {
         }
 
         fn ui(&mut self, ui: &mut eframe::egui::Ui, frame: &mut eframe::Frame) {
-            self.editor.ui(ui, frame);
+            if let Some(editor) = self.editor.borrow_mut().as_mut() {
+                editor.ui(ui, frame);
+            }
         }
     }
 
@@ -84,49 +75,113 @@ mod web {
     }
 
     #[wasm_bindgen]
-    pub async fn start(canvas: HtmlCanvasElement) -> Result<js_sys::Function, JsValue> {
-        let runner = eframe::WebRunner::new();
-        runner
-            .start(
-                canvas.clone(),
-                eframe::WebOptions::default(),
-                Box::new(move |cc| {
-                    let editor = Editor::new(cc)?;
-                    let accessibility =
-                        CanvasAccessibility::new(canvas.clone(), cc.egui_ctx.clone()).map_err(
-                            |error| format!("Could not expose Sketch controls: {error:?}"),
-                        )?;
-                    // eframe records Touch::Cancel without waking the event loop.
-                    // Capture the occurrence and let the editor consume it that frame.
-                    let ctx = cc.egui_ctx.clone();
-                    let wake_touch_cancel = Closure::new(move || ctx.request_repaint());
-                    canvas
-                        .add_event_listener_with_callback_and_bool(
-                            "touchcancel",
-                            wake_touch_cancel.as_ref().unchecked_ref(),
-                            true,
-                        )
-                        .map_err(|error| {
-                            format!("Could not observe touch cancellation: {error:?}")
-                        })?;
-                    Ok(Box::new(WebEditor {
-                        editor,
-                        accessibility,
-                        pointer: CanvasPointer::default(),
-                        canvas,
-                        wake_touch_cancel,
-                    }))
-                }),
-            )
-            .await?;
-        let checkpoint = Closure::<dyn Fn() -> Result<(), JsValue>>::new(move || {
-            if let Some(mut app) = runner.app_mut::<WebEditor>() {
-                app.editor
-                    .flush_recovery()
-                    .map_err(|error| JsValue::from_str(&error))?;
+    pub struct Sketch {
+        runner: eframe::WebRunner,
+        editor: Rc<RefCell<Option<Editor>>>,
+    }
+
+    impl Default for Sketch {
+        fn default() -> Self {
+            Self {
+                runner: eframe::WebRunner::new(),
+                editor: Rc::default(),
             }
-            Ok(())
+        }
+    }
+
+    #[wasm_bindgen]
+    impl Sketch {
+        #[wasm_bindgen(constructor)]
+        pub fn new() -> Self {
+            Self::default()
+        }
+
+        pub async fn start(&self, canvas: HtmlCanvasElement) -> Result<(), JsValue> {
+            let editor = self.editor.clone();
+            let result = self
+                .runner
+                .start(
+                    canvas.clone(),
+                    eframe::WebOptions::default(),
+                    Box::new(move |cc| {
+                        let accessibility =
+                            CanvasAccessibility::new(canvas.clone(), cc.egui_ctx.clone()).map_err(
+                                |error| format!("Could not expose Sketch controls: {error:?}"),
+                            )?;
+                        {
+                            let mut current = editor.borrow_mut();
+                            if let Some(open) = current.as_mut() {
+                                open.restore_graphics(cc)?;
+                            } else {
+                                *current = Some(Editor::new(cc)?);
+                            }
+                        }
+                        if let Some(render_state) = &cc.wgpu_render_state {
+                            watch_device_loss(&render_state.device, &canvas);
+                        }
+                        // eframe records Touch::Cancel without waking the event loop.
+                        // Capture the occurrence and let the editor consume it that frame.
+                        let ctx = cc.egui_ctx.clone();
+                        let wake_touch_cancel = Closure::new(move || ctx.request_repaint());
+                        canvas
+                            .add_event_listener_with_callback_and_bool(
+                                "touchcancel",
+                                wake_touch_cancel.as_ref().unchecked_ref(),
+                                true,
+                            )
+                            .map_err(|error| {
+                                format!("Could not observe touch cancellation: {error:?}")
+                            })?;
+                        Ok(Box::new(WebEditor {
+                            editor,
+                            accessibility,
+                            pointer: CanvasPointer::default(),
+                            canvas,
+                            wake_touch_cancel,
+                        }))
+                    }),
+                )
+                .await;
+            if result.is_err() {
+                self.runner.destroy();
+            }
+            result
+        }
+
+        pub fn checkpoint(&self) -> Result<(), JsValue> {
+            self.editor
+                .borrow_mut()
+                .as_mut()
+                .map_or(Ok(()), Editor::flush_recovery)
+                .map_err(|error| JsValue::from_str(&error))
+        }
+
+        pub fn suspend(&self) -> Result<(), JsValue> {
+            let saved = self
+                .editor
+                .borrow_mut()
+                .as_mut()
+                .map_or(Ok(()), Editor::suspend_graphics);
+            self.runner.destroy();
+            saved.map_err(|error| JsValue::from_str(&error))
+        }
+    }
+
+    fn watch_device_loss(device: &eframe::wgpu::Device, canvas: &HtmlCanvasElement) {
+        let id = canvas.id();
+        let generation = canvas.get_attribute("data-renderer");
+        device.set_device_lost_callback(move |_, _| {
+            let canvas = web_sys::window()
+                .and_then(|window| window.document())
+                .and_then(|document| document.get_element_by_id(&id));
+            // A device may report loss after its canvas has been replaced.
+            if let Some(canvas) =
+                canvas.filter(|canvas| canvas.get_attribute("data-renderer") == generation)
+            {
+                if let Ok(event) = Event::new("noon-sketch-device-lost") {
+                    let _ = canvas.dispatch_event(&event);
+                }
+            }
         });
-        Ok(checkpoint.into_js_value().unchecked_into())
     }
 }
