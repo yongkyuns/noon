@@ -12,7 +12,7 @@ use motion::Motion;
 
 use crate::{
     canvas::Canvas,
-    document::{Document, HistoryDirection},
+    document::{Document, HistoryDirection, Shape},
     files::{pick_project, save_project, save_python, ProjectPicker},
     recovery::Recovery,
     theme,
@@ -23,6 +23,7 @@ const REDO: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
     Key::Z,
 );
+const TWO_ROW_TOOLBAR_WIDTH: f32 = 320.0;
 
 const PALETTE: [(&str, Color); 4] = [
     ("Iris", Color::from_hex(0x738DFF)),
@@ -34,21 +35,27 @@ const PALETTE: [(&str, Color); 4] = [
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
     Select,
-    Rectangle,
+    Draw(Shape),
     Hand,
 }
 
 impl Tool {
-    const BUTTONS: [(Self, &'static str, Key, char); 3] = [
+    const BUTTONS: [(Self, &'static str, Key, char); 4] = [
         (Self::Select, "Select", Key::V, theme::SELECT),
-        (Self::Rectangle, "Rectangle", Key::R, theme::RECTANGLE),
+        (
+            Self::Draw(Shape::Rectangle),
+            "Rectangle",
+            Key::R,
+            theme::RECTANGLE,
+        ),
+        (Self::Draw(Shape::Circle), "Circle", Key::C, theme::CIRCLE),
         (Self::Hand, "Pan view", Key::H, theme::HAND),
     ];
 
     fn cursor(self) -> egui::CursorIcon {
         match self {
             Self::Select => egui::CursorIcon::Default,
-            Self::Rectangle => egui::CursorIcon::Crosshair,
+            Self::Draw(_) => egui::CursorIcon::Crosshair,
             Self::Hand => egui::CursorIcon::Grab,
         }
     }
@@ -56,6 +63,7 @@ impl Tool {
 
 enum Gesture {
     Draw {
+        shape: Shape,
         start: Vec2,
         end: Vec2,
     },
@@ -82,6 +90,7 @@ pub(crate) struct Editor {
     fill: usize,
     sketch: bool,
     scene_open: bool,
+    rename: Option<String>,
     properties_open: bool,
     source_open: bool,
     fit_requested: bool,
@@ -108,12 +117,13 @@ impl Editor {
         let mut editor = Self {
             document: Document::new()?,
             canvas: Canvas::new(gpu),
-            tool: Tool::Rectangle,
+            tool: Tool::Draw(Shape::Rectangle),
             gesture: None,
             selected: None,
             fill: 0,
             sketch: true,
             scene_open: false,
+            rename: None,
             properties_open: false,
             source_open: false,
             fit_requested: true,
@@ -160,6 +170,7 @@ impl Editor {
     fn select(&mut self, selected: Option<Mobject>) {
         if self.selected != selected {
             self.motion.endpoint = None;
+            self.rename = None;
         }
         self.selected = selected;
         if let Some(SemanticPaint::Solid(color)) = self
@@ -179,7 +190,7 @@ impl Editor {
         if let Some(object) = &self.selected {
             match self.document.remove(object) {
                 Ok(changed) => {
-                    self.selected = None;
+                    self.select(None);
                     if changed {
                         self.python = None;
                         self.refresh_drag_targets();
@@ -192,6 +203,7 @@ impl Editor {
 
     fn step_history(&mut self, direction: HistoryDirection) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
+        self.rename = None;
         match self.document.step_history(direction) {
             Ok(Some(kind)) => {
                 let selected = self
@@ -247,7 +259,7 @@ impl Editor {
 
     fn replace_document(&mut self, document: Document, name: String) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
-        self.selected = None;
+        self.select(None);
         self.python = None;
         self.canvas.reset_document();
         self.document = document;
@@ -385,10 +397,14 @@ impl Editor {
             self.cancel_gesture(NativePointerCancellation::CaptureLost);
             return;
         }
+        let plain = |key| ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
+        if self.replacement.is_none() && self.rename.is_some() && plain(Key::Escape) {
+            self.rename = None;
+            return;
+        }
         if self.replacement.is_some() || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
             return;
         }
-        let plain = |key| ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
         if self.preview_open() {
             if plain(Key::Escape) {
                 self.leave_preview(ctx);
@@ -426,6 +442,8 @@ impl Editor {
     }
 
     fn floating_controls(&mut self, ctx: &egui::Context) {
+        let width = ctx.content_rect().width();
+        let separate_workspace = width < TWO_ROW_TOOLBAR_WIDTH;
         egui::Area::new(egui::Id::unique("tools"))
             .anchor(Align2::CENTER_TOP, egui::vec2(0.0, 14.0))
             .order(egui::Order::Foreground)
@@ -434,43 +452,44 @@ impl Editor {
                     .inner_margin(egui::Margin::same(6))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            if width < 450.0 {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                            }
                             for (tool, label, key, glyph) in Tool::BUTTONS {
                                 let selected = self.tool == tool;
                                 let button = theme::icon(glyph)
-                                    .shortcut_text(key.name())
-                                    .selected(selected);
-                                let control = theme::describe(
+                                    .selected(selected)
+                                    .frame_when_inactive(selected);
+                                let control = theme::describe_shortcut(
                                     ui.add_enabled(
                                         !self.preview_open() || tool == Tool::Hand,
                                         button,
                                     ),
                                     label,
                                     Some(selected),
+                                    egui::KeyboardShortcut::new(egui::Modifiers::NONE, key),
                                 );
-                                ctx.accesskit_node_builder(control.id, |node| {
-                                    node.set_keyboard_shortcut(key.name())
-                                });
+                                if control.enabled() {
+                                    ui.painter().text(
+                                        control.rect.right_top() + egui::vec2(-4.0, 3.0),
+                                        Align2::RIGHT_TOP,
+                                        key.name(),
+                                        egui::FontId::monospace(9.5),
+                                        ui.visuals().weak_text_color(),
+                                    );
+                                }
                                 if control.clicked() {
                                     self.change_tool(tool);
                                 }
                             }
-                            ui.separator();
-                            let (view, _) = egui::containers::menu::MenuButton::from_button(
-                                theme::icon(theme::PANELS),
-                            )
-                            .ui(ui, |ui| {
-                                ui.checkbox(&mut self.focus_canvas, "Focus canvas");
+                            if !separate_workspace {
                                 ui.separator();
-                                ui.add_enabled_ui(!self.focus_canvas, |ui| {
-                                    ui.checkbox(&mut self.scene_open, "Insert / Scene");
-                                    ui.checkbox(&mut self.properties_open, "Properties");
-                                    ui.checkbox(&mut self.source_open, "Source");
-                                    ui.checkbox(&mut self.motion.timeline_open, "Timeline");
-                                });
-                            });
-                            theme::describe(view, "View", None);
-                            self.file_menu(ui);
+                                self.workspace_controls(ui);
+                            }
                         });
+                        if separate_workspace {
+                            ui.horizontal(|ui| self.workspace_controls(ui));
+                        }
                     });
             });
 
@@ -499,7 +518,10 @@ impl Editor {
         if !self.status.is_empty() {
             let narrow = ctx.content_rect().width() < 570.0;
             let (corner, offset) = if narrow {
-                (Align2::CENTER_TOP, egui::vec2(0.0, 83.0))
+                (
+                    Align2::CENTER_TOP,
+                    egui::vec2(0.0, if separate_workspace { 133.0 } else { 83.0 }),
+                )
             } else {
                 (Align2::LEFT_BOTTOM, egui::vec2(14.0, -14.0))
             };
@@ -513,6 +535,33 @@ impl Editor {
                     });
                 });
         }
+    }
+
+    fn workspace_controls(&mut self, ui: &mut egui::Ui) {
+        let (view, _) = egui::containers::menu::MenuButton::from_button(theme::icon(theme::PANELS))
+            .ui(ui, |ui| {
+                if ui
+                    .checkbox(&mut self.focus_canvas, "Focus canvas")
+                    .changed()
+                {
+                    ui.close();
+                }
+                ui.separator();
+                ui.add_enabled_ui(!self.focus_canvas, |ui| {
+                    for (open, label) in [
+                        (&mut self.scene_open, "Insert / Scene"),
+                        (&mut self.properties_open, "Properties"),
+                        (&mut self.source_open, "Source"),
+                        (&mut self.motion.timeline_open, "Timeline"),
+                    ] {
+                        if ui.checkbox(open, label).changed() {
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        theme::describe(view, "View", None);
+        self.file_menu(ui);
     }
 
     fn file_menu(&mut self, ui: &mut egui::Ui) {
@@ -554,35 +603,24 @@ impl Editor {
             || verb.to_owned(),
             |kind| format!("{verb} {}", kind.label()),
         );
-        let response = ui.add_enabled(
-            edit.is_some(),
-            theme::icon(glyph).shortcut_text(ui.ctx().format_shortcut(&shortcut)),
-        );
-        let modifier = if ui.ctx().os().is_mac() {
-            "Meta"
-        } else {
-            "Control"
-        };
-        let shift = if shortcut.modifiers.shift {
-            "+Shift"
-        } else {
-            ""
-        };
-        ui.ctx().accesskit_node_builder(response.id, |node| {
-            node.set_keyboard_shortcut(format!("{modifier}{shift}+Z"));
-        });
-        if theme::describe(response, &label, None).clicked() {
+        let response = ui.add_enabled(edit.is_some(), theme::icon(glyph));
+        if theme::describe_shortcut(response, &label, None, shortcut).clicked() {
             self.step_history(direction);
         }
     }
 
     fn scene_panel(&mut self, ui: &mut egui::Ui) {
         let can_edit = self.gesture.is_none();
-        if ui
-            .add_enabled(can_edit, Button::new("Draw rectangle").shortcut_text("R"))
-            .clicked()
-        {
-            self.change_tool(Tool::Rectangle);
+        for (shape, title, key) in [
+            (Shape::Rectangle, "Draw rectangle", "R"),
+            (Shape::Circle, "Draw circle", "C"),
+        ] {
+            if ui
+                .add_enabled(can_edit, Button::new(title).shortcut_text(key))
+                .clicked()
+            {
+                self.change_tool(Tool::Draw(shape));
+            }
         }
         ui.separator();
         let mut selected = None;
@@ -630,6 +668,103 @@ impl Editor {
         if selected.is_some() {
             self.select(selected);
         }
+        if can_edit && self.motion.endpoint.is_none() && ui.is_enabled() {
+            self.scene_object_controls(ui);
+        }
+    }
+
+    fn scene_object_controls(&mut self, ui: &mut egui::Ui) {
+        let Some(object) = self.selected.clone() else {
+            return;
+        };
+        ui.separator();
+        let opening = self.rename.is_none();
+        if opening {
+            let [earlier, later] = self.document.adjacent_placements(&object);
+            let (rename, placement) = ui
+                .horizontal(|ui| {
+                    let edit = ui.add(theme::icon(theme::EDIT));
+                    let rename = theme::describe(edit, "Rename object", None).clicked();
+                    let mut placement = None;
+                    for (target, glyph, label) in [
+                        (earlier, theme::UP, "Move earlier in scene order"),
+                        (later, theme::DOWN, "Move later in scene order"),
+                    ] {
+                        let button = ui.add_enabled(target.is_some(), theme::icon(glyph));
+                        if theme::describe(button, label, None).clicked() {
+                            placement = target;
+                        }
+                    }
+                    (rename, placement)
+                })
+                .inner;
+            if let Some(placement) = placement {
+                match self.document.reorder(&object, placement) {
+                    Ok(changed) => {
+                        if changed {
+                            self.python = None;
+                        }
+                        self.status.clear();
+                    }
+                    Err(error) => self.status = error.to_string(),
+                }
+                return;
+            }
+            if !rename {
+                return;
+            }
+            match self
+                .document
+                .execution
+                .scene()
+                .authored_name((&object).into())
+            {
+                Ok(name) => {
+                    self.rename = Some(name.map_or_else(String::new, |name| name.to_string()))
+                }
+                Err(error) => {
+                    self.status = error.to_string();
+                    return;
+                }
+            }
+        }
+        let name = self.rename.as_mut().expect("open name editor has a draft");
+        let id = ui.make_persistent_id("scene object name");
+        let enter = ui.memory(|memory| memory.has_focus(id))
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Enter));
+        let field = ui.add(
+            egui::TextEdit::singleline(name)
+                .id(id)
+                .desired_width(170.0)
+                .hint_text("Object name"),
+        );
+        if opening {
+            field.request_focus();
+            ui.ctx().request_repaint();
+        }
+        let (apply, cancel) = ui
+            .horizontal(|ui| {
+                let apply = ui.add(theme::primary_icon(theme::CONFIRM, ui.visuals()));
+                let apply = theme::describe(apply, "Apply name", None).clicked();
+                let cancel = ui.add(theme::icon(theme::CLOSE));
+                let cancel = theme::describe(cancel, "Cancel rename", None).clicked();
+                (apply, cancel)
+            })
+            .inner;
+        if cancel {
+            self.rename = None;
+        } else if apply || enter {
+            match self.document.rename(&object, name) {
+                Ok(changed) => {
+                    self.rename = None;
+                    if changed {
+                        self.python = None;
+                    }
+                    self.status.clear();
+                }
+                Err(error) => self.status = error.to_string(),
+            }
+        }
     }
 
     fn properties(&mut self, ui: &mut egui::Ui) {
@@ -642,20 +777,26 @@ impl Editor {
         });
         let mut chosen = None;
         let label = ui.label(self.selected.as_ref().map_or_else(
-            || "New rectangle fill".to_owned(),
+            || "New shape fill".to_owned(),
             |object| format!("{} fill", object_kind(object)),
         ));
-        egui::ComboBox::from_id_salt("rectangle-fill")
+        egui::ComboBox::from_id_salt("shape-fill")
             .width(116.0)
             .selected_text(current.map_or("Custom", |index| PALETTE[index].0))
             .show_ui(ui, |ui| {
                 for (index, (name, color)) in PALETTE.iter().enumerate() {
                     let rgb =
                         [color.red, color.green, color.blue].map(|v| (255.0 * v).round() as u8);
-                    let swatch = egui::RichText::new(format!("●  {name}"))
-                        .color(Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+                    let swatch = egui::Atom::paint(egui::vec2(14.0, 14.0), move |ui, args| {
+                        ui.painter().circle(
+                            args.rect.center(),
+                            6.0,
+                            Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+                            ui.visuals().window_stroke,
+                        );
+                    });
                     if ui
-                        .selectable_label(current == Some(index), swatch)
+                        .add(Button::selectable(current == Some(index), (swatch, *name)))
                         .clicked()
                     {
                         chosen = Some(index);
@@ -680,12 +821,13 @@ impl Editor {
                 Err(error) => self.status = error.to_string(),
             }
         }
-        ui.checkbox(&mut self.sketch, "Hand-drawn outline for new shapes");
         let delete = theme::icon(theme::DELETE).shortcut_text("Del");
         let response = ui.add_enabled(self.selected.is_some(), delete);
         if theme::describe(response, "Delete object", None).clicked() {
             self.delete_selection();
         }
+        ui.separator();
+        ui.checkbox(&mut self.sketch, "Hand-drawn outline for new shapes");
     }
 
     fn source(&mut self, ui: &mut egui::Ui) {
@@ -784,11 +926,11 @@ impl Editor {
             return;
         } else if !self.preview_open() && response.drag_started_by(primary) {
             match self.tool {
-                Tool::Rectangle => {
+                Tool::Draw(shape) => {
                     if let (Some(start), Some(end)) =
                         (self.canvas.point(origin), self.canvas.point(pointer))
                     {
-                        self.gesture = Some(Gesture::Draw { start, end });
+                        self.gesture = Some(Gesture::Draw { shape, start, end });
                     }
                 }
                 Tool::Select => {
@@ -841,13 +983,16 @@ impl Editor {
             return;
         }
         match gesture {
-            Gesture::Draw { start, end } => {
+            Gesture::Draw { shape, start, end } => {
                 let end = self.canvas.point(pointer).unwrap_or(end);
                 if released {
-                    match self
-                        .document
-                        .add_rectangle(start, end, PALETTE[self.fill].1, self.sketch)
-                    {
+                    match self.document.add_shape(
+                        shape,
+                        start,
+                        end,
+                        PALETTE[self.fill].1,
+                        self.sketch,
+                    ) {
                         Ok(Some(object)) => {
                             self.select(Some(object));
                             self.tool = Tool::Select;
@@ -858,7 +1003,7 @@ impl Editor {
                         Err(error) => self.status = error.to_string(),
                     }
                 } else {
-                    self.gesture = Some(Gesture::Draw { start, end });
+                    self.gesture = Some(Gesture::Draw { shape, start, end });
                 }
             }
             Gesture::Move { previous } => {
@@ -983,8 +1128,28 @@ impl Editor {
             self.canvas.project(rect, -half),
             self.canvas.project(rect, half),
         ) {
-            ui.painter().rect_stroke(
-                Rect::from_two_pos(a, b),
+            let frame = Rect::from_two_pos(a, b);
+            let inside = rect.intersect(frame);
+            let shade = Color32::from_black_alpha(if ui.visuals().dark_mode { 65 } else { 19 });
+            let painter = ui.painter();
+            if inside.is_positive() {
+                let (left, top, right, bottom) =
+                    (inside.left(), inside.top(), inside.right(), inside.bottom());
+                for margin in [
+                    Rect::from_min_max(rect.min, Pos2::new(rect.right(), top)),
+                    Rect::from_min_max(Pos2::new(rect.left(), bottom), rect.max),
+                    Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(left, bottom)),
+                    Rect::from_min_max(Pos2::new(right, top), Pos2::new(rect.right(), bottom)),
+                ] {
+                    if margin.is_positive() {
+                        painter.rect_filled(margin, 0.0, shade);
+                    }
+                }
+            } else {
+                painter.rect_filled(rect, 0.0, shade);
+            }
+            painter.rect_stroke(
+                frame,
                 0.0,
                 Stroke::new(1.0, ui.visuals().window_stroke.color),
                 StrokeKind::Inside,
@@ -993,8 +1158,24 @@ impl Editor {
         if self.preview_open() {
             return;
         }
-        if let Some(Gesture::Draw { start, end }) = self.gesture {
-            self.outline(ui, rect, start, end);
+        if let Some(Gesture::Draw { shape, start, end }) = self.gesture {
+            let center = (start + end) * 0.5;
+            let half = shape.half_extents(start, end);
+            match shape {
+                Shape::Rectangle => self.outline(ui, rect, start, end),
+                Shape::Circle => {
+                    if let (Some(center), Some(edge)) = (
+                        self.canvas.project(rect, center),
+                        self.canvas.project(rect, center + Vec2::new(half.x, 0.0)),
+                    ) {
+                        ui.painter().circle_stroke(
+                            center,
+                            center.distance(edge),
+                            ui.visuals().selection.stroke,
+                        );
+                    }
+                }
+            }
         } else if let Some(object) = &self.selected {
             if let Ok(layout) = self.document.execution.scene().effective_layout(object) {
                 let center = Vec2::new(layout.center.0 as f32, layout.center.1 as f32);
@@ -1002,11 +1183,17 @@ impl Editor {
                 self.outline(ui, rect, center - half, center + half);
                 self.endpoint_overlay(ui, rect, layout);
             }
-        } else if self.tool == Tool::Rectangle {
+        } else if let Some(hint) = match self.tool {
+            Tool::Draw(Shape::Rectangle) => Some("Drag to draw a rectangle"),
+            Tool::Draw(Shape::Circle) => Some("Drag diagonally to draw a circle"),
+            _ => None,
+        }
+        .filter(|_| self.document.is_empty())
+        {
             ui.painter().text(
                 rect.center() + egui::vec2(0.0, 24.0),
                 Align2::CENTER_CENTER,
-                "Drag to draw a rectangle",
+                hint,
                 egui::FontId::proportional(15.0),
                 ui.visuals().weak_text_color(),
             );
@@ -1068,21 +1255,29 @@ fn object_kind(object: &Mobject) -> &'static str {
 
 impl Editor {
     fn panels(&mut self, ctx: &egui::Context) {
+        let top = if ctx.content_rect().width() < TWO_ROW_TOOLBAR_WIDTH {
+            128.0
+        } else {
+            80.0
+        };
         let mut scene_open = self.scene_open;
         egui::Window::new("Insert / Scene")
             .open(&mut scene_open)
-            .anchor(Align2::LEFT_TOP, egui::vec2(14.0, 72.0))
+            .anchor(Align2::LEFT_TOP, egui::vec2(14.0, top))
             .collapsible(false)
             .default_width(182.0)
             .show(ctx, |ui| {
                 ui.add_enabled_ui(!self.preview_open(), |ui| self.scene_panel(ui))
             });
         self.scene_open = scene_open;
+        if !scene_open {
+            self.rename = None;
+        }
 
         let mut properties_open = self.properties_open;
         egui::Window::new("Properties")
             .open(&mut properties_open)
-            .anchor(Align2::RIGHT_TOP, egui::vec2(-14.0, 72.0))
+            .anchor(Align2::RIGHT_TOP, egui::vec2(-14.0, top))
             .collapsible(false)
             .default_width(214.0)
             .show(ctx, |ui| {

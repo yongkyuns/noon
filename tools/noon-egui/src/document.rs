@@ -1,8 +1,8 @@
 use std::error::Error;
 
 use noon::{
-    DeclaredAnimation, ManimGeometryOptions, Mobject, MobjectFamily, PlanarAnimation, Scene,
-    SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError,
+    AuthoringError, DeclaredAnimation, ManimGeometryOptions, Mobject, MobjectFamily, MobjectTarget,
+    PlanarAnimation, Scene, SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError,
 };
 use noon_core::{Color, SemanticNodeId, TrackTiming, Vec2};
 
@@ -11,10 +11,56 @@ const FILL_OPACITY: f64 = 0.38;
 const STROKE_WIDTH: f64 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Rectangle,
+    Circle,
+}
+
+impl Shape {
+    pub fn half_extents(self, start: Vec2, end: Vec2) -> Vec2 {
+        let delta = (end - start) * 0.5;
+        let (x, y) = (delta.x.abs(), delta.y.abs());
+        match self {
+            Self::Rectangle => Vec2::new(x, y),
+            Self::Circle => Vec2::new(x.min(y), x.min(y)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScenePlacement {
+    Before(SemanticNodeId),
+    Last,
+}
+
+enum Member {
+    Object(Mobject),
+    Family(MobjectFamily),
+}
+
+impl Member {
+    fn from_node(scene: &Scene, node: SemanticNodeId) -> Result<Self, AuthoringError> {
+        let store = scene.integration_store();
+        Mobject::from_node(store.clone(), node)
+            .map(Self::Object)
+            .or_else(|_| MobjectFamily::from_node(store.clone(), node).map(Self::Family))
+    }
+
+    fn target(&self) -> MobjectTarget<'_> {
+        match self {
+            Self::Object(object) => object.into(),
+            Self::Family(family) => family.into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditKind {
-    Create,
+    Create(Shape),
     Move,
     Fill,
+    Rename,
+    Reorder,
     Delete,
     Animate,
     EditAnimation,
@@ -23,9 +69,12 @@ pub enum EditKind {
 impl EditKind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Create => "draw rectangle",
+            Self::Create(Shape::Rectangle) => "draw rectangle",
+            Self::Create(Shape::Circle) => "draw circle",
             Self::Move => "move object",
             Self::Fill => "change fill",
+            Self::Rename => "rename object",
+            Self::Reorder => "reorder object",
             Self::Delete => "delete object",
             Self::Animate => "add animation",
             Self::EditAnimation => "edit animation",
@@ -33,7 +82,7 @@ impl EditKind {
     }
 
     pub fn changes_membership(self) -> bool {
-        matches!(self, Self::Create | Self::Delete)
+        matches!(self, Self::Create(_) | Self::Delete)
     }
 }
 
@@ -99,21 +148,35 @@ impl Document {
         (self.edit_sequence, self.is_dirty())
     }
 
-    pub fn add_rectangle(
+    pub fn is_empty(&self) -> bool {
+        let scene = self.execution.scene();
+        scene
+            .integration_store()
+            .borrow()
+            .node(scene.root())
+            .is_some_and(|root| root.member_count() == 0)
+    }
+
+    pub fn add_shape(
         &mut self,
+        shape: Shape,
         start: Vec2,
         end: Vec2,
         fill: Color,
         sketch: bool,
     ) -> Result<Option<Mobject>, SceneEditError> {
-        let width = (end.x - start.x).abs();
-        let height = (end.y - start.y).abs();
-        if width < 0.08 || height < 0.08 {
+        let half = shape.half_extents(start, end);
+        if half.x < 0.04 || half.y < 0.04 {
             return Ok(None);
         }
         let center = (start + end) * 0.5;
         let scene = self.execution.scene_mut();
-        let mut options = ManimGeometryOptions::rectangle(width.into(), height.into())?;
+        let mut options = match shape {
+            Shape::Rectangle => {
+                ManimGeometryOptions::rectangle(f64::from(half.x) * 2.0, f64::from(half.y) * 2.0)?
+            }
+            Shape::Circle => ManimGeometryOptions::circle(half.x.into())?,
+        };
         options.set_fill(
             fill.red.into(),
             fill.green.into(),
@@ -131,11 +194,11 @@ impl Document {
                 1.0,
             )?;
         }
-        let rectangle = scene.geometry(options)?;
-        scene.set_translation(&rectangle, center.x.into(), center.y.into())?;
-        let receipt = scene.place_root_member((&rectangle).into(), None)?;
-        self.record_edit(EditKind::Create, receipt);
-        Ok(Some(rectangle))
+        let object = scene.geometry(options)?;
+        scene.set_translation(&object, center.x.into(), center.y.into())?;
+        let receipt = scene.place_root_member((&object).into(), None)?;
+        self.record_edit(EditKind::Create(shape), receipt);
+        Ok(Some(object))
     }
 
     pub fn root_objects(&self) -> Result<Vec<Mobject>, noon::AuthoringError> {
@@ -176,6 +239,48 @@ impl Document {
             .scene_mut()
             .edit_fill(object, color, FILL_OPACITY)?;
         Ok(self.record_edit(EditKind::Fill, receipt))
+    }
+
+    pub fn rename(&mut self, object: &Mobject, name: &str) -> Result<bool, SceneEditError> {
+        let name = name.trim();
+        let receipt = self
+            .execution
+            .scene_mut()
+            .rename(object.into(), (!name.is_empty()).then_some(name))?;
+        Ok(self.record_edit(EditKind::Rename, receipt))
+    }
+
+    pub fn adjacent_placements(&self, object: &Mobject) -> [Option<ScenePlacement>; 2] {
+        let scene = self.execution.scene();
+        let store = scene.integration_store().borrow();
+        let Some(root) = store.node(scene.root()) else {
+            return [None, None];
+        };
+        let node = object.node_id();
+        let earlier = root.previous_member(node).map(ScenePlacement::Before);
+        let later = root.next_member(node).map(|next| {
+            root.next_member(next)
+                .map_or(ScenePlacement::Last, ScenePlacement::Before)
+        });
+        [earlier, later]
+    }
+
+    pub fn reorder(
+        &mut self,
+        object: &Mobject,
+        placement: ScenePlacement,
+    ) -> Result<bool, SceneEditError> {
+        let scene = self.execution.scene_mut();
+        if !scene.contains_direct(object)? {
+            return Ok(false);
+        }
+        let before = match placement {
+            ScenePlacement::Before(node) => Some(Member::from_node(scene, node)?),
+            ScenePlacement::Last => None,
+        };
+        let receipt =
+            scene.place_root_member(object.into(), before.as_ref().map(Member::target))?;
+        Ok(self.record_edit(EditKind::Reorder, receipt))
     }
 
     pub fn remove(&mut self, object: &Mobject) -> Result<bool, SceneEditError> {
@@ -227,11 +332,8 @@ impl Document {
         // Retire newer dependents first. Ownership checks keep shared members alive.
         for discarded in self.history.drain(self.history_position..).rev() {
             if let Some(node) = discarded.receipt.detached_member() {
-                let store = scene.integration_store().clone();
-                if let Ok(object) = Mobject::from_node(store.clone(), node) {
-                    let _ = scene.release_detached_member((&object).into());
-                } else if let Ok(family) = MobjectFamily::from_node(store, node) {
-                    let _ = scene.release_detached_member((&family).into());
+                if let Ok(member) = Member::from_node(scene, node) {
+                    let _ = scene.release_detached_member(member.target());
                 }
             } else {
                 let _ = discarded.receipt.release_detached_animation(scene);
@@ -284,12 +386,126 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reorder_crosses_a_family_and_keeps_the_selected_objects_track() {
+        let mut document = Document::new().unwrap();
+        let object = document
+            .add_shape(
+                Shape::Rectangle,
+                Vec2::ZERO,
+                Vec2::new(2.0, 1.0),
+                Color::BLUE,
+                false,
+            )
+            .unwrap()
+            .unwrap();
+        let scene = document.execution.scene_mut();
+        let child = scene.circle(0.5).unwrap();
+        let group = scene.family(&[(&child).into()]).unwrap();
+        scene.place_root_member((&group).into(), None).unwrap();
+        document
+            .add_animation(
+                &object,
+                PlanarAnimation::Reveal,
+                TrackTiming::new(0.0, 1.0, noon_core::RateFunction::Linear),
+            )
+            .unwrap();
+        let track = document.execution.scene().planar_tracks(&object).unwrap()[0].node_id();
+        let original = [object.node_id(), group.node_id()];
+        let reversed = [group.node_id(), object.node_id()];
+        let root_order =
+            |document: &Document| document.execution.scene().root_member_ids().unwrap();
+        let painter_order = document.execution.session().painter_order().to_vec();
+
+        assert_eq!(
+            document.adjacent_placements(&object),
+            [None, Some(ScenePlacement::Last)]
+        );
+        assert!(document.reorder(&object, ScenePlacement::Last).unwrap());
+        assert_eq!(root_order(&document), reversed);
+        assert_ne!(document.execution.session().painter_order(), painter_order);
+        let first = ScenePlacement::Before(group.node_id());
+        assert_eq!(document.adjacent_placements(&object), [Some(first), None]);
+        assert!(document.reorder(&object, first).unwrap());
+        assert_eq!(root_order(&document), original);
+        assert_eq!(
+            document.execution.scene().planar_tracks(&object).unwrap()[0].node_id(),
+            track
+        );
+        assert_eq!(
+            document.step_history(HistoryDirection::Undo).unwrap(),
+            Some(EditKind::Reorder)
+        );
+        assert_eq!(root_order(&document), reversed);
+        let bytes = document.project_bytes().unwrap();
+        assert_eq!(
+            Document::open_project(&bytes)
+                .unwrap()
+                .project_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+
+    #[test]
+    fn replacing_redo_branch_releases_its_detached_member_and_animation() {
+        let mut document = Document::new().unwrap();
+        let retained = document
+            .add_shape(
+                Shape::Rectangle,
+                Vec2::ZERO,
+                Vec2::new(2.0, 1.0),
+                Color::BLUE,
+                false,
+            )
+            .unwrap()
+            .unwrap();
+        let abandoned = document
+            .add_shape(
+                Shape::Circle,
+                Vec2::ZERO,
+                Vec2::new(1.0, 1.0),
+                Color::BLUE,
+                false,
+            )
+            .unwrap()
+            .unwrap();
+        document
+            .add_animation(
+                &retained,
+                PlanarAnimation::Reveal,
+                TrackTiming::new(0.0, 1.0, noon_core::RateFunction::Linear),
+            )
+            .unwrap();
+        let scene = document.execution.scene();
+        let abandoned_track = scene.planar_tracks(&retained).unwrap()[0].node_id();
+        let store = scene.integration_store().clone();
+        document.step_history(HistoryDirection::Undo).unwrap();
+        document.step_history(HistoryDirection::Undo).unwrap();
+        assert!(store.borrow().node(abandoned.node_id()).is_some());
+        assert!(store.borrow().node(abandoned_track).is_some());
+
+        assert!(document.set_fill(&retained, Color::TEAL).unwrap());
+        assert!(store.borrow().node(abandoned.node_id()).is_none());
+        assert!(store.borrow().node(abandoned_track).is_none());
+        assert_eq!(document.history_kind(HistoryDirection::Redo), None);
+        assert_eq!(
+            document.step_history(HistoryDirection::Undo).unwrap(),
+            Some(EditKind::Fill)
+        );
+        assert_eq!(
+            document.root_objects().unwrap(),
+            std::slice::from_ref(&retained)
+        );
+    }
+
+    #[test]
     fn animation_preview_and_layout_preserve_the_committed_project_and_history() {
         use noon_core::RateFunction;
 
         let mut document = Document::new().unwrap();
         let object = document
-            .add_rectangle(
+            .add_shape(
+                Shape::Rectangle,
                 Vec2::new(-0.5, -0.5),
                 Vec2::new(0.5, 0.5),
                 Color::TEAL,
@@ -367,15 +583,25 @@ mod tests {
             document.step_history(HistoryDirection::Redo).unwrap(),
             Some(EditKind::Animate)
         );
+        assert!(document.rename(&object, "Input").unwrap());
+        let renamed_tracks = document.execution.scene().planar_tracks(&object).unwrap();
+        assert_eq!(renamed_tracks[0].node_id(), tracks[0].node_id());
     }
 
     #[test]
     fn project_reopens_hierarchy_at_a_clean_savepoint() {
         let mut document = Document::new().unwrap();
         let card = document
-            .add_rectangle(Vec2::ZERO, Vec2::new(2.0, 1.0), Color::BLUE, true)
+            .add_shape(
+                Shape::Rectangle,
+                Vec2::ZERO,
+                Vec2::new(2.0, 1.0),
+                Color::BLUE,
+                true,
+            )
             .unwrap()
             .unwrap();
+        assert!(document.rename(&card, "Result").unwrap());
         let scene = document.execution.scene_mut();
         let child = scene
             .geometry(ManimGeometryOptions::circle(0.5).unwrap())
@@ -404,7 +630,17 @@ mod tests {
         let mut reopened = Document::open_project(&project).unwrap();
         reopened.refresh_drag_targets().unwrap();
         assert_eq!(reopened.project_bytes().unwrap(), project);
-        assert_eq!(reopened.root_objects().unwrap().len(), 1);
+        let roots = reopened.root_objects().unwrap();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(
+            reopened
+                .execution
+                .scene()
+                .authored_name((&roots[0]).into())
+                .unwrap()
+                .as_deref(),
+            Some("Result")
+        );
         assert!(!reopened.has_history());
         assert!(!reopened.is_dirty());
         assert!(matches!(
@@ -417,11 +653,12 @@ mod tests {
     fn generated_source_follows_the_canonical_rectangle() {
         let mut document = Document::new().unwrap();
         assert!(document
-            .add_rectangle(Vec2::ZERO, Vec2::ZERO, Color::BLUE, true)
+            .add_shape(Shape::Rectangle, Vec2::ZERO, Vec2::ZERO, Color::BLUE, true)
             .unwrap()
             .is_none());
         let rectangle = document
-            .add_rectangle(
+            .add_shape(
+                Shape::Rectangle,
                 Vec2::new(-1.0, 1.0),
                 Vec2::new(2.0, -1.0),
                 Color::BLUE,
@@ -468,36 +705,13 @@ mod tests {
     }
 
     #[test]
-    fn replacing_redo_history_releases_the_abandoned_object() {
-        let mut document = Document::new().unwrap();
-        let abandoned = document
-            .add_rectangle(Vec2::ZERO, Vec2::new(1.0, 1.0), Color::BLUE, false)
-            .unwrap()
-            .unwrap();
-        let store = document.execution.scene().integration_store().clone();
-
-        document.step_history(HistoryDirection::Undo).unwrap();
-        assert!(store.borrow().node(abandoned.node_id()).is_some());
-        assert_eq!(
-            document.history_kind(HistoryDirection::Redo),
-            Some(EditKind::Create)
-        );
-
-        document
-            .add_rectangle(Vec2::ZERO, Vec2::new(2.0, 1.0), Color::TEAL, false)
-            .unwrap()
-            .unwrap();
-        assert!(store.borrow().node(abandoned.node_id()).is_none());
-        assert_eq!(document.history_kind(HistoryDirection::Redo), None);
-    }
-
-    #[test]
     fn history_reverses_consecutive_engine_receipts_in_both_directions() {
         use HistoryDirection::{Redo, Undo};
 
         let mut document = Document::new().unwrap();
         let rectangle = document
-            .add_rectangle(
+            .add_shape(
+                Shape::Rectangle,
                 Vec2::new(-1.0, -1.0),
                 Vec2::new(1.0, 1.0),
                 Color::BLUE,
@@ -544,11 +758,17 @@ mod tests {
         assert_eq!(rectangle.state().unwrap().style, original.style);
         assert_eq!(document.step_history(Undo).unwrap(), Some(EditKind::Move));
         assert_eq!(rectangle.state().unwrap().transform, original.transform);
-        assert_eq!(document.step_history(Undo).unwrap(), Some(EditKind::Create));
+        assert_eq!(
+            document.step_history(Undo).unwrap(),
+            Some(EditKind::Create(Shape::Rectangle))
+        );
         assert!(document.root_objects().unwrap().is_empty());
         assert_eq!(document.step_history(Undo).unwrap(), None);
 
-        assert_eq!(document.step_history(Redo).unwrap(), Some(EditKind::Create));
+        assert_eq!(
+            document.step_history(Redo).unwrap(),
+            Some(EditKind::Create(Shape::Rectangle))
+        );
         assert_eq!(
             document.root_objects().unwrap(),
             std::slice::from_ref(&rectangle)

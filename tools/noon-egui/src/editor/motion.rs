@@ -228,7 +228,9 @@ impl Editor {
             theme::ANIMATE,
         ))
         .ui(ui, |ui| {
-            if ui.button("Reveal").clicked() {
+            ui.set_min_width(112.0);
+            let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+            if ui.add_sized(size, egui::Button::new("Reveal")).clicked() {
                 ui.close();
                 let result = self
                     .document
@@ -236,7 +238,7 @@ impl Editor {
                     .map(|()| true);
                 self.animation_result(result);
             }
-            if ui.button("Move").clicked() {
+            if ui.add_sized(size, egui::Button::new("Move")).clicked() {
                 ui.close();
                 self.start_endpoint(Endpoint::New);
             }
@@ -249,7 +251,11 @@ impl Editor {
                 self.enter_preview(ui.ctx());
             }
             if theme::describe(
-                ui.add(theme::icon(theme::TIMELINE).selected(self.motion.timeline_open)),
+                ui.add(
+                    theme::icon(theme::TIMELINE)
+                        .selected(self.motion.timeline_open)
+                        .frame_when_inactive(self.motion.timeline_open),
+                ),
                 "Timeline",
                 Some(self.motion.timeline_open),
             )
@@ -262,8 +268,7 @@ impl Editor {
 
     fn preview_controls(&mut self, ui: &mut egui::Ui, status: AuthoringPreviewStatus) {
         ui.horizontal(|ui| {
-            if theme::describe(ui.add(theme::icon(theme::LAYOUT)), "Return to layout", None)
-                .clicked()
+            if theme::describe(ui.add(theme::icon(theme::EDIT)), "Return to layout", None).clicked()
             {
                 self.leave_preview(ui.ctx());
                 return;
@@ -273,10 +278,12 @@ impl Editor {
             } else {
                 (theme::PLAY, "Play preview")
             };
-            if theme::describe(ui.add(theme::icon(glyph)), name, None).clicked() {
+            let play = ui.add(theme::primary_icon(glyph, ui.visuals()));
+            if theme::describe(play, name, None).clicked() {
                 self.toggle_preview_playback(ui.ctx(), status.playing);
             }
-            if ui.ctx().content_rect().width() >= 450.0 {
+            let width = ui.ctx().content_rect().width();
+            if width >= 450.0 {
                 if theme::describe(ui.add(theme::icon(theme::START)), "Preview start", None)
                     .clicked()
                 {
@@ -287,7 +294,7 @@ impl Editor {
                 }
             }
             let mut time = self.document.execution.session().frame().time;
-            ui.spacing_mut().slider_width = 105.0;
+            ui.spacing_mut().slider_width = (width - 240.0).clamp(45.0, 105.0);
             if ui
                 .add(
                     egui::Slider::new(&mut time, 0.0..=status.duration)
