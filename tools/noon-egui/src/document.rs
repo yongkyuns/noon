@@ -1,14 +1,29 @@
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::error::Error;
+use std::rc::Rc;
 
 use noon::{
     AuthoringError, DeclaredAnimation, ManimGeometryOptions, Mobject, MobjectFamily, MobjectTarget,
     PlanarAnimation, Scene, SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError,
 };
-use noon_core::{Color, SemanticNodeId, TrackTiming, Vec2};
+use noon_core::{Color, SemanticNodeId, SemanticObjectRole, SemanticStore, TrackTiming, Vec2};
 
 const STROKE: Color = Color::from_hex(0xA9BAFF);
 const FILL_OPACITY: f64 = 0.38;
 const STROKE_WIDTH: f64 = 0.05;
+
+pub fn is_canvas_editable(store: &SemanticStore, id: SemanticNodeId) -> bool {
+    store
+        .node(id)
+        .and_then(|node| node.semantic_object_state())
+        .is_some_and(|state| {
+            !matches!(
+                state.role(),
+                SemanticObjectRole::ArrowStartTip | SemanticObjectRole::ArrowEndTip
+            ) && !store.is_semantic_graph_line(id)
+        })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
@@ -57,6 +72,8 @@ impl Member {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditKind {
     Create(Shape),
+    Duplicate,
+    Group,
     Move,
     Fill,
     Rename,
@@ -71,6 +88,8 @@ impl EditKind {
         match self {
             Self::Create(Shape::Rectangle) => "draw rectangle",
             Self::Create(Shape::Circle) => "draw circle",
+            Self::Duplicate => "duplicate object",
+            Self::Group => "group objects",
             Self::Move => "move object",
             Self::Fill => "change fill",
             Self::Rename => "rename object",
@@ -82,7 +101,10 @@ impl EditKind {
     }
 
     pub fn changes_membership(self) -> bool {
-        matches!(self, Self::Create(_) | Self::Delete)
+        matches!(
+            self,
+            Self::Create(_) | Self::Duplicate | Self::Group | Self::Delete
+        )
     }
 }
 
@@ -99,6 +121,7 @@ struct HistoryEntry {
 
 pub struct Document {
     pub execution: SceneExecution,
+    canvas_objects: OnceCell<Rc<[Mobject]>>,
     history: Vec<HistoryEntry>,
     history_position: usize,
     saved_position: Option<usize>,
@@ -116,6 +139,7 @@ impl Document {
     fn from_execution(execution: SceneExecution) -> Self {
         Self {
             execution,
+            canvas_objects: OnceCell::new(),
             history: Vec::new(),
             history_position: 0,
             saved_position: Some(0),
@@ -149,12 +173,16 @@ impl Document {
     }
 
     pub fn is_empty(&self) -> bool {
+        self.root_member_count() == 0
+    }
+
+    pub fn root_member_count(&self) -> usize {
         let scene = self.execution.scene();
         scene
             .integration_store()
             .borrow()
             .node(scene.root())
-            .is_some_and(|root| root.member_count() == 0)
+            .map_or(0, |root| root.member_count())
     }
 
     pub fn add_shape(
@@ -201,36 +229,75 @@ impl Document {
         Ok(Some(object))
     }
 
-    pub fn root_objects(&self) -> Result<Vec<Mobject>, noon::AuthoringError> {
-        let scene = self.execution.scene();
-        let mut roots = scene.root_member_ids()?;
-        let store = scene.integration_store();
-        {
-            let arena = store.borrow();
-            roots.retain(|&id| {
-                arena
-                    .node(id)
-                    .is_some_and(|node| node.semantic_object_state().is_some())
-            });
+    pub fn canvas_objects(&self) -> Result<Rc<[Mobject]>, AuthoringError> {
+        if let Some(objects) = self.canvas_objects.get() {
+            return Ok(objects.clone());
         }
-        roots
+        let scene = self.execution.scene();
+        let store = scene.integration_store();
+        let arena = store.borrow();
+        let objects = arena
+            .ordered_authoring_nodes(scene.root())?
             .into_iter()
+            .filter(|id| is_canvas_editable(&arena, *id))
             .map(|id| Mobject::from_node(store.clone(), id))
-            .collect()
+            .collect::<Result<Rc<[_]>, _>>()?;
+        Ok(self.canvas_objects.get_or_init(|| objects).clone())
     }
 
-    pub fn root_object(&self, id: SemanticNodeId) -> Option<Mobject> {
+    pub fn drawing_object(&self, id: SemanticNodeId) -> Option<Mobject> {
         let scene = self.execution.scene();
         let object = Mobject::from_node(scene.integration_store().clone(), id).ok()?;
-        scene.contains_direct(&object).ok()?.then_some(object)
+        scene.contains(&object).ok()?.then_some(object)
+    }
+
+    pub fn is_root_object(&self, object: &Mobject) -> bool {
+        self.execution
+            .scene()
+            .contains_direct(object)
+            .unwrap_or(false)
     }
 
     pub fn refresh_drag_targets(&mut self) -> Result<(), Box<dyn Error>> {
-        let objects = self.root_objects()?;
+        let objects = self.canvas_objects()?;
         self.execution
             .live()
-            .set_translation_drag_targets(&objects)?;
+            .set_translation_drag_targets(objects.iter())?;
         Ok(())
+    }
+
+    pub fn duplicate(&mut self, source: &Mobject) -> Result<Mobject, SceneEditError> {
+        let scene = self.execution.scene_mut();
+        let (id, receipt) = scene.duplicate_root_member(source.into())?;
+        let copy = Mobject::from_node(scene.integration_store().clone(), id)?;
+        self.record_edit(EditKind::Duplicate, Some(receipt));
+        Ok(copy)
+    }
+
+    pub fn group(&mut self, selected: &[Mobject]) -> Result<MobjectFamily, SceneEditError> {
+        let scene = self.execution.scene_mut();
+        let mut remaining = selected
+            .iter()
+            .map(|object| (object.node_id(), object))
+            .collect::<HashMap<_, _>>();
+        let mut targets = scene
+            .root_member_ids()?
+            .into_iter()
+            .filter_map(|id| remaining.remove(&id))
+            .map(MobjectTarget::from)
+            .collect::<Vec<_>>();
+        // Let engine admission report stale or non-root handles.
+        targets.extend(remaining.into_values().map(MobjectTarget::from));
+        let (group, receipt) = scene.group_root_members(&targets)?;
+        self.record_edit(EditKind::Group, Some(receipt));
+        Ok(group)
+    }
+
+    pub fn nudge(&mut self, object: &Mobject, dx: f64, dy: f64) -> Result<bool, SceneEditError> {
+        let scene = self.execution.scene_mut();
+        let position = scene.authored(object)?.transform.translation;
+        let receipt = scene.edit_translation(object, position.x + dx, position.y + dy)?;
+        Ok(self.record_edit(EditKind::Move, receipt))
     }
 
     pub fn set_fill(&mut self, object: &Mobject, color: Color) -> Result<bool, SceneEditError> {
@@ -341,8 +408,15 @@ impl Document {
         }
         self.history.push(HistoryEntry { kind, receipt });
         self.history_position = self.history.len();
-        self.edit_sequence += 1;
+        self.edit_applied(kind);
         true
+    }
+
+    fn edit_applied(&mut self, kind: EditKind) {
+        self.edit_sequence += 1;
+        if kind.changes_membership() || matches!(kind, EditKind::Reorder) {
+            self.canvas_objects.take();
+        }
     }
 
     pub fn has_history(&self) -> bool {
@@ -377,13 +451,240 @@ impl Document {
             HistoryDirection::Undo => index,
             HistoryDirection::Redo => index + 1,
         };
-        self.edit_sequence += 1;
-        Ok(Some(entry.kind))
+        let kind = entry.kind;
+        self.edit_applied(kind);
+        Ok(Some(kind))
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grouping_uses_scene_order_and_is_reversible() {
+        use HistoryDirection::{Redo, Undo};
+
+        let mut document = Document::new().unwrap();
+        let cards = [0.0, 2.0, 4.0].map(|x| {
+            document
+                .add_shape(
+                    Shape::Rectangle,
+                    Vec2::new(x, 0.0),
+                    Vec2::new(x + 1.0, 1.0),
+                    Color::TEAL,
+                    false,
+                )
+                .unwrap()
+                .unwrap()
+        });
+        let initial = document.project_bytes().unwrap();
+        assert!(document
+            .group(&[cards[2].clone(), cards[0].clone()])
+            .is_err());
+        assert_eq!(document.project_bytes().unwrap(), initial);
+
+        let group = document
+            .group(&[cards[1].clone(), cards[0].clone()])
+            .unwrap();
+        let root_ids = |document: &Document| document.execution.scene().root_member_ids().unwrap();
+        assert_eq!(root_ids(&document), [group.node_id(), cards[2].node_id()]);
+        assert_eq!(document.canvas_objects().unwrap().as_ref(), &cards);
+        let grouped = document.project_bytes().unwrap();
+        let reopened = Document::open_project(&grouped).unwrap();
+        assert_eq!(reopened.project_bytes().unwrap(), grouped);
+        assert!(reopened
+            .execution
+            .scene()
+            .to_authoring_python()
+            .unwrap()
+            .contains("Group(object_1, object_2)"));
+
+        assert_eq!(document.step_history(Undo).unwrap(), Some(EditKind::Group));
+        assert_eq!(document.project_bytes().unwrap(), initial);
+        assert_eq!(document.step_history(Redo).unwrap(), Some(EditKind::Group));
+        assert_eq!(root_ids(&document), [group.node_id(), cards[2].node_id()]);
+        assert_eq!(document.project_bytes().unwrap(), grouped);
+    }
+
+    #[test]
+    fn duplicate_and_nudge_keep_independent_positions_through_history() {
+        use HistoryDirection::{Redo, Undo};
+
+        let mut document = Document::new().unwrap();
+        let source = document
+            .add_shape(Shape::Rectangle, -Vec2::ONE, Vec2::ONE, Color::TEAL, true)
+            .unwrap()
+            .unwrap();
+        let copy = document.duplicate(&source).unwrap();
+        assert_ne!(source.node_id(), copy.node_id());
+        assert_eq!(source.state().unwrap().style, copy.state().unwrap().style);
+        assert_eq!(
+            document.canvas_objects().unwrap().as_ref(),
+            &[source.clone(), copy.clone()]
+        );
+        assert!(document.nudge(&copy, 0.1, 0.0).unwrap());
+
+        let x = |object: &Mobject| object.state().unwrap().transform.translation.x;
+        assert_eq!((x(&source), x(&copy)), (0.0, 0.1));
+        assert_eq!(document.step_history(Undo).unwrap(), Some(EditKind::Move));
+        assert_eq!(x(&copy), 0.0);
+        assert_eq!(
+            document.step_history(Undo).unwrap(),
+            Some(EditKind::Duplicate)
+        );
+        assert!(document.drawing_object(copy.node_id()).is_none());
+        assert_eq!(
+            document.step_history(Redo).unwrap(),
+            Some(EditKind::Duplicate)
+        );
+        assert_eq!(document.step_history(Redo).unwrap(), Some(EditKind::Move));
+        assert_eq!(document.drawing_object(copy.node_id()), Some(copy.clone()));
+        assert_eq!((x(&source), x(&copy)), (0.0, 0.1));
+
+        let bytes = document.project_bytes().unwrap();
+        let reopened = Document::open_project(&bytes)
+            .unwrap()
+            .canvas_objects()
+            .unwrap();
+        assert_eq!((x(&reopened[0]), x(&reopened[1])), (0.0, 0.1));
+    }
+
+    #[test]
+    fn connected_card_drag_keeps_the_arrow_attached_in_history_and_preview() {
+        use noon::ConnectionKind;
+        use noon_core::NativePointerInputKind::{Move, Press, Release};
+        use noon_core::{
+            NativeInputModifiers, NativePointerId, NativePointerInput, NativePointerPosition,
+            RateFunction,
+        };
+
+        let mut document = Document::new().unwrap();
+        let scene = document.execution.scene_mut();
+        let start = scene.rectangle(2.0, 1.25).unwrap();
+        let end = scene.rectangle(2.0, 1.25).unwrap();
+        scene.set_fill(&start, Color::BLUE, 1.0).unwrap();
+        scene.set_fill(&end, Color::TEAL, 1.0).unwrap();
+        scene.set_translation(&start, -3.0, 0.0).unwrap();
+        scene.set_translation(&end, 3.0, 0.0).unwrap();
+        let connection = scene
+            .connect(&start, &end, (1.0, 0.0), (-1.0, 0.0), ConnectionKind::Arrow)
+            .unwrap();
+        scene.place_root_member((&connection).into(), None).unwrap();
+        let bytes = document.project_bytes().unwrap();
+        let mut document = Document::open_project(&bytes).unwrap();
+        document.refresh_drag_targets().unwrap();
+        let (end, shaft) = {
+            let scene = document.execution.scene();
+            let root = scene.root_member_ids().unwrap()[0];
+            let store = scene.integration_store().borrow();
+            let graph = store.semantic_graph_declaration(root).unwrap().unwrap();
+            let (_, edge) = graph.edges().next().unwrap();
+            let members = store.semantic_family_members_checked(root).unwrap();
+            assert!(!is_canvas_editable(&store, edge.line()));
+            (
+                document.drawing_object(members[2]).unwrap(),
+                document.drawing_object(edge.line()).unwrap(),
+            )
+        };
+        assert!(!document.is_root_object(&end));
+        let cards = document.canvas_objects().unwrap();
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[1], end);
+        let arrow_y = |document: &Document| {
+            document
+                .execution
+                .scene()
+                .effective_line_endpoints(&shaft)
+                .unwrap()
+                .end
+                .1
+        };
+        assert_eq!(arrow_y(&document), 0.0);
+        document
+            .execution
+            .session_mut()
+            .configure_native_pointer_input(
+                NativePointerId {
+                    source: 1,
+                    pointer: 1,
+                },
+                1,
+            )
+            .unwrap();
+        let position =
+            |y| NativePointerPosition::new(Vec2::new(3.0, y), Vec2::new(30.0, 30.0)).unwrap();
+        let submit = |document: &mut Document, sequence, kind| {
+            let token = document
+                .execution
+                .session()
+                .native_pointer_input_token()
+                .unwrap();
+            let input = NativePointerInput::new(
+                sequence,
+                token.pointer(),
+                token.context(),
+                NativeInputModifiers::default(),
+                kind,
+            );
+            document
+                .execution
+                .submit_translation_drag_input(&token, input)
+                .unwrap()
+                .undo
+        };
+        submit(
+            &mut document,
+            1,
+            Press {
+                position: position(0.0),
+                button: 0,
+            },
+        );
+        assert!(document.execution.session().translation_drag_active());
+        submit(&mut document, 2, Move(position(1.5)));
+        assert!(arrow_y(&document) > 1.3);
+        let undo = submit(
+            &mut document,
+            3,
+            Release {
+                position: position(1.5),
+                button: 0,
+            },
+        )
+        .unwrap();
+        let receipt = undo.into_scene_edit(document.execution.scene()).unwrap();
+        assert!(document.record_edit(EditKind::Move, receipt));
+        let moved = arrow_y(&document);
+        assert!(moved > 1.3);
+        assert_eq!(
+            document.step_history(HistoryDirection::Undo).unwrap(),
+            Some(EditKind::Move)
+        );
+        assert_eq!(arrow_y(&document), 0.0);
+        assert_eq!(document.drawing_object(end.node_id()), Some(end.clone()));
+        assert_eq!(
+            document.step_history(HistoryDirection::Redo).unwrap(),
+            Some(EditKind::Move)
+        );
+        assert_eq!(arrow_y(&document), moved);
+        document
+            .add_animation(
+                &end,
+                PlanarAnimation::Move {
+                    from: (3.0, 1.5),
+                    to: (3.0, 2.5),
+                },
+                TrackTiming::new(0.0, 1.0, RateFunction::Linear),
+            )
+            .unwrap();
+        document.execution.begin_drawing_preview().unwrap();
+        document.execution.seek_authoring_preview(1.0).unwrap();
+        assert!(arrow_y(&document) > moved + 0.8);
+        document.execution.seek_authoring_preview(0.0).unwrap();
+        assert_eq!(arrow_y(&document), moved);
+        document.execution.show_authoring_layout().unwrap();
+        assert_eq!(arrow_y(&document), moved);
+    }
 
     #[test]
     fn reorder_crosses_a_family_and_keeps_the_selected_objects_track() {
@@ -415,6 +716,10 @@ mod tests {
         let root_order =
             |document: &Document| document.execution.scene().root_member_ids().unwrap();
         let painter_order = document.execution.session().painter_order().to_vec();
+        assert_eq!(
+            document.canvas_objects().unwrap().as_ref(),
+            &[object.clone(), child.clone()]
+        );
 
         assert_eq!(
             document.adjacent_placements(&object),
@@ -422,6 +727,10 @@ mod tests {
         );
         assert!(document.reorder(&object, ScenePlacement::Last).unwrap());
         assert_eq!(root_order(&document), reversed);
+        assert_eq!(
+            document.canvas_objects().unwrap().as_ref(),
+            &[child, object.clone()]
+        );
         assert_ne!(document.execution.session().painter_order(), painter_order);
         let first = ScenePlacement::Before(group.node_id());
         assert_eq!(document.adjacent_placements(&object), [Some(first), None]);
@@ -493,7 +802,7 @@ mod tests {
             Some(EditKind::Fill)
         );
         assert_eq!(
-            document.root_objects().unwrap(),
+            document.canvas_objects().unwrap().as_ref(),
             std::slice::from_ref(&retained)
         );
     }
@@ -630,13 +939,15 @@ mod tests {
         let mut reopened = Document::open_project(&project).unwrap();
         reopened.refresh_drag_targets().unwrap();
         assert_eq!(reopened.project_bytes().unwrap(), project);
-        let roots = reopened.root_objects().unwrap();
-        assert_eq!(roots.len(), 1);
+        let objects = reopened.canvas_objects().unwrap();
+        assert_eq!(objects.len(), 2);
+        assert!(reopened.is_root_object(&objects[0]));
+        assert!(!reopened.is_root_object(&objects[1]));
         assert_eq!(
             reopened
                 .execution
                 .scene()
-                .authored_name((&roots[0]).into())
+                .authored_name((&objects[0]).into())
                 .unwrap()
                 .as_deref(),
             Some("Result")
@@ -729,11 +1040,11 @@ mod tests {
         assert!(document.set_fill(&rectangle, Color::TEAL).unwrap());
         let edited = rectangle.state().unwrap();
         assert!(document.remove(&rectangle).unwrap());
-        assert!(document.root_objects().unwrap().is_empty());
+        assert!(document.canvas_objects().unwrap().is_empty());
 
         assert_eq!(document.step_history(Undo).unwrap(), Some(EditKind::Delete));
         assert_eq!(
-            document.root_objects().unwrap(),
+            document.canvas_objects().unwrap().as_ref(),
             std::slice::from_ref(&rectangle)
         );
         assert_eq!(rectangle.state().unwrap().transform, edited.transform);
@@ -762,7 +1073,7 @@ mod tests {
             document.step_history(Undo).unwrap(),
             Some(EditKind::Create(Shape::Rectangle))
         );
-        assert!(document.root_objects().unwrap().is_empty());
+        assert!(document.canvas_objects().unwrap().is_empty());
         assert_eq!(document.step_history(Undo).unwrap(), None);
 
         assert_eq!(
@@ -770,7 +1081,7 @@ mod tests {
             Some(EditKind::Create(Shape::Rectangle))
         );
         assert_eq!(
-            document.root_objects().unwrap(),
+            document.canvas_objects().unwrap().as_ref(),
             std::slice::from_ref(&rectangle)
         );
         assert_eq!(document.step_history(Redo).unwrap(), Some(EditKind::Move));

@@ -228,6 +228,11 @@ fn control_key(event: &KeyboardEvent, pressed: bool) -> Option<egui::Event> {
     let key = match event.key().as_str() {
         "Escape" if modifiers == egui::Modifiers::NONE => egui::Key::Escape,
         "z" | "Z" if modifiers.command && !modifiers.alt => egui::Key::Z,
+        "d" | "D" if modifiers == egui::Modifiers::SHIFT => egui::Key::D,
+        "ArrowLeft" if modifiers == egui::Modifiers::NONE => egui::Key::ArrowLeft,
+        "ArrowRight" if modifiers == egui::Modifiers::NONE => egui::Key::ArrowRight,
+        "ArrowUp" if modifiers == egui::Modifiers::NONE => egui::Key::ArrowUp,
+        "ArrowDown" if modifiers == egui::Modifiers::NONE => egui::Key::ArrowDown,
         _ => return None,
     };
     event.prevent_default();

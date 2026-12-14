@@ -11,7 +11,7 @@ use noon_render_wgpu::{
     text::TextDeviceMetrics, Camera2D, GpuRenderer, RetainedFramePreparer, RetainedTextGpuState,
 };
 
-use crate::document::{Document, EditKind};
+use crate::document::{is_canvas_editable, Document, EditKind};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -233,6 +233,7 @@ impl Canvas {
         let position = self
             .pointer_position(origin)
             .ok_or("Invalid pointer position")?;
+        let store = document.execution.scene().integration_store().clone();
         let session = document.execution.session_mut();
         frame.validate_current(session, frame.view())?;
         session.configure_native_pointer_input(
@@ -253,9 +254,12 @@ impl Canvas {
                 button: 0,
             },
         );
-        let hit = session
-            .pick_native_pointer_fill(&token, input, |_| true)?
-            .outcome();
+        let hit = {
+            let store = store.borrow();
+            session
+                .pick_native_pointer_fill(&token, input, |node| is_canvas_editable(&store, node))?
+                .outcome()
+        };
         if drag && matches!(hit, PointerFillOutcome::Hit(_)) {
             document
                 .execution
