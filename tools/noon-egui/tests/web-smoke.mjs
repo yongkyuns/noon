@@ -103,14 +103,25 @@ async function touchSmoke() {
       "the second touch did not commit the move");
 
     const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
-    for (const name of ["Animate", "Reveal"]) {
+    const activate = async (name) => {
       await control(name).focus();
       await page.keyboard.press("Enter");
-    }
+    };
+    await activate("Animate");
+    await activate("Reveal");
     await control("Undo add animation").waitFor({ state: "attached" });
+    await activate("Timeline");
+    const timing = control("Edit Reveal start (s)");
+    await timing.waitFor({ state: "attached" });
+    await activate("View");
+    await activate("Source");
+    const source = control("Copy Python");
+    await source.waitFor({ state: "attached" });
+    await timing.waitFor({ state: "detached" });
     await page.touchscreen.tap(210, 105);
     const slider = page.locator('#sketch [role="slider"][aria-label="Preview"]');
     await slider.waitFor({ state: "attached" });
+    await source.waitFor({ state: "detached" });
     const { nodes } = await input.send("Accessibility.getFullAXTree");
     assert.ok(nodes.some((node) => !node.ignored && node.role?.value === "slider" && node.name?.value === "Preview"),
       "the preview scrubber is missing its name in Chromium's accessibility tree");
@@ -121,6 +132,8 @@ async function touchSmoke() {
     await slider.focus();
     await page.keyboard.press("Home");
     await expectFrame(page, clip, (frame) => destination(frame) !== fill, "narrow preview could not rewind");
+    await activate("Return to layout");
+    await source.waitFor({ state: "attached" });
   } finally {
     await page.close();
   }
@@ -162,13 +175,13 @@ async function panelSmoke() {
     await page.keyboard.up("Space");
 
     const panelClosed = await capture(page, panel);
-    await toggleView(140); // Properties
+    await toggleView(189); // Properties
     const panelOpen = await expectFrame(page, panel, (frame) => !frame.data.equals(panelClosed.data), "Properties did not open");
     assert.ok((await capture(page, clip)).data.equals(panned.data), "opening Properties changed the canvas");
-    await toggleView(82); // Focus canvas
+    await toggleView(90); // Focus canvas
     await expectFrame(page, panel, (frame) => frame.data.equals(panelClosed.data), "Focus canvas did not hide Properties");
     assert.ok((await capture(page, clip)).data.equals(panned.data), "Focus canvas changed the canvas");
-    await toggleView(82);
+    await toggleView(90);
     await expectFrame(page, panel, (frame) => frame.data.equals(panelOpen.data), "leaving Focus canvas did not restore Properties");
 
     await page.mouse.click(1055, 677); // Fit frame
@@ -472,13 +485,28 @@ async function motionSmoke() {
     await replaceSingleDigit("Edit Move start (s)", "0.75", "Escape");
     await timeValue("Edit Move start (s)", "0").waitFor({ state: "attached" });
     assert.equal(await control("Undo edit animation").count(), 0, "Escape committed the timing draft");
-    await replaceSingleDigit("Edit Move duration (s)", "1.5");
+    await activate("View");
+    await activate("Source");
+    await control("Copy Python").waitFor({ state: "attached" });
+    // Use the canvas with both panels open. Browser accessibility proxies can
+    // activate controls even when another drawn panel covers them.
+    await page.mouse.click(150, 410); // Move duration
+    await page.locator("input:focus").waitFor({ state: "attached" });
+    await page.keyboard.press("End");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.insertText("1.5");
+    await timeValue("Edit Move duration (s)", "1.5").waitFor({ state: "attached" });
+    await page.keyboard.press("Enter");
+    await activate("View");
+    await activate("Source");
     await control("Undo edit animation").waitFor({ state: "attached" });
     await replaceSingleDigit("Edit Move start (s)", "0.5");
     await activate("Move easing");
     await activate("Linear");
     await timeValue("Move easing", "Linear").waitFor({ state: "attached" });
     await activate("Change destination");
+    await control("Cancel Move destination").waitFor({ state: "attached" });
+    await control("Change destination").waitFor({ state: "detached" });
     await page.mouse.click(258, 335);
     await control("Undo edit animation").waitFor({ state: "attached", timeout: 5000 });
     await activate("Preview drawing");
@@ -541,8 +569,20 @@ async function motionSmoke() {
     await activate("Animate");
     await activate("Reveal");
     await control("Reveal").waitFor({ state: "detached" });
+    const revealAction = "Reveal action, 0 to 1 seconds";
+    const moveAction = "Move action, 0 to 1 seconds";
+    await control(revealAction).and(page.locator('[aria-pressed="false"]')).waitFor({ state: "attached" });
+    await control(moveAction).and(page.locator('[aria-pressed="true"]')).waitFor({ state: "attached" });
+    await activate(revealAction);
+    await timeValue("Edit Reveal duration (s)", "1").waitFor({ state: "attached" });
+    await control("Edit Move duration (s)").waitFor({ state: "detached" });
+    await control("Undo add animation").waitFor({ state: "attached" });
+    await activate(moveAction);
     await replaceSingleDigit("Edit Move start (s)", "1");
-    await control("Undo edit animation").waitFor({ state: "attached" });
+    await control("Move action, 1 to 2 seconds").and(page.locator('[aria-pressed="true"]'))
+      .waitFor({ state: "attached" });
+    const actions = page.locator("#sketch button").filter({ hasText: /^(Reveal|Move) action,/ });
+    assert.deepEqual(await actions.allTextContents(), [revealAction, "Move action, 1 to 2 seconds"]);
 
     const downloadProject = async () => {
       await activate("Drawing files");
@@ -563,6 +603,9 @@ async function motionSmoke() {
     await expectFrame(page, clip, frame => atFirstEnd(frame) === blank && atStart(frame) === blank,
       "seeking back did not rewind both animations");
     await activate("Return to layout");
+    await control("Move action, 1 to 2 seconds").waitFor({ state: "attached" });
+    await activate("Timeline");
+    await control("Move action, 1 to 2 seconds").waitFor({ state: "detached" });
     await expectFrame(page, clip, frame => atStart(frame) === fill && atSecondEnd(frame) === blank,
       "Layout did not restore the authored drawing independently of preview at time zero");
     await control("Undo edit animation").waitFor({ state: "attached" });
