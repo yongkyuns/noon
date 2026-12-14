@@ -1,9 +1,47 @@
-use eframe::egui::{self, Align2, Rect, Vec2};
+use eframe::egui::{self, Align2, Key, Modifiers, Rect, Vec2};
+use noon_core::SemanticNodeId;
 
 use super::{Editor, COMPACT_PANEL_TOP, TWO_ROW_TOOLBAR_WIDTH};
 
 const EDGE: f32 = 14.0;
 const TRANSPORT_ROOM: f32 = 146.0;
+
+#[derive(Default)]
+pub(super) struct SceneRows {
+    visible: Vec<SceneRow>,
+    pub(super) jump: Option<(SemanticNodeId, bool)>,
+}
+
+struct SceneRow {
+    widget: egui::Id,
+    node: SemanticNodeId,
+    index: usize,
+    fully_visible: bool,
+}
+
+impl SceneRows {
+    pub(super) fn clear_visible(&mut self) {
+        self.visible.clear();
+    }
+
+    pub(super) fn record(
+        &mut self,
+        ui: &egui::Ui,
+        row: &egui::Response,
+        index: usize,
+        node: SemanticNodeId,
+    ) {
+        self.visible.push(SceneRow {
+            widget: row.id,
+            node,
+            index,
+            fully_visible: ui.clip_rect().contains_rect(row.rect),
+        });
+        ui.ctx().accesskit_node_builder(row.id, |accessible| {
+            accessible.set_keyboard_shortcut("ArrowUp ArrowDown Home End");
+        });
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Panel {
@@ -79,6 +117,73 @@ impl Panel {
 }
 
 impl Editor {
+    pub(super) fn scene_navigation(&mut self, ctx: &egui::Context) -> bool {
+        if !self.panel_open(Panel::Scene, ctx)
+            || !self.panel_available(Panel::Scene, ctx)
+            || self.gesture.is_some()
+        {
+            return false;
+        }
+        let Some(row) = ctx
+            .memory(|memory| memory.focused())
+            .and_then(|id| self.scene_rows.visible.iter().find(|row| row.widget == id))
+        else {
+            return false;
+        };
+        let (steps, first, last, arrow) = ctx.input_mut(|input| {
+            let up = input.count_and_consume_key(Modifiers::NONE, Key::ArrowUp);
+            let down = input.count_and_consume_key(Modifiers::NONE, Key::ArrowDown);
+            let left = input.consume_key(Modifiers::NONE, Key::ArrowLeft);
+            let right = input.consume_key(Modifiers::NONE, Key::ArrowRight);
+            (
+                down as isize - up as isize,
+                input.consume_key(Modifiers::NONE, Key::Home),
+                input.consume_key(Modifiers::NONE, Key::End),
+                left || right || up != 0 || down != 0,
+            )
+        });
+        if arrow {
+            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+        }
+        if steps == 0 && !first && !last {
+            return arrow;
+        }
+        if let Ok(objects) = self.document.canvas_objects() {
+            let index = if objects
+                .get(row.index)
+                .is_some_and(|object| object.node_id() == row.node)
+            {
+                Some(row.index)
+            } else {
+                // A queued history edit can change list positions before this input.
+                objects
+                    .iter()
+                    .position(|object| object.node_id() == row.node)
+            };
+            if let Some(index) = index {
+                let end = objects.len() - 1;
+                let destination = if first {
+                    0
+                } else if last {
+                    end
+                } else {
+                    index.saturating_add_signed(steps).min(end)
+                };
+                let object = &objects[destination];
+                let node = object.node_id();
+                let scroll = !self
+                    .scene_rows
+                    .visible
+                    .iter()
+                    .any(|row| row.node == node && row.fully_visible);
+                self.select(Some(object.clone()));
+                self.scene_rows.jump = Some((node, scroll));
+                ctx.request_repaint();
+            }
+        }
+        true
+    }
+
     pub(super) fn panel_available(&self, panel: Panel, ctx: &egui::Context) -> bool {
         !self.focus_canvas
             && (!self.preview_open()
@@ -108,8 +213,9 @@ impl Editor {
     }
 
     pub(super) fn panels(&mut self, ctx: &egui::Context) {
-        if !self.panel_open(Panel::Scene, ctx) {
+        if !self.panel_open(Panel::Scene, ctx) || !self.panel_available(Panel::Scene, ctx) {
             self.rename = None;
+            self.scene_rows.jump = None;
         }
         for panel in Panel::ALL {
             if !self.panel_open(panel, ctx) || !self.panel_available(panel, ctx) {

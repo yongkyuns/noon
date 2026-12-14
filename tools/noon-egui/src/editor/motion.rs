@@ -1,4 +1,4 @@
-use eframe::egui::{self, Align2, Key, Modifiers, Pos2, Rect, Sense, StrokeKind};
+use eframe::egui::{self, Align2, Event, Id, Key, Modifiers, Pos2, Rect, Sense, StrokeKind};
 use noon::{
     AuthoringPreviewStatus, DeclaredAnimation, EffectiveMobjectLayout, Mobject, PlanarAnimation,
     SceneEditError,
@@ -10,13 +10,25 @@ use super::{Editor, Panel, Tool, DUPLICATE, NUDGE_DIRECTIONS, NUDGE_STEP, TWO_RO
 use crate::theme;
 
 const FIRST_ACTION: TrackTiming = TrackTiming::new(0.0, 1.0, RateFunction::Smooth);
+const PLAYBACK_SPACE: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(Modifiers::NONE, Key::Space);
 const AXIS_LEFT: f32 = 58.0;
 const AXIS_RIGHT: f32 = 10.0;
 
 #[derive(Default)]
 pub(super) struct Motion {
     pub(super) endpoint: Option<Endpoint>,
+    pub(super) space_playback_armed: bool,
+    scrubber: Option<Id>,
     inspected_track: Option<SemanticNodeId>,
+    pub(super) timeline_rows: Vec<TimelineRow>,
+    reveal_row: Option<Id>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TimelineRow {
+    widget: Id,
+    track: SemanticNodeId,
 }
 
 pub(super) struct Endpoint {
@@ -54,7 +66,13 @@ impl Editor {
     pub(super) fn enter_preview(&mut self, ctx: &egui::Context) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         match self.document.execution.begin_drawing_preview() {
-            Ok(Some(_)) => self.seek_preview(ctx, 0.0),
+            Ok(Some(_)) => {
+                let canvas = Self::canvas_id();
+                ctx.memory_mut(|memory| memory.request_focus(canvas));
+                #[cfg(target_arch = "wasm32")]
+                crate::web_accessibility::request_focus(ctx, canvas);
+                self.seek_preview(ctx, 0.0);
+            }
             Ok(None) => {
                 self.status = "Select an object and add a Reveal or Move from Animate.".to_owned()
             }
@@ -117,6 +135,50 @@ impl Editor {
                 ctx.request_repaint();
             }
             Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    pub(super) fn preview_space_shortcut(&mut self, ctx: &egui::Context, mut armed: bool) {
+        let focused = ctx.memory(|memory| memory.focused());
+        if self.gesture.is_some()
+            || !focused.is_none_or(|id| id == Self::canvas_id() || Some(id) == self.motion.scrubber)
+        {
+            return;
+        }
+        let toggle = ctx.input_mut(|input| {
+            // Holding Space still enables panning. A pointer press or release
+            // in the same frame also disqualifies the tap.
+            let idle = !input.pointer.any_down()
+                && !input.pointer.any_pressed()
+                && !input.pointer.any_released()
+                && input.modifiers == Modifiers::NONE;
+            armed &= idle;
+            let mut toggle = false;
+            input.events.retain(|event| {
+                let Event::Key {
+                    key: Key::Space,
+                    modifiers: Modifiers::NONE,
+                    pressed,
+                    repeat,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                if !pressed {
+                    toggle |= std::mem::take(&mut armed);
+                } else if !repeat {
+                    armed = idle;
+                }
+                false
+            });
+            toggle
+        });
+        self.motion.space_playback_armed = armed;
+        if toggle {
+            if let Some(status) = self.document.execution.authoring_preview_status() {
+                self.toggle_preview_playback(ctx, status.playing);
+            }
         }
     }
 
@@ -254,6 +316,7 @@ impl Editor {
     }
 
     pub(super) fn motion_controls(&mut self, ctx: &egui::Context) {
+        self.motion.scrubber = None;
         if self.label.is_some() {
             return;
         }
@@ -305,14 +368,14 @@ impl Editor {
         if let Some(path) = self.document.vector_path(object) {
             let edit = ui.add_enabled(self.gesture.is_none(), theme::icon(theme::PATH));
             if theme::describe(edit, "Edit path points", None).clicked() {
-                self.begin_path_edit(object, path);
+                self.begin_path_edit(ui.ctx(), object, path);
                 return;
             }
         }
         if let Some(connection) = self.document.connection_anchors(object) {
             let edit = ui.add_enabled(self.gesture.is_none(), theme::icon(theme::EDIT));
             if theme::describe(edit, "Edit connector anchors", None).clicked() {
-                self.begin_connection_edit(connection);
+                self.begin_connection_edit(ui.ctx(), connection);
                 return;
             }
         }
@@ -399,7 +462,7 @@ impl Editor {
             (theme::PLAY, "Play preview")
         };
         let play = ui.add(theme::primary_icon(glyph, ui.visuals()));
-        if theme::describe(play, name, None).clicked() {
+        if theme::describe_shortcut(play, name, None, PLAYBACK_SPACE).clicked() {
             self.toggle_preview_playback(ui.ctx(), status.playing);
         }
         if theme::describe(ui.add(theme::icon(theme::START)), "Preview start", None).clicked() {
@@ -416,16 +479,107 @@ impl Editor {
         let visuals = ui.visuals_mut();
         let rail = visuals.widgets.inactive.bg_fill;
         visuals.widgets.inactive.bg_fill = rail.lerp_to_gamma(visuals.weak_text_color(), 0.62);
-        if ui
-            .add(
-                egui::Slider::new(&mut time, 0.0..=duration)
-                    .suffix(format!(" / {}", time_label(duration)))
-                    .text("Preview"),
-            )
-            .changed()
-        {
+        let slider = ui.add(
+            egui::Slider::new(&mut time, 0.0..=duration)
+                .suffix(format!(" / {}", time_label(duration)))
+                .text("Preview"),
+        );
+        self.motion.scrubber = Some(slider.id);
+        ui.ctx().accesskit_node_builder(slider.id, |node| {
+            node.set_keyboard_shortcut(PLAYBACK_SPACE.logical_key.name());
+        });
+        if slider.changed() {
             self.seek_preview(ui.ctx(), time);
         }
+    }
+
+    pub(super) fn timeline_shortcuts(&mut self, ctx: &egui::Context) -> bool {
+        let rows = &self.motion.timeline_rows;
+        let Some(index) = ctx
+            .memory(|memory| memory.focused())
+            .and_then(|focused| rows.iter().position(|row| row.widget == focused))
+        else {
+            return false;
+        };
+        let (remove, destination, take_direction) = ctx.input_mut(|input| {
+            let mut remove = false;
+            input.events.retain(|event| {
+                if let Event::Key {
+                    key: Key::Delete | Key::Backspace,
+                    modifiers: Modifiers::NONE,
+                    pressed: true,
+                    repeat,
+                    ..
+                } = event
+                {
+                    remove |= !repeat;
+                    return false;
+                }
+                true
+            });
+            let up = input.count_and_consume_key(Modifiers::NONE, Key::ArrowUp);
+            let down = input.count_and_consume_key(Modifiers::NONE, Key::ArrowDown);
+            let left = input.consume_key(Modifiers::NONE, Key::ArrowLeft);
+            let right = input.consume_key(Modifiers::NONE, Key::ArrowRight);
+            let first = input.consume_key(Modifiers::NONE, Key::Home);
+            let last = input.consume_key(Modifiers::NONE, Key::End);
+            let destination = if first {
+                0
+            } else if last {
+                rows.len() - 1
+            } else {
+                index
+                    .saturating_add_signed(down as isize - up as isize)
+                    .min(rows.len() - 1)
+            };
+            (remove, destination, up != 0 || down != 0 || left || right)
+        });
+        if take_direction {
+            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+        }
+        if remove {
+            self.remove_focused_action(ctx, index);
+        } else if destination != index {
+            self.focus_timeline_row(ctx, Some(rows[destination]));
+        }
+        true
+    }
+
+    fn remove_focused_action(&mut self, ctx: &egui::Context, index: usize) {
+        let Some(object) = self.selected.as_ref() else {
+            return;
+        };
+        let rows = &self.motion.timeline_rows;
+        let node = rows[index].track;
+        let next = rows
+            .get(index + 1)
+            .or_else(|| index.checked_sub(1).and_then(|i| rows.get(i)));
+        let next = next.copied();
+        let result = self
+            .document
+            .execution
+            .scene()
+            .planar_tracks(object)
+            .map_err(SceneEditError::from)
+            .and_then(|tracks| {
+                tracks
+                    .iter()
+                    .find(|track| track.node_id() == node)
+                    .map_or(Ok(false), |track| self.document.remove_animation(track))
+            });
+        if matches!(result, Ok(true)) {
+            self.focus_timeline_row(ctx, next);
+        }
+        self.animation_result(result);
+    }
+
+    fn focus_timeline_row(&mut self, ctx: &egui::Context, row: Option<TimelineRow>) {
+        self.motion.reveal_row = row.map(|row| row.widget);
+        let focus = self.motion.reveal_row.unwrap_or_else(Self::canvas_id);
+        ctx.memory_mut(|memory| memory.request_focus(focus));
+        #[cfg(target_arch = "wasm32")]
+        crate::web_accessibility::request_focus(ctx, focus);
+        ctx.request_repaint();
     }
 
     pub(super) fn timeline(&mut self, ui: &mut egui::Ui) {
@@ -471,12 +625,20 @@ impl Editor {
         let mut next = active;
         timeline_ruler(ui, end);
         for (index, (track, timing, has_endpoint)) in lanes.iter().enumerate() {
-            ui.push_id(egui::IdSalt::new(track.node_id()), |ui| {
-                let name = if *has_endpoint { "Move" } else { "Reveal" };
-                if timeline_bar(ui, name, *timing, end, index == active) {
-                    next = index;
-                }
+            let node = track.node_id();
+            let name = if *has_endpoint { "Move" } else { "Reveal" };
+            let row = timeline_bar(ui, node, name, *timing, end, index == active);
+            self.motion.timeline_rows.push(TimelineRow {
+                widget: row.id,
+                track: node,
             });
+            if self.motion.reveal_row == Some(row.id) {
+                row.scroll_to_me(None);
+                self.motion.reveal_row = None;
+                next = index;
+            } else if row.clicked() {
+                next = index;
+            }
         }
         ui.separator();
         let (track, timing, has_endpoint) = &lanes[active];
@@ -595,16 +757,22 @@ fn timeline_ruler(ui: &mut egui::Ui, end: f64) {
 
 fn timeline_bar(
     ui: &mut egui::Ui,
+    track: SemanticNodeId,
     name: &str,
     timing: TrackTiming,
     end: f64,
     active: bool,
-) -> bool {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), Sense::click());
+) -> egui::Response {
+    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 36.0));
+    // Preserve focus when an edit changes where the action appears in the list.
+    let id = ui.scope_id().with(("timeline action", track));
+    let response = ui.interact(rect, id, Sense::click());
     let finish = timing.start_time + timing.duration;
     let label = format!("{name} action, {} to {finish} seconds", timing.start_time);
     let response = theme::describe(response, &label, Some(active));
+    response.ctx.accesskit_node_builder(response.id, |node| {
+        node.set_keyboard_shortcut("ArrowUp ArrowDown Home End Delete Backspace");
+    });
     let visuals = ui.visuals();
     let style = ui.style().interact(&response);
     let fill = if active {
@@ -636,7 +804,7 @@ fn timeline_bar(
     let finish = egui::lerp(axis, (finish / end) as f32).max(start + 2.0);
     let bar = Rect::from_min_max(Pos2::new(start, y - 5.0), Pos2::new(finish, y + 5.0));
     painter.rect_filled(bar, 3.0, visuals.selection.stroke.color);
-    response.clicked()
+    response
 }
 
 fn time_field(
