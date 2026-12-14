@@ -21,6 +21,8 @@ python3 -m http.server --bind 127.0.0.1 --directory tools/noon-egui/web 8080
 
 Open [Noon Sketch](http://127.0.0.1:8080) in a WebGPU browser.
 
+To create equations or open drawings that contain Typst, add `--features equations` to the native `cargo run` or browser `cargo build` command. This build includes Noon's shared Typst compiler.
+
 ## Draw and inspect
 
 - **R** draws a rectangle. **C** draws a circle. Drag diagonally on the canvas to set the size. **V** selects and moves shapes. **H**, middle drag, or Space+drag pans the view. Scroll or pinch over the canvas to zoom. **Fit frame** returns to the authored output frame.
@@ -28,6 +30,7 @@ Open [Noon Sketch](http://127.0.0.1:8080) in a WebGPU browser.
 - Select a top-level shape and use the copy icon or **Shift+D** to duplicate it at the same position. Drag the copy or tap the arrow keys to place it. Each nudge moves the selection by 0.1 scene units.
 - To group adjacent objects in scene order, select the first object and use **Select objects to group**. Click or tap the other objects on the canvas and confirm with the group icon. **Escape** cancels the selection.
 - Press **T** or select the Text icon, click where the label belongs, and type. **Enter** adds a line. Use the check icon or **Ctrl+Enter** (**⌘Enter** on macOS) to apply. Click an existing label to select it and use the arrow keys to move it. Double-click it or click it with the Text tool to edit.
+- In the equations build, choose **Math equation** in a new label to enter Typst math, such as `frac(x, 2)`. Double-click a saved equation to edit its expression. Sketch preserves the expression in the drawing and includes it in generated Noon Python.
 - Press **P** or choose **Freehand** in the toolbar, then drag to draw a stroke. Release to smooth and save the curve as a Noon path. Use **Escape** to cancel while drawing. Click a saved stroke and use the arrow keys to move it. Choose **Edit path points** to drag its anchors individually. Release to apply each move and use the check icon to finish.
 - In an opened drawing with a connector, select either connected object and choose **Edit connector anchors**. Drag either anchor to a new attachment position. Use the check icon to finish. The connection follows its objects when you move or animate them.
 - **View** opens the scene list, properties, or source. **Focus canvas** hides the panels and restores the same arrangement when unchecked.
@@ -53,3 +56,5 @@ npm install --no-save --ignore-scripts --package-lock=false playwright@1.62.1 pn
 npx playwright install chromium
 node tools/noon-egui/tests/web-smoke.mjs
 ```
+
+For a browser package built with `--features equations`, run the same test with `NOON_SKETCH_EQUATIONS=1` to exercise equation creation, editing, and export.

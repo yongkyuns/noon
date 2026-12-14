@@ -1,16 +1,17 @@
 use eframe::egui;
 use noon::Mobject;
-use noon_core::{NativePointerCancellation, SemanticAuthoredText, Vec2};
+use noon_core::{NativePointerCancellation, Vec2};
 
 use super::{Editor, Tool, COMPACT_PANEL_TOP, DEFAULT_INK, TWO_ROW_TOOLBAR_WIDTH};
+use crate::document::LabelKind;
 use crate::theme;
 
-pub(crate) const EDIT_LABEL: &str = "Edit label";
 const APPLY: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Enter);
 
 pub(super) struct LabelDraft {
     object: Option<Mobject>,
+    kind: LabelKind,
     anchor: Vec2,
     text: String,
     focus_on_open: bool,
@@ -19,12 +20,12 @@ pub(super) struct LabelDraft {
 pub(super) fn is_label(object: &Mobject) -> bool {
     object
         .state()
-        .is_ok_and(|state| matches!(state.authored_text(), Some(SemanticAuthoredText::Plain(_))))
+        .is_ok_and(|state| state.authored_text().is_some())
 }
 
 impl Editor {
     pub(super) fn start_label(&mut self, anchor: Vec2) {
-        self.begin_label(None, anchor, String::new());
+        self.begin_label(None, LabelKind::Plain, anchor, String::new());
     }
 
     pub(super) fn label_at(&mut self, pointer: egui::Pos2) {
@@ -45,7 +46,11 @@ impl Editor {
     }
 
     pub(super) fn start_label_edit(&mut self, object: &Mobject) {
-        let Some(text) = self.document.editable_label(object) else {
+        let Some((kind, text)) = self
+            .document
+            .label_kind(object)
+            .zip(self.document.editable_label(object))
+        else {
             self.status = "This label is not editable in the current view.".to_owned();
             return;
         };
@@ -58,17 +63,25 @@ impl Editor {
         };
         self.begin_label(
             Some(object.clone()),
+            kind,
             Vec2::new(layout.center.0 as f32, layout.center.1 as f32),
             text.to_string(),
         );
     }
 
-    fn begin_label(&mut self, object: Option<Mobject>, anchor: Vec2, text: String) {
+    fn begin_label(
+        &mut self,
+        object: Option<Mobject>,
+        kind: LabelKind,
+        anchor: Vec2,
+        text: String,
+    ) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         self.rename = None;
         self.status.clear();
         self.label = Some(LabelDraft {
             object,
+            kind,
             anchor,
             text,
             focus_on_open: true,
@@ -76,7 +89,7 @@ impl Editor {
     }
 
     fn apply_label(&mut self) {
-        let Some(draft) = self.label.take() else {
+        let Some(mut draft) = self.label.take() else {
             return;
         };
         if draft.text.trim().is_empty() {
@@ -93,13 +106,14 @@ impl Editor {
                 }
                 Err(error) => {
                     self.status = error.to_string();
+                    draft.focus_on_open = true;
                     self.label = Some(draft);
                 }
             }
         } else {
             match self
                 .document
-                .add_label(&draft.text, draft.anchor, DEFAULT_INK)
+                .add_label(draft.kind, &draft.text, draft.anchor, DEFAULT_INK)
             {
                 Ok(object) => {
                     self.select(Some(object));
@@ -109,6 +123,7 @@ impl Editor {
                 }
                 Err(error) => {
                     self.status = error.to_string();
+                    draft.focus_on_open = true;
                     self.label = Some(draft);
                 }
             }
@@ -118,6 +133,7 @@ impl Editor {
     pub(super) fn label_shortcuts(&mut self, ctx: &egui::Context) {
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.label = None;
+            self.status.clear();
         }
     }
 
@@ -141,12 +157,14 @@ impl Editor {
             .canvas
             .project_on_surface(draft.anchor)
             .unwrap_or(bounds.center());
+        let choose_kind = cfg!(feature = "equations") && draft.object.is_none();
+        let max_height = if choose_kind { 190.0 } else { 150.0 };
         let position = egui::pos2(
             (anchor.x - width * 0.5).clamp(
                 bounds.left() + 12.0,
                 (bounds.right() - width - 27.0).max(bounds.left() + 12.0),
             ),
-            (anchor.y + 14.0).clamp(top, (bounds.bottom() - 150.0).max(top)),
+            (anchor.y + 14.0).clamp(top, (bounds.bottom() - max_height).max(top)),
         );
         let (apply, cancel) = egui::Area::new(egui::Id::unique("label draft"))
             .fixed_pos(position)
@@ -155,12 +173,32 @@ impl Editor {
                 egui::Frame::popup(ui.style())
                     .show(ui, |ui| {
                         ui.set_width(width);
-                        let label = ui.label("Label text");
+                        #[cfg(feature = "equations")]
+                        if choose_kind {
+                            let mut equation = draft.kind == LabelKind::Equation;
+                            if ui.checkbox(&mut equation, "Math equation").changed() {
+                                draft.kind = if equation {
+                                    LabelKind::Equation
+                                } else {
+                                    LabelKind::Plain
+                                };
+                                draft.focus_on_open = true;
+                            }
+                        }
+                        let (caption, hint) = match draft.kind {
+                            LabelKind::Plain => ("Label text", ""),
+                            #[cfg(feature = "equations")]
+                            LabelKind::Equation => ("Equation (Typst)", "frac(x, 2)"),
+                            #[cfg(feature = "equations")]
+                            LabelKind::Typst => ("Typst source", ""),
+                        };
+                        let label = ui.label(caption);
                         let field = ui
                             .add(
                                 egui::TextEdit::multiline(&mut draft.text)
                                     .desired_width(width)
-                                    .desired_rows(2),
+                                    .desired_rows(2)
+                                    .hint_text(hint),
                             )
                             .labelled_by(label.id);
                         if std::mem::take(&mut draft.focus_on_open) {
@@ -175,14 +213,14 @@ impl Editor {
                             };
                             let apply = theme::describe_shortcut(
                                 ui.add_enabled(ready, button),
-                                "Apply label",
+                                &format!("Apply {}", draft.kind.name()),
                                 None,
                                 APPLY,
                             )
                             .clicked();
                             let cancel = theme::describe(
                                 ui.add(theme::icon(theme::CLOSE)),
-                                "Cancel label",
+                                &format!("Cancel {}", draft.kind.name()),
                                 None,
                             )
                             .clicked();
@@ -197,6 +235,7 @@ impl Editor {
             self.apply_label();
         } else if cancel {
             self.label = None;
+            self.status.clear();
         }
     }
 }
