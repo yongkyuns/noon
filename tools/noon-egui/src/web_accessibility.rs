@@ -316,8 +316,12 @@ impl CanvasAccessibility {
                         action_request(NodeId(id), Action::Focus)
                     }
                     "click" => {
-                        if button.text_content().as_deref() == Some(crate::editor::EDIT_LABEL) {
-                            // Give eframe focus before it opens the label's text agent.
+                        let name = button.text_content();
+                        if crate::document::LabelKind::ALL
+                            .iter()
+                            .any(|kind| Some(kind.edit_action()) == name.as_deref())
+                        {
+                            // Give eframe focus before it opens the text agent.
                             let _ = canvas.focus();
                         }
                         action_request(NodeId(id), Action::Click)

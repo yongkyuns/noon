@@ -8,6 +8,10 @@ use noon::{
     AuthoringError, DeclaredAnimation, ManimGeometryOptions, Mobject, MobjectFamily, MobjectTarget,
     PlanarAnimation, Scene, SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError, Text,
 };
+#[cfg(feature = "equations")]
+use noon::{MathTypst, Typst};
+#[cfg(feature = "equations")]
+use noon_core::TextSourceKind;
 use noon_core::{
     Color, GeometryResource, SemanticAuthoredText, SemanticNodeId, SemanticObjectRole,
     SemanticPaint, SemanticStore, SemanticStyle, StrokeWidthMode, TrackTiming, Transform2D, Vec2,
@@ -42,6 +46,46 @@ pub fn is_shape_pick_target(store: &SemanticStore, id: SemanticNodeId) -> bool {
 pub enum Shape {
     Rectangle,
     Circle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelKind {
+    Plain,
+    #[cfg(feature = "equations")]
+    Equation,
+    #[cfg(feature = "equations")]
+    Typst,
+}
+
+impl LabelKind {
+    #[cfg(target_arch = "wasm32")]
+    pub const ALL: &'static [Self] = &[
+        Self::Plain,
+        #[cfg(feature = "equations")]
+        Self::Equation,
+        #[cfg(feature = "equations")]
+        Self::Typst,
+    ];
+
+    pub const fn edit_action(self) -> &'static str {
+        match self {
+            Self::Plain => "Edit label",
+            #[cfg(feature = "equations")]
+            Self::Equation => "Edit equation",
+            #[cfg(feature = "equations")]
+            Self::Typst => "Edit Typst text",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Plain => "label",
+            #[cfg(feature = "equations")]
+            Self::Equation => "equation",
+            #[cfg(feature = "equations")]
+            Self::Typst => "Typst text",
+        }
+    }
 }
 
 impl Shape {
@@ -405,33 +449,63 @@ impl Document {
 
     pub fn add_label(
         &mut self,
+        kind: LabelKind,
         source: &str,
         anchor: Vec2,
         ink: Color,
     ) -> Result<Mobject, SceneEditError> {
         let scene = self.execution.scene_mut();
-        let label = scene
-            .text(
+        let label = match kind {
+            LabelKind::Plain => scene.text(
                 Text::new(source)
                     .with_font("Arimo")
                     .with_font_size(36.0)
                     .color(ink)
                     .move_to(anchor),
-            )
-            .map_err(SceneEditError::Text)?;
+            ),
+            #[cfg(feature = "equations")]
+            LabelKind::Equation => scene.math_typst(
+                MathTypst::new(source)
+                    .with_font_size(36.0)
+                    .color(ink)
+                    .move_to(anchor),
+            ),
+            #[cfg(feature = "equations")]
+            LabelKind::Typst => scene.typst(
+                Typst::new(source)
+                    .with_font_size(36.0)
+                    .color(ink)
+                    .move_to(anchor),
+            ),
+        }
+        .map_err(SceneEditError::Text)?;
         let receipt = scene.place_root_member((&label).into(), None)?;
         self.record_edit(EditKind::AddLabel, receipt);
         Ok(label)
     }
 
+    pub fn label_kind(&self, object: &Mobject) -> Option<LabelKind> {
+        let state = object.state().ok()?;
+        match state.authored_text()? {
+            SemanticAuthoredText::Plain(_) => Some(LabelKind::Plain),
+            #[cfg(feature = "equations")]
+            SemanticAuthoredText::Typst { .. } => {
+                let store = self.execution.scene().integration_store().borrow();
+                let resource = store.text_resources().get(state.content.text()?)?;
+                match resource.kind {
+                    TextSourceKind::MathTypst => Some(LabelKind::Equation),
+                    TextSourceKind::Typst => Some(LabelKind::Typst),
+                    _ => None,
+                }
+            }
+            #[cfg(not(feature = "equations"))]
+            SemanticAuthoredText::Typst { .. } => None,
+        }
+    }
+
     pub fn editable_label(&self, object: &Mobject) -> Option<Arc<str>> {
         let observed = self.execution.inspect_editable_object(object).ok()?;
-        if !observed.can_edit_text
-            || !matches!(
-                observed.authored.authored_text()?,
-                SemanticAuthoredText::Plain(_)
-            )
-        {
+        if !observed.can_edit_text {
             return None;
         }
         let handle = observed.authored.content.text()?;
@@ -704,7 +778,12 @@ mod tests {
 
         let mut document = Document::new().unwrap();
         let label = document
-            .add_label("Café\nStep two", Vec2::new(1.0, 2.0), Color::TEAL)
+            .add_label(
+                LabelKind::Plain,
+                "Café\nStep two",
+                Vec2::new(1.0, 2.0),
+                Color::TEAL,
+            )
             .unwrap();
         let store = document.execution.scene().integration_store().clone();
         assert!(is_canvas_editable(&store.borrow(), label.node_id()));
@@ -740,6 +819,31 @@ mod tests {
             .to_authoring_python()
             .unwrap()
             .contains(r#"Text("Measure\nthen pour", font="Arimo""#));
+    }
+
+    #[cfg(feature = "equations")]
+    #[test]
+    fn equations_reopen_as_editable_source_and_reject_invalid_edits() {
+        let mut document = Document::new().unwrap();
+        let equation = document
+            .add_label(LabelKind::Equation, "frac(x, 2)", Vec2::ZERO, Color::TEAL)
+            .unwrap();
+        let initial = document.project_bytes().unwrap();
+        assert!(document.edit_label(&equation, "frac(").is_err());
+        assert_eq!(document.project_bytes().unwrap(), initial);
+        assert_eq!(
+            document.history_kind(HistoryDirection::Undo),
+            Some(EditKind::AddLabel)
+        );
+
+        let mut reopened = Document::open_project(&initial).unwrap();
+        let equation = reopened.canvas_objects().unwrap()[0].clone();
+        assert_eq!(reopened.label_kind(&equation), Some(LabelKind::Equation));
+        assert!(reopened.edit_label(&equation, "sqrt(x)").unwrap());
+        let source = reopened.execution.scene().to_authoring_python().unwrap();
+        assert!(source.contains(r#"MathTypst("sqrt(x)", font_size=36"#));
+        reopened.step_history(HistoryDirection::Undo).unwrap();
+        assert_eq!(reopened.project_bytes().unwrap(), initial);
     }
 
     #[test]
