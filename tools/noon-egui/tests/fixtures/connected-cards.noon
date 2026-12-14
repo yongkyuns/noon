@@ -1,0 +1,305 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "content": {
+        "shape": "rectangle",
+        "size": {
+          "x": 2.4,
+          "y": 1.2
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": -2.4,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.36078432,
+            "green": 0.8156863,
+            "blue": 0.7019608,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.04,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "content": {
+        "shape": "rectangle",
+        "size": {
+          "x": 2.4,
+          "y": 1.2
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 2.4,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.34509805,
+            "green": 0.76862746,
+            "blue": 0.8666667,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.04,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "content": {
+        "shape": "text",
+        "source": "Input",
+        "input": {
+          "font": "DejaVu Sans Mono",
+          "font_size": 26.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": -2.4,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "content": {
+        "shape": "text",
+        "source": "Output",
+        "input": {
+          "font": "DejaVu Sans Mono",
+          "font_size": 26.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 2.4,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    }
+  ],
+  "roots": [
+    {
+      "connection": {
+        "endpoints": [
+          0,
+          1
+        ],
+        "anchors": [
+          [
+            1.2,
+            0.0
+          ],
+          [
+            -1.2,
+            0.0
+          ]
+        ],
+        "arrow": true
+      }
+    },
+    {
+      "object": 2
+    },
+    {
+      "object": 3
+    }
+  ],
+  "tracks": [
+    {
+      "object": 0,
+      "timing": {
+        "start_time": 0.0,
+        "duration": 0.75,
+        "easing": "linear"
+      },
+      "action": {
+        "kind": "reveal"
+      }
+    },
+    {
+      "object": 1,
+      "timing": {
+        "start_time": 0.75,
+        "duration": 1.25,
+        "easing": "smooth"
+      },
+      "action": {
+        "kind": "move",
+        "from": [
+          2.4,
+          0.0
+        ],
+        "to": [
+          2.4,
+          1.5
+        ]
+      }
+    },
+    {
+      "object": 3,
+      "timing": {
+        "start_time": 0.75,
+        "duration": 1.25,
+        "easing": "smooth"
+      },
+      "action": {
+        "kind": "move",
+        "from": [
+          2.4,
+          0.0
+        ],
+        "to": [
+          2.4,
+          1.5
+        ]
+      }
+    }
+  ]
+}
