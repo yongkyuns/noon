@@ -1,12 +1,13 @@
 use eframe::egui::{
     self, Align2, Button, Color32, Key, PointerButton, Pos2, Rect, Stroke, StrokeKind,
 };
-use noon::Mobject;
+use noon::{EffectiveMobjectLayout, Mobject};
 use noon_core::{
     Color, NativePointerCancellation, SemanticPaint, StoredGeometry, Vec2, DEFAULT_FRAME_HEIGHT,
     DEFAULT_FRAME_WIDTH,
 };
 
+mod grouping;
 mod motion;
 use motion::Motion;
 
@@ -23,6 +24,9 @@ const REDO: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
     Key::Z,
 );
+const DUPLICATE: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, Key::D);
+const NUDGE_STEP: f64 = 0.1;
 const TWO_ROW_TOOLBAR_WIDTH: f32 = 320.0;
 
 const PALETTE: [(&str, Color); 4] = [
@@ -87,6 +91,7 @@ pub(crate) struct Editor {
     tool: Tool,
     gesture: Option<Gesture>,
     selected: Option<Mobject>,
+    group_draft: Option<Vec<Mobject>>,
     fill: usize,
     sketch: bool,
     scene_open: bool,
@@ -120,6 +125,7 @@ impl Editor {
             tool: Tool::Draw(Shape::Rectangle),
             gesture: None,
             selected: None,
+            group_draft: None,
             fill: 0,
             sketch: true,
             scene_open: false,
@@ -157,6 +163,7 @@ impl Editor {
             self.status = error.to_string();
         }
         self.gesture = None;
+        self.group_draft = None;
         self.motion.endpoint = None;
     }
 
@@ -171,6 +178,7 @@ impl Editor {
         if self.selected != selected {
             self.motion.endpoint = None;
             self.rename = None;
+            self.status.clear();
         }
         self.selected = selected;
         if let Some(SemanticPaint::Solid(color)) = self
@@ -186,16 +194,99 @@ impl Editor {
     }
 
     fn delete_selection(&mut self) {
+        let Some(object) = self
+            .selected
+            .clone()
+            .filter(|object| self.document.is_root_object(object))
+        else {
+            return;
+        };
         self.cancel_gesture(NativePointerCancellation::Cancelled);
-        if let Some(object) = &self.selected {
-            match self.document.remove(object) {
-                Ok(changed) => {
-                    self.select(None);
-                    if changed {
-                        self.python = None;
-                        self.refresh_drag_targets();
-                    }
+        match self.document.remove(&object) {
+            Ok(true) => {
+                self.select(None);
+                self.python = None;
+                self.refresh_drag_targets();
+            }
+            Ok(false) => {}
+            Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    fn duplicate_selection(&mut self) {
+        let Some(source) = self
+            .selected
+            .as_ref()
+            .filter(|object| self.document.is_root_object(object))
+        else {
+            return;
+        };
+        match self.document.duplicate(source) {
+            Ok(copy) => {
+                self.change_tool(Tool::Select);
+                self.select(Some(copy));
+                self.python = None;
+                self.refresh_drag_targets();
+                if self.status.is_empty() {
+                    self.status = "Drag or use arrow keys to place the copy.".to_owned();
                 }
+            }
+            Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    fn selected_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.selected.is_none() || self.tool != Tool::Select || self.gesture.is_some() {
+            return;
+        }
+        let mut duplicate = false;
+        let mut motion = Vec2::ZERO;
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                let egui::Event::Key {
+                    key,
+                    modifiers,
+                    pressed: true,
+                    repeat,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                if *key == DUPLICATE.logical_key && *modifiers == DUPLICATE.modifiers {
+                    duplicate |= !repeat;
+                    return false;
+                }
+                if *modifiers != egui::Modifiers::NONE {
+                    return true;
+                }
+                let direction = match key {
+                    Key::ArrowLeft => Vec2::new(-1.0, 0.0),
+                    Key::ArrowRight => Vec2::new(1.0, 0.0),
+                    Key::ArrowDown => Vec2::new(0.0, -1.0),
+                    Key::ArrowUp => Vec2::new(0.0, 1.0),
+                    _ => return true,
+                };
+                if !repeat {
+                    motion += direction;
+                }
+                false
+            });
+        });
+        if duplicate {
+            self.duplicate_selection();
+        }
+        if let Some(object) = self.selected.as_ref().filter(|_| motion != Vec2::ZERO) {
+            match self.document.nudge(
+                object,
+                f64::from(motion.x) * NUDGE_STEP,
+                f64::from(motion.y) * NUDGE_STEP,
+            ) {
+                Ok(true) => {
+                    self.python = None;
+                    self.status.clear();
+                }
+                Ok(false) => {}
                 Err(error) => self.status = error.to_string(),
             }
         }
@@ -209,7 +300,7 @@ impl Editor {
                 let selected = self
                     .selected
                     .as_ref()
-                    .and_then(|object| self.document.root_object(object.node_id()));
+                    .and_then(|object| self.document.drawing_object(object.node_id()));
                 self.select(selected);
                 self.python = None;
                 self.status.clear();
@@ -419,6 +510,12 @@ impl Editor {
             }
             return;
         }
+        if self.group_draft.is_some() {
+            if plain(Key::Escape) {
+                self.cancel_grouping();
+            }
+            return;
+        }
         if ctx.input_mut(|input| input.consume_shortcut(&REDO)) {
             self.step_history(HistoryDirection::Redo);
         } else if ctx.input_mut(|input| input.consume_shortcut(&UNDO)) {
@@ -439,6 +536,7 @@ impl Editor {
                 self.change_tool(tool);
             }
         }
+        self.selected_shortcuts(ctx);
     }
 
     fn floating_controls(&mut self, ctx: &egui::Context) {
@@ -624,7 +722,7 @@ impl Editor {
         }
         ui.separator();
         let mut selected = None;
-        let objects = match self.document.root_objects() {
+        let objects = match self.document.canvas_objects() {
             Ok(objects) => objects,
             Err(error) => {
                 ui.label(error.to_string());
@@ -643,9 +741,13 @@ impl Editor {
                     for index in range {
                         let object = &objects[index];
                         let current = self
-                            .selected
+                            .group_draft
                             .as_ref()
-                            .is_some_and(|item| item.node_id() == object.node_id());
+                            .map_or(self.selected.as_ref() == Some(object), |draft| {
+                                draft.contains(object)
+                            });
+                        let available = can_edit
+                            && (self.group_draft.is_none() || self.document.is_root_object(object));
                         let label = self
                             .document
                             .execution
@@ -656,7 +758,7 @@ impl Editor {
                             .map(|name| name.to_string())
                             .unwrap_or_else(|| format!("{} {}", object_kind(object), index + 1));
                         if ui
-                            .add_enabled(can_edit, Button::new(label).selected(current))
+                            .add_enabled(available, Button::new(label).selected(current))
                             .clicked()
                         {
                             selected = Some(object.clone());
@@ -665,10 +767,18 @@ impl Editor {
                 },
             );
         }
-        if selected.is_some() {
-            self.select(selected);
+        if let Some(object) = selected {
+            if self.group_draft.is_some() {
+                self.toggle_group_member(object);
+            } else {
+                self.select(Some(object));
+            }
         }
-        if can_edit && self.motion.endpoint.is_none() && ui.is_enabled() {
+        if can_edit
+            && self.group_draft.is_none()
+            && self.motion.endpoint.is_none()
+            && ui.is_enabled()
+        {
             self.scene_object_controls(ui);
         }
     }
@@ -822,7 +932,11 @@ impl Editor {
             }
         }
         let delete = theme::icon(theme::DELETE).shortcut_text("Del");
-        let response = ui.add_enabled(self.selected.is_some(), delete);
+        let deletable = self
+            .selected
+            .as_ref()
+            .is_some_and(|object| self.document.is_root_object(object));
+        let response = ui.add_enabled(deletable, delete);
         if theme::describe(response, "Delete object", None).clicked() {
             self.delete_selection();
         }
@@ -881,7 +995,14 @@ impl Editor {
             .press(&mut self.document, pointer, modifiers, drag)
         {
             Ok(target) => {
-                self.select(target.and_then(|id| self.document.root_object(id)));
+                let object = target.and_then(|id| self.document.drawing_object(id));
+                if self.group_draft.is_some() {
+                    if let Some(object) = object {
+                        self.toggle_group_member(object);
+                    }
+                    return;
+                }
+                self.select(object);
                 if self.document.execution.session().translation_drag_active() {
                     self.gesture = Some(Gesture::Move { previous: pointer });
                 }
@@ -919,6 +1040,11 @@ impl Editor {
                 },
                 previous: origin,
             });
+        } else if !pan_mode && self.group_draft.is_some() {
+            if response.clicked_by(primary) {
+                self.select_at(pointer, modifiers, false);
+                return;
+            }
         } else if !pan_mode && self.motion.endpoint.is_some() {
             if response.clicked_by(primary) || response.drag_stopped_by(primary) {
                 self.place_endpoint(pointer);
@@ -1018,6 +1144,7 @@ impl Editor {
                     Ok(committed) => {
                         if committed {
                             self.python = None;
+                            self.status.clear();
                         }
                         if !released {
                             self.gesture = Some(Gesture::Move { previous: pointer });
@@ -1081,6 +1208,24 @@ impl Editor {
         }
         self.canvas.render(&mut self.document, rect, scale, fill)?;
         Ok(())
+    }
+
+    fn outline_object(
+        &self,
+        ui: &egui::Ui,
+        rect: Rect,
+        object: &Mobject,
+    ) -> Option<EffectiveMobjectLayout> {
+        let layout = self
+            .document
+            .execution
+            .scene()
+            .effective_layout(object)
+            .ok()?;
+        let center = Vec2::new(layout.center.0 as f32, layout.center.1 as f32);
+        let half = Vec2::new(layout.width as f32, layout.height as f32) * 0.5;
+        self.outline(ui, rect, center - half, center + half);
+        Some(layout)
     }
 
     fn canvas_ui(&mut self, ui: &mut egui::Ui) {
@@ -1176,11 +1321,12 @@ impl Editor {
                     }
                 }
             }
+        } else if let Some(draft) = &self.group_draft {
+            for object in draft {
+                self.outline_object(ui, rect, object);
+            }
         } else if let Some(object) = &self.selected {
-            if let Ok(layout) = self.document.execution.scene().effective_layout(object) {
-                let center = Vec2::new(layout.center.0 as f32, layout.center.1 as f32);
-                let half = Vec2::new(layout.width as f32, layout.height as f32) * 0.5;
-                self.outline(ui, rect, center - half, center + half);
+            if let Some(layout) = self.outline_object(ui, rect, object) {
                 self.endpoint_overlay(ui, rect, layout);
             }
         } else if let Some(hint) = match self.tool {
@@ -1281,7 +1427,9 @@ impl Editor {
             .collapsible(false)
             .default_width(214.0)
             .show(ctx, |ui| {
-                ui.add_enabled_ui(!self.preview_open(), |ui| self.properties(ui))
+                ui.add_enabled_ui(!self.preview_open() && self.group_draft.is_none(), |ui| {
+                    self.properties(ui)
+                })
             });
         self.properties_open = properties_open;
 

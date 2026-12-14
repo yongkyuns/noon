@@ -5,7 +5,7 @@ use noon::{
 use noon_core::{NativePointerCancellation, RateFunction, TrackTiming, Vec2};
 use noon_runtime::TimelineWakeState;
 
-use super::{Editor, Tool};
+use super::{Editor, Tool, DUPLICATE};
 use crate::theme;
 
 const FIRST_ACTION: TrackTiming = TrackTiming::new(0.0, 1.0, RateFunction::Smooth);
@@ -202,6 +202,9 @@ impl Editor {
                     .show(ui, |ui| {
                         if let Some(status) = preview {
                             self.preview_controls(ui, status);
+                        } else if self.group_draft.is_some() {
+                            // A queued Apply must not activate the selection toolbar after Escape.
+                            ui.push_id("grouping", |ui| self.grouping_controls(ui));
                         } else if self.motion.endpoint.is_some() {
                             ui.horizontal(|ui| {
                                 let close = theme::describe(
@@ -244,6 +247,18 @@ impl Editor {
             }
         });
         theme::describe(menu, "Animate", None);
+        if self.document.is_root_object(object) {
+            let copy = ui.add_enabled(self.gesture.is_none(), theme::icon(theme::COPY));
+            if theme::describe_shortcut(copy, "Duplicate object", None, DUPLICATE).clicked() {
+                self.duplicate_selection();
+            }
+            if self.document.root_member_count() >= 2 {
+                let group = ui.add_enabled(self.gesture.is_none(), theme::icon(theme::GROUP));
+                if theme::describe(group, "Select objects to group", None).clicked() {
+                    self.begin_grouping(object);
+                }
+            }
+        }
         if !tracks.is_empty() {
             if theme::describe(ui.add(theme::icon(theme::PREVIEW)), "Preview drawing", None)
                 .clicked()
@@ -309,6 +324,9 @@ impl Editor {
     }
 
     pub(super) fn timeline(&mut self, ctx: &egui::Context) {
+        if self.group_draft.is_some() {
+            return;
+        }
         let mut open = self.motion.timeline_open;
         let bottom = if ctx.content_rect().width() < 570.0 {
             -154.0
