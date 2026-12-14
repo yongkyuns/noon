@@ -160,7 +160,7 @@ impl RecoveryStorage {
             .parent()
             .expect("the recovery file has a parent directory");
         std::fs::create_dir_all(directory)
-            .and_then(|()| crate::files::write_project(&self.0, bytes))
+            .and_then(|()| crate::files::write_file(&self.0, bytes))
             .map_err(|error| error.to_string())
     }
 

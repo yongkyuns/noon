@@ -1,0 +1,1788 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "name": "Lesson paper",
+      "content": {
+        "shape": "rectangle",
+        "size": {
+          "x": 13.42,
+          "y": 7.24
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.04,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "Guide",
+      "content": {
+        "shape": "line",
+        "start": {
+          "x": -5.1,
+          "y": -1.5000001
+        },
+        "end": {
+          "x": -2.4,
+          "y": -1.5000001
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 0.0,
+        "stroke": {
+          "solid": {
+            "red": 0.8666667,
+            "green": 0.8666667,
+            "blue": 0.8666667,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.018,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "y tick",
+      "content": {
+        "shape": "text",
+        "source": "1",
+        "input": {
+          "font": "Arimo",
+          "font_size": 29.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": -5.406000137329102,
+          "y": -1.5000001192092896,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.39215687,
+            "green": 0.25490198,
+            "blue": 0.44705883,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "Guide",
+      "content": {
+        "shape": "line",
+        "start": {
+          "x": -5.1,
+          "y": 0.2999997
+        },
+        "end": {
+          "x": -2.4,
+          "y": 0.2999997
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 0.0,
+        "stroke": {
+          "solid": {
+            "red": 0.8666667,
+            "green": 0.8666667,
+            "blue": 0.8666667,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.018,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "y tick",
+      "content": {
+        "shape": "text",
+        "source": "3",
+        "input": {
+          "font": "Arimo",
+          "font_size": 29.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": -5.406000137329102,
+          "y": 0.2999997138977051,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.39215687,
+            "green": 0.25490198,
+            "blue": 0.44705883,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "Guide",
+      "content": {
+        "shape": "line",
+        "start": {
+          "x": -5.1,
+          "y": 2.1
+        },
+        "end": {
+          "x": -2.4,
+          "y": 2.1
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 0.0,
+        "stroke": {
+          "solid": {
+            "red": 0.8666667,
+            "green": 0.8666667,
+            "blue": 0.8666667,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.018,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "y tick",
+      "content": {
+        "shape": "text",
+        "source": "5",
+        "input": {
+          "font": "Arimo",
+          "font_size": 29.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": -5.406000137329102,
+          "y": 2.0999999046325684,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.39215687,
+            "green": 0.25490198,
+            "blue": 0.44705883,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "x axis",
+      "content": {
+        "shape": "line",
+        "start": {
+          "x": -5.1,
+          "y": -2.4
+        },
+        "end": {
+          "x": -2.157,
+          "y": -2.4
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 0.0,
+        "stroke": {
+          "solid": {
+            "red": 0.26666668,
+            "green": 0.26666668,
+            "blue": 0.26666668,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.035,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "y axis",
+      "content": {
+        "shape": "line",
+        "start": {
+          "x": -5.1,
+          "y": -2.4
+        },
+        "end": {
+          "x": -5.1,
+          "y": 2.9099998
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 0.0,
+        "stroke": {
+          "solid": {
+            "red": 0.26666668,
+            "green": 0.26666668,
+            "blue": 0.26666668,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.035,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "x tick",
+      "content": {
+        "shape": "line",
+        "start": {
+          "x": -5.1,
+          "y": -2.4720001
+        },
+        "end": {
+          "x": -5.1,
+          "y": -2.328
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 0.0,
+        "stroke": {
+          "solid": {
+            "red": 0.26666668,
+            "green": 0.26666668,
+            "blue": 0.26666668,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.028,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "x tick label",
+      "content": {
+        "shape": "text",
+        "source": "0",
+        "input": {
+          "font": "Arimo",
+          "font_size": 29.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": -5.099999904632568,
+          "y": -2.7330000400543213,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.39215687,
+            "green": 0.25490198,
+            "blue": 0.44705883,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "x tick",
+      "content": {
+        "shape": "line",
+        "start": {
+          "x": -4.2,
+          "y": -2.4720001
+        },
+        "end": {
+          "x": -4.2,
+          "y": -2.328
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 0.0,
+        "stroke": {
+          "solid": {
+            "red": 0.26666668,
+            "green": 0.26666668,
+            "blue": 0.26666668,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.028,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "x tick label",
+      "content": {
+        "shape": "text",
+        "source": "1",
+        "input": {
+          "font": "Arimo",
+          "font_size": 29.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": -4.199999809265137,
+          "y": -2.7330000400543213,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.39215687,
+            "green": 0.25490198,
+            "blue": 0.44705883,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "x tick",
+      "content": {
+        "shape": "line",
+        "start": {
+          "x": -3.3,
+          "y": -2.4720001
+        },
+        "end": {
+          "x": -3.3,
+          "y": -2.328
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 0.0,
+        "stroke": {
+          "solid": {
+            "red": 0.26666668,
+            "green": 0.26666668,
+            "blue": 0.26666668,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.028,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "x tick label",
+      "content": {
+        "shape": "text",
+        "source": "2",
+        "input": {
+          "font": "Arimo",
+          "font_size": 29.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": -3.299999952316284,
+          "y": -2.7330000400543213,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.39215687,
+            "green": 0.25490198,
+            "blue": 0.44705883,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "x tick",
+      "content": {
+        "shape": "line",
+        "start": {
+          "x": -2.4,
+          "y": -2.4720001
+        },
+        "end": {
+          "x": -2.4,
+          "y": -2.328
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 0.0,
+        "stroke": {
+          "solid": {
+            "red": 0.26666668,
+            "green": 0.26666668,
+            "blue": 0.26666668,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.028,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "x tick label",
+      "content": {
+        "shape": "text",
+        "source": "3",
+        "input": {
+          "font": "Arimo",
+          "font_size": 29.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": -2.4000000953674316,
+          "y": -2.7330000400543213,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.39215687,
+            "green": 0.25490198,
+            "blue": 0.44705883,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "x coordinate",
+      "content": {
+        "shape": "text",
+        "source": "x",
+        "input": {
+          "font": "Arimo",
+          "font_size": 34.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": -1.9140000343322754,
+          "y": -2.4000000953674316,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.39215687,
+            "green": 0.25490198,
+            "blue": 0.44705883,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "y coordinate",
+      "content": {
+        "shape": "text",
+        "source": "y",
+        "input": {
+          "font": "Arimo",
+          "font_size": 34.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": -5.099999904632568,
+          "y": 3.1619997024536133,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.39215687,
+            "green": 0.25490198,
+            "blue": 0.44705883,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "Graph of y = 2x + 1",
+      "content": {
+        "shape": "line",
+        "start": {
+          "x": -5.1,
+          "y": -1.5000001
+        },
+        "end": {
+          "x": -2.9399998,
+          "y": 2.8200002
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 0.0,
+        "stroke": {
+          "solid": {
+            "red": 0.53333336,
+            "green": 0.53333336,
+            "blue": 0.53333336,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.052,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "Lesson title",
+      "content": {
+        "shape": "text",
+        "source": "Rise over run",
+        "input": {
+          "font": "Arimo",
+          "font_size": 59.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 2.6500000953674316,
+          "y": 2.0799999237060547,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.39215687,
+            "green": 0.25490198,
+            "blue": 0.44705883,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "Line equation",
+      "content": {
+        "shape": "typst",
+        "source": "y = 2x + 1",
+        "math": true,
+        "font_size": 60.0
+      },
+      "transform": {
+        "translation": {
+          "x": 2.6500000953674316,
+          "y": 0.8399999737739563,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.0625,
+          "y": 0.0625,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.39215687,
+            "green": 0.25490198,
+            "blue": 0.44705883,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "Moving point",
+      "content": {
+        "shape": "circle",
+        "radius": 0.13
+      },
+      "transform": {
+        "translation": {
+          "x": -5.099999904632568,
+          "y": -1.5000001192092896,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.39215687,
+            "green": 0.25490198,
+            "blue": 0.44705883,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.025,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "Run segment",
+      "content": {
+        "shape": "line",
+        "start": {
+          "x": -5.1,
+          "y": -1.5000001
+        },
+        "end": {
+          "x": -3.3,
+          "y": -1.5000001
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 0.0,
+        "stroke": {
+          "solid": {
+            "red": 0.13725491,
+            "green": 0.41960785,
+            "blue": 0.5568628,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.062,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "Rise segment",
+      "content": {
+        "shape": "line",
+        "start": {
+          "x": -3.3,
+          "y": -1.5000001
+        },
+        "end": {
+          "x": -3.3,
+          "y": 2.1
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 1.0,
+            "green": 1.0,
+            "blue": 1.0,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 0.0,
+        "stroke": {
+          "solid": {
+            "red": 0.5803922,
+            "green": 0.25882354,
+            "blue": 0.30980393,
+            "alpha": 1.0
+          }
+        },
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.062,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "screen_space",
+        "stroke_join": "miter",
+        "stroke_cap": "auto",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "Run label",
+      "content": {
+        "shape": "text",
+        "source": "run 2",
+        "input": {
+          "font": "Arimo",
+          "font_size": 35.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": -4.199999809265137,
+          "y": -1.9140000343322754,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.13725491,
+            "green": 0.41960785,
+            "blue": 0.5568628,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "Rise label",
+      "content": {
+        "shape": "text",
+        "source": "rise 4",
+        "input": {
+          "font": "Arimo",
+          "font_size": 35.0,
+          "line_spacing": -1.0
+        }
+      },
+      "transform": {
+        "translation": {
+          "x": -2.5260000228881836,
+          "y": 0.3269999027252197,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.013888888888888888,
+          "y": 0.013888888888888888,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.5803922,
+            "green": 0.25882354,
+            "blue": 0.30980393,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    },
+    {
+      "name": "Slope calculation",
+      "content": {
+        "shape": "typst",
+        "source": "frac(\"rise\", \"run\") = frac(4, 2) = 2",
+        "math": true,
+        "font_size": 54.0
+      },
+      "transform": {
+        "translation": {
+          "x": 2.6500000953674316,
+          "y": -0.949999988079071,
+          "z": 0.0
+        },
+        "scale": {
+          "x": 0.05625,
+          "y": 0.05625,
+          "z": 1.0
+        },
+        "rotation_z": 0.0
+      },
+      "style": {
+        "fill": {
+          "solid": {
+            "red": 0.39215687,
+            "green": 0.25490198,
+            "blue": 0.44705883,
+            "alpha": 1.0
+          }
+        },
+        "fill_opacity": 1.0,
+        "stroke": null,
+        "stroke_opacity": 1.0,
+        "stroke_width": 0.0,
+        "background_stroke": {
+          "solid": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          }
+        },
+        "background_stroke_opacity": 1.0,
+        "background_stroke_width": 0.0,
+        "stroke_width_mode": "scale_with_object",
+        "stroke_join": "round",
+        "stroke_cap": "round",
+        "object_opacity": 1.0
+      },
+      "z_index": 0.0
+    }
+  ],
+  "roots": [
+    {
+      "object": 0
+    },
+    {
+      "group": {
+        "members": [
+          {
+            "object": 1
+          },
+          {
+            "object": 2
+          },
+          {
+            "object": 3
+          },
+          {
+            "object": 4
+          },
+          {
+            "object": 5
+          },
+          {
+            "object": 6
+          },
+          {
+            "object": 7
+          },
+          {
+            "object": 8
+          },
+          {
+            "object": 9
+          },
+          {
+            "object": 10
+          },
+          {
+            "object": 11
+          },
+          {
+            "object": 12
+          },
+          {
+            "object": 13
+          },
+          {
+            "object": 14
+          },
+          {
+            "object": 15
+          },
+          {
+            "object": 16
+          },
+          {
+            "object": 17
+          },
+          {
+            "object": 18
+          }
+        ],
+        "name": "Axes and tick labels"
+      }
+    },
+    {
+      "object": 19
+    },
+    {
+      "object": 20
+    },
+    {
+      "object": 21
+    },
+    {
+      "object": 22
+    },
+    {
+      "object": 23
+    },
+    {
+      "object": 24
+    },
+    {
+      "object": 25
+    },
+    {
+      "object": 26
+    },
+    {
+      "object": 27
+    }
+  ],
+  "tracks": [
+    {
+      "object": 22,
+      "timing": {
+        "start_time": 0.6,
+        "duration": 1.8,
+        "easing": "smooth"
+      },
+      "action": {
+        "kind": "move",
+        "from": [
+          -5.099999904632568,
+          -1.5000001192092896
+        ],
+        "to": [
+          -3.299999952316284,
+          2.0999999046325684
+        ]
+      }
+    },
+    {
+      "object": 23,
+      "timing": {
+        "start_time": 2.65,
+        "duration": 0.7,
+        "easing": "linear"
+      },
+      "action": {
+        "kind": "reveal"
+      }
+    },
+    {
+      "object": 24,
+      "timing": {
+        "start_time": 2.65,
+        "duration": 0.7,
+        "easing": "linear"
+      },
+      "action": {
+        "kind": "reveal"
+      }
+    },
+    {
+      "object": 25,
+      "timing": {
+        "start_time": 2.65,
+        "duration": 0.7,
+        "easing": "linear"
+      },
+      "action": {
+        "kind": "reveal"
+      }
+    },
+    {
+      "object": 26,
+      "timing": {
+        "start_time": 2.65,
+        "duration": 0.7,
+        "easing": "linear"
+      },
+      "action": {
+        "kind": "reveal"
+      }
+    },
+    {
+      "object": 27,
+      "timing": {
+        "start_time": 3.6,
+        "duration": 0.8,
+        "easing": "linear"
+      },
+      "action": {
+        "kind": "reveal"
+      }
+    }
+  ]
+}
