@@ -6,6 +6,8 @@ mod recovery;
 mod theme;
 #[cfg(target_arch = "wasm32")]
 mod web_accessibility;
+#[cfg(target_arch = "wasm32")]
+mod web_pointer;
 
 use editor::Editor;
 
@@ -29,11 +31,12 @@ mod web {
     use wasm_bindgen::prelude::*;
     use web_sys::HtmlCanvasElement;
 
-    use super::{web_accessibility::CanvasAccessibility, Editor};
+    use super::{web_accessibility::CanvasAccessibility, web_pointer::CanvasPointer, Editor};
 
     struct WebEditor {
         editor: Editor,
         accessibility: CanvasAccessibility,
+        pointer: CanvasPointer,
         canvas: HtmlCanvasElement,
         wake_touch_cancel: Closure<dyn FnMut()>,
     }
@@ -45,10 +48,11 @@ mod web {
 
         fn raw_input_hook(
             &mut self,
-            _: &eframe::egui::Context,
+            ctx: &eframe::egui::Context,
             input: &mut eframe::egui::RawInput,
         ) {
             self.accessibility.receive(input);
+            self.pointer.receive(ctx, input);
         }
 
         fn output_hook(
@@ -107,6 +111,7 @@ mod web {
                     Ok(Box::new(WebEditor {
                         editor,
                         accessibility,
+                        pointer: CanvasPointer::default(),
                         canvas,
                         wake_touch_cancel,
                     }))
