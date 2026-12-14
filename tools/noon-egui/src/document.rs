@@ -9,8 +9,8 @@ use noon::{
     PlanarAnimation, Scene, SceneEditError, SceneEditReceipt, SceneExecution, SceneFileError, Text,
 };
 use noon_core::{
-    Color, SemanticAuthoredText, SemanticNodeId, SemanticObjectRole, SemanticStore, TrackTiming,
-    Vec2,
+    Color, GeometryResource, SemanticAuthoredText, SemanticNodeId, SemanticObjectRole,
+    SemanticPaint, SemanticStore, SemanticStyle, StrokeWidthMode, TrackTiming, Vec2, VectorPath,
 };
 
 const STROKE: Color = Color::from_hex(0xA9BAFF);
@@ -84,6 +84,8 @@ impl Member {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditKind {
     Create(Shape),
+    DrawStroke,
+    EditPath,
     AddLabel,
     EditLabel,
     Duplicate,
@@ -102,6 +104,8 @@ impl EditKind {
         match self {
             Self::Create(Shape::Rectangle) => "draw rectangle",
             Self::Create(Shape::Circle) => "draw circle",
+            Self::DrawStroke => "draw stroke",
+            Self::EditPath => "edit path",
             Self::AddLabel => "add label",
             Self::EditLabel => "edit label",
             Self::Duplicate => "duplicate object",
@@ -119,7 +123,12 @@ impl EditKind {
     pub fn changes_membership(self) -> bool {
         matches!(
             self,
-            Self::Create(_) | Self::AddLabel | Self::Duplicate | Self::Group | Self::Delete
+            Self::Create(_)
+                | Self::DrawStroke
+                | Self::AddLabel
+                | Self::Duplicate
+                | Self::Group
+                | Self::Delete
         )
     }
 }
@@ -261,6 +270,63 @@ impl Document {
         Ok(self.canvas_objects.get_or_init(|| objects).clone())
     }
 
+    pub fn add_stroke(
+        &mut self,
+        points: &[Vec2],
+        ink: Color,
+    ) -> Result<Option<Mobject>, SceneEditError> {
+        let [start, rest @ ..] = points else {
+            return Ok(None);
+        };
+        if rest.is_empty() {
+            return Ok(None);
+        }
+        let polyline = rest
+            .iter()
+            .copied()
+            .fold(VectorPath::new().move_to(*start), VectorPath::line_to);
+        let path = noon_geometry::change_path_anchor_mode(&polyline, true)
+            .map_err(AuthoringError::PathQuery)?;
+        let style = SemanticStyle {
+            fill: None,
+            fill_opacity: 0.0,
+            stroke: Some(SemanticPaint::Solid(ink)),
+            stroke_width: STROKE_WIDTH,
+            stroke_width_mode: StrokeWidthMode::ScreenSpace,
+            ..SemanticStyle::default()
+        };
+        let scene = self.execution.scene_mut();
+        let object = scene.path(path, style)?;
+        let receipt = scene.place_root_member((&object).into(), None)?;
+        self.record_edit(EditKind::DrawStroke, receipt);
+        Ok(Some(object))
+    }
+
+    pub fn vector_path(&self, object: &Mobject) -> Option<Arc<VectorPath>> {
+        let state = object.state().ok()?;
+        let handle = state.content.geometry()?.resource_handle()?;
+        let store = self.execution.scene().integration_store().borrow();
+        let GeometryResource::VectorPath(path) = store.geometry_resources().get(handle)? else {
+            return None;
+        };
+        if path.manim_points().is_some() || path.morph_target().is_some() {
+            return None;
+        }
+        Some(path.clone())
+    }
+
+    pub fn replace_path(
+        &mut self,
+        object: &Mobject,
+        path: VectorPath,
+    ) -> Result<bool, SceneEditError> {
+        let receipt = self
+            .execution
+            .scene_mut()
+            .replace_authored_path(object, path)?;
+        Ok(self.record_edit(EditKind::EditPath, receipt))
+    }
+
     pub fn drawing_object(&self, id: SemanticNodeId) -> Option<Mobject> {
         let scene = self.execution.scene();
         let object = Mobject::from_node(scene.integration_store().clone(), id).ok()?;
@@ -365,7 +431,12 @@ impl Document {
 
     pub fn set_fill(&mut self, object: &Mobject, color: Color) -> Result<bool, SceneEditError> {
         let scene = self.execution.scene_mut();
-        let opacity = scene.authored(object)?.style.fill_opacity;
+        let style = scene.authored(object)?.style;
+        let opacity = if style.fill.is_none() && style.fill_opacity == 0.0 {
+            1.0
+        } else {
+            style.fill_opacity
+        };
         let receipt = scene.edit_fill(object, color, opacity)?;
         Ok(self.record_edit(EditKind::Fill, receipt))
     }
@@ -521,6 +592,51 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn freehand_strokes_save_as_ordinary_smoothed_paths() {
+        let mut document = Document::new().unwrap();
+        assert!(document
+            .add_stroke(&[Vec2::ZERO], Color::TEAL)
+            .unwrap()
+            .is_none());
+        let points = [Vec2::ZERO, Vec2::new(1.0, 2.0), Vec2::new(3.0, 1.0)];
+        let stroke = document.add_stroke(&points, Color::TEAL).unwrap().unwrap();
+        let style = stroke.state().unwrap().style;
+        assert_eq!(style.fill, None);
+        assert_eq!(style.fill_opacity, 0.0);
+        assert_eq!(style.stroke, Some(SemanticPaint::Solid(Color::TEAL)));
+        let project = document.project_bytes().unwrap();
+        let mut reopened = Document::open_project(&project).unwrap();
+        assert_eq!(reopened.project_bytes().unwrap(), project);
+        let python = reopened.execution.scene().to_authoring_python().unwrap();
+        assert!(python.contains("Path(VectorPath().move_to((0, 0)).cubic_to("));
+        assert!(python.contains("fill=None, fill_opacity=0,"));
+
+        let reopened_stroke = reopened.canvas_objects().unwrap()[0].clone();
+        assert!(reopened.set_fill(&reopened_stroke, Color::BLUE).unwrap());
+        let filled = reopened_stroke.state().unwrap().style;
+        assert_eq!(filled.fill, Some(SemanticPaint::Solid(Color::BLUE)));
+        assert_eq!(filled.fill_opacity, 1.0);
+        assert_eq!(
+            reopened.step_history(HistoryDirection::Undo).unwrap(),
+            Some(EditKind::Fill)
+        );
+        assert_eq!(reopened.project_bytes().unwrap(), project);
+        assert_eq!(
+            document.step_history(HistoryDirection::Undo).unwrap(),
+            Some(EditKind::DrawStroke)
+        );
+        assert!(document.canvas_objects().unwrap().is_empty());
+        assert_eq!(
+            document.step_history(HistoryDirection::Redo).unwrap(),
+            Some(EditKind::DrawStroke)
+        );
+        assert_eq!(
+            document.canvas_objects().unwrap().as_ref(),
+            std::slice::from_ref(&stroke)
+        );
+    }
 
     #[test]
     fn labels_keep_their_source_and_opacity_through_history_and_reopen() {
