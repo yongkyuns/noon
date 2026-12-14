@@ -205,6 +205,7 @@ struct GraphDeclarationData {
     edges: HashMap<GraphEdgeId, SemanticGraphEdgeBinding>,
     edge_lines: HashMap<SemanticNodeId, GraphEdgeId>,
     referenced_nodes: HashSet<SemanticNodeId>,
+    external_vertices: bool,
 }
 
 impl SemanticGraphDeclaration {
@@ -247,8 +248,19 @@ impl SemanticGraphDeclaration {
                 edges,
                 edge_lines,
                 referenced_nodes,
+                external_vertices: false,
             }),
         }
+    }
+
+    pub(crate) fn with_external_vertices(mut self, external: bool) -> Self {
+        self.data.external_vertices = external;
+        self
+    }
+
+    /// Whether endpoint objects remain owned outside this connector family.
+    pub fn has_external_vertices(&self) -> bool {
+        self.data.external_vertices
     }
 
     pub fn topology(&self) -> &GraphTopology {
@@ -479,6 +491,7 @@ struct TransactionGraphData {
     topology: GraphTopology,
     vertices: Vec<(GraphVertexId, SemanticTransactionNodeRef)>,
     edges: Vec<SemanticTransactionGraphEdgeBinding>,
+    external_vertices: bool,
 }
 
 impl SemanticTransactionGraphDeclaration {
@@ -496,8 +509,20 @@ impl SemanticTransactionGraphDeclaration {
                     .map(|(id, node)| (id, node.into()))
                     .collect(),
                 edges: edges.into_iter().collect(),
+                external_vertices: false,
             }),
         }
+    }
+
+    /// Bind one anchored edge to two objects outside the connector family.
+    /// The connector owns its edge geometry.
+    pub fn with_external_vertices(mut self, external: bool) -> Self {
+        self.data.external_vertices = external;
+        self
+    }
+
+    pub fn has_external_vertices(&self) -> bool {
+        self.data.external_vertices
     }
 
     pub fn topology(&self) -> &GraphTopology {

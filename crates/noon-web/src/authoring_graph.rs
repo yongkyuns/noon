@@ -138,6 +138,11 @@ impl CanonicalAuthoringSceneContext {
         end_x: f64,
         end_y: f64,
         kind: &str,
+        reference_endpoints: Option<bool>,
+        red: Option<f32>,
+        green: Option<f32>,
+        blue: Option<f32>,
+        alpha: Option<f32>,
     ) -> Result<crate::WasmAuthoringFamilyHandle, JsValue> {
         let kind = kind.parse::<noon::ConnectionKind>().map_err(|error| {
             js_error(crate::authoring_error::AuthoringFailure::new(
@@ -146,23 +151,32 @@ impl CanonicalAuthoringSceneContext {
                 error,
             ))
         })?;
-        self.inner
-            .local_authoring_scene()
-            .map_err(js_error)?
-            .connect(
-                start.semantic_mobject(),
-                end.semantic_mobject(),
-                (start_x, start_y),
-                (end_x, end_y),
-                kind,
-            )
-            .map(crate::WasmAuthoringFamilyHandle::from_semantic_family)
-            .map_err(|error| {
-                js_error(crate::authoring_error::AuthoringFailure::unclassified(
-                    "graph.connect",
-                    &error,
-                ))
-            })
+        let connect = if reference_endpoints.unwrap_or(false) {
+            noon::Scene::connect_referenced
+        } else {
+            noon::Scene::connect
+        };
+        let color = noon::Color::rgba(
+            red.unwrap_or(1.0),
+            green.unwrap_or(1.0),
+            blue.unwrap_or(1.0),
+            alpha.unwrap_or(1.0),
+        );
+        connect(
+            self.inner.local_authoring_scene().map_err(js_error)?,
+            start.semantic_mobject(),
+            end.semantic_mobject(),
+            (start_x, start_y),
+            (end_x, end_y),
+            noon::ConnectionStyle { kind, color },
+        )
+        .map(crate::WasmAuthoringFamilyHandle::from_semantic_family)
+        .map_err(|error| {
+            js_error(crate::authoring_error::AuthoringFailure::unclassified(
+                "graph.connect",
+                &error,
+            ))
+        })
     }
 
     /// Build an opaque native Graph/DiGraph through the owning Scene.

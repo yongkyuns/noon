@@ -477,7 +477,7 @@ fn set_line_world_endpoints(
     Ok(())
 }
 
-fn inverse_transform_point(
+pub(crate) fn inverse_transform_point(
     transform: noon_core::SemanticTransform2_5D,
     point: (f64, f64),
     name: &str,
