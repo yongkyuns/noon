@@ -8,6 +8,7 @@ use noon_core::{
     DEFAULT_FRAME_WIDTH,
 };
 
+mod drawing_dialogs;
 mod grouping;
 mod label;
 mod motion;
@@ -15,9 +16,10 @@ mod panels;
 mod points;
 mod source;
 mod stroke;
+use drawing_dialogs::{prepare_project, DrawingDialog, OpenFailure};
 use label::LabelDraft;
 use motion::Motion;
-use panels::{Panel, SceneRows};
+use panels::{CompactPanel, Panel, SceneRows};
 use points::PointEdit;
 use source::GeneratedPython;
 use stroke::StrokeSamples;
@@ -121,11 +123,6 @@ enum Gesture {
     },
 }
 
-enum PendingDrawing {
-    Open(Document, ProjectFile),
-    Recover(Document),
-}
-
 pub(crate) struct Editor {
     document: Document,
     canvas: Canvas,
@@ -137,7 +134,8 @@ pub(crate) struct Editor {
     label: Option<LabelDraft>,
     fill: usize,
     sketch: bool,
-    open_panels: Vec<Panel>,
+    desktop_panels: Vec<Panel>,
+    compact_panel: CompactPanel,
     scene_rows: SceneRows,
     rename: Option<String>,
     fit_requested: bool,
@@ -147,7 +145,8 @@ pub(crate) struct Editor {
     output: String,
     project_file: ProjectFile,
     project_picker: Option<ProjectPicker>,
-    replacement: Option<PendingDrawing>,
+    drawing_dialog: Option<DrawingDialog>,
+    focus_drawing_dialog: bool,
     recovery: Recovery,
     status: String,
 }
@@ -182,7 +181,8 @@ impl Editor {
             label: None,
             fill: 0,
             sketch: true,
-            open_panels: Vec::new(),
+            desktop_panels: Vec::new(),
+            compact_panel: CompactPanel::default(),
             scene_rows: SceneRows::default(),
             rename: None,
             fit_requested: true,
@@ -192,22 +192,12 @@ impl Editor {
             output: "diagram.py".into(),
             project_file: ProjectFile::named("drawing.noon"),
             project_picker: None,
-            replacement: None,
+            drawing_dialog: None,
+            focus_drawing_dialog: false,
             recovery: Recovery::new(),
             status: String::new(),
         };
-        match editor
-            .recovery
-            .load()
-            .and_then(|bytes| bytes.as_deref().map(prepare_project).transpose())
-        {
-            Ok(Some(mut project)) => {
-                project.mark_recovered();
-                editor.replacement = Some(PendingDrawing::Recover(project));
-            }
-            Ok(None) => {}
-            Err(error) => editor.status = format!("Could not read the recovery copy. {error}"),
-        }
+        editor.check_recovery();
         Ok(editor)
     }
 
@@ -377,13 +367,14 @@ impl Editor {
     }
 
     fn begin_open(&mut self, ctx: &egui::Context) {
-        if self.project_picker.is_some() || self.replacement.is_some() {
+        if self.project_picker.is_some() || self.drawing_dialog.is_some() {
             return;
         }
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         match pick_project(ctx) {
             Ok(picker) => self.project_picker = Some(picker),
-            Err(error) => self.status = error,
+            Err(error) => self
+                .present_drawing_dialog(DrawingDialog::OpenFailed(OpenFailure::read(error), None)),
         }
     }
 
@@ -395,17 +386,20 @@ impl Editor {
         match result {
             Ok(Some(opened)) => self.open_project(&opened.bytes, opened.file),
             Ok(None) => {}
-            Err(error) => self.status = format!("Could not open drawing. {error}"),
+            Err(error) => self
+                .present_drawing_dialog(DrawingDialog::OpenFailed(OpenFailure::read(error), None)),
         }
     }
 
     fn open_project(&mut self, bytes: &[u8], file: ProjectFile) {
         match prepare_project(bytes) {
             Ok(document) if self.document.is_dirty() => {
-                self.replacement = Some(PendingDrawing::Open(document, file))
+                self.present_drawing_dialog(DrawingDialog::Open(document, file));
             }
             Ok(document) => self.replace_document(document, file),
-            Err(error) => self.status = format!("Could not open drawing. {error}"),
+            Err(error) => {
+                self.present_drawing_dialog(DrawingDialog::OpenFailed(error, Some(file.name)))
+            }
         }
     }
 
@@ -483,7 +477,11 @@ impl Editor {
         if let Err(error) = self.document.execution.show_authoring_layout() {
             self.status = error.to_string();
         }
-        let saved = self.flush_recovery();
+        let saved = if self.document.is_dirty() && self.recovery.preserved_reason().is_some() {
+            Err("Sketch is still keeping an earlier recovery copy.".to_owned())
+        } else {
+            self.flush_recovery()
+        };
         if let Err(error) = &saved {
             self.status = format!("Could not update the recovery copy. {error}");
         }
@@ -501,52 +499,6 @@ impl Editor {
         theme::configure(&cc.egui_ctx);
         self.canvas = Canvas::new(gpu);
         Ok(())
-    }
-
-    fn replace_dialog(&mut self, ctx: &egui::Context) {
-        let Some(pending) = &self.replacement else {
-            return;
-        };
-        let recovering = matches!(pending, PendingDrawing::Recover(_));
-        let (heading, message, cancel, accept) = if recovering {
-            (
-                "Recover your drawing?",
-                "Sketch saved a copy of your unsaved edits.",
-                "Discard recovery copy",
-                "Restore drawing",
-            )
-        } else {
-            (
-                "Open another drawing?",
-                "The current drawing has unsaved changes.",
-                "Keep editing",
-                "Discard changes and open",
-            )
-        };
-        let dialog = egui::Modal::new(egui::Id::unique("replace drawing")).show(ctx, |ui| {
-            ui.heading(heading);
-            ui.label(message);
-            ui.horizontal(|ui| (ui.button(cancel).clicked(), ui.button(accept).clicked()))
-                .inner
-        });
-        let (cancelled, accepted) = dialog.inner;
-        if accepted {
-            match self.replacement.take() {
-                Some(PendingDrawing::Open(document, file)) => self.replace_document(document, file),
-                Some(PendingDrawing::Recover(document)) => {
-                    self.replace_document(document, ProjectFile::named("recovered.noon"))
-                }
-                None => {}
-            }
-            ctx.request_repaint();
-        } else if cancelled || dialog.should_close() {
-            self.replacement = None;
-            if recovering && cancelled {
-                if let Err(error) = self.recovery.clear() {
-                    self.status = format!("Could not remove the recovery copy. {error}");
-                }
-            }
-        }
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -587,11 +539,11 @@ impl Editor {
             return;
         }
         let plain = |key| ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
-        if self.replacement.is_none() && self.rename.is_some() && plain(Key::Escape) {
+        if self.drawing_dialog.is_none() && self.rename.is_some() && plain(Key::Escape) {
             self.rename = None;
             return;
         }
-        if self.replacement.is_some() || self.label.is_some() || ctx.text_edit_focused() {
+        if self.drawing_dialog.is_some() || self.label.is_some() || ctx.text_edit_focused() {
             return;
         }
         if let Some(command) = take_file_shortcut(ctx) {
@@ -910,6 +862,11 @@ impl Editor {
                     ui.close();
                     self.save_drawing(SaveDestination::Choose);
                 }
+            }
+            if self.recovery.preserved_reason().is_some() && ui.button("Recovery copy…").clicked()
+            {
+                ui.close();
+                self.present_drawing_dialog(DrawingDialog::PreservedRecovery);
             }
             let playing = self
                 .document
@@ -1698,7 +1655,7 @@ impl Editor {
 impl eframe::App for Editor {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if self.replacement.is_none() && self.project_picker.is_none() {
+        if self.drawing_dialog.is_none() && self.project_picker.is_none() {
             if let Some((name, result)) = self.canvas.poll_frame_export(&ctx) {
                 self.status = match result.and_then(|png| export_frame(&name, &png)) {
                     Ok(Some(name)) if cfg!(target_arch = "wasm32") => {
@@ -1728,7 +1685,7 @@ impl eframe::App for Editor {
         self.floating_controls(&ctx);
         self.motion_controls(&ctx);
         self.label_editor(&ctx);
-        self.replace_dialog(&ctx);
+        self.show_drawing_dialog(&ctx);
         // Undo to the saved drawing still needs another frame after the panels.
         if publication(self) != painted {
             ctx.request_repaint();
@@ -1785,14 +1742,6 @@ fn take_file_shortcut(ctx: &egui::Context) -> Option<egui::KeyboardShortcut> {
         });
         command
     })
-}
-
-fn prepare_project(bytes: &[u8]) -> Result<Document, String> {
-    let mut document = Document::open_project(bytes).map_err(|error| error.to_string())?;
-    document
-        .refresh_drag_targets()
-        .map_err(|error| error.to_string())?;
-    Ok(document)
 }
 
 fn object_kind(object: &Mobject) -> &'static str {

@@ -1,9 +1,12 @@
 use std::{
+    any::Any,
     cell::{Cell, RefCell},
+    panic::{catch_unwind, resume_unwind, AssertUnwindSafe},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
+    time::Duration,
 };
 
 use eframe::{egui, egui_wgpu::SurfaceErrorAction};
@@ -16,15 +19,31 @@ pub fn run_native() -> eframe::Result {
     let mut size = egui::vec2(1100.0, 720.0);
     let mut recovered_once = false;
     loop {
-        let device_lost = Arc::new(AtomicBool::new(false));
+        let graphics = WindowGraphics::default();
         let reopen = Cell::new(None);
         let opened = Cell::new(false);
-        let result = open_window(&editor, &reopen, &opened, device_lost.clone(), size);
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            open_window(&editor, &reopen, &opened, &graphics, size)
+        }));
+        let result = match run {
+            Ok(result) => result,
+            Err(panic) => {
+                if is_staging_buffer_panic(panic.as_ref()) && graphics.confirm_loss() {
+                    if let Some(editor) = editor.borrow_mut().as_mut() {
+                        // The renderer unwound out of the native event loop. Recovery
+                        // resumes in a new process with a fresh window and device.
+                        close_after_upload_loss(editor);
+                        return Ok(());
+                    }
+                }
+                resume_unwind(panic);
+            }
+        };
 
         if let Some(old_size) = reopen.get() {
             size = old_size.max(egui::vec2(420.0, 360.0));
         } else if result.is_err()
-            && device_lost.load(Ordering::Acquire)
+            && graphics.lost.load(Ordering::Acquire)
             && editor.borrow().is_some()
         {
             suspend(&editor);
@@ -40,11 +59,75 @@ pub fn run_native() -> eframe::Result {
     }
 }
 
+#[derive(Default)]
+struct WindowGraphics {
+    lost: Arc<AtomicBool>,
+    device: RefCell<Option<eframe::wgpu::Device>>,
+}
+
+impl WindowGraphics {
+    fn confirm_loss(&self) -> bool {
+        if !self.lost.load(Ordering::Acquire) {
+            if let Some(device) = self.device.borrow().as_ref() {
+                // WGPU can defer the device-loss callback until submitted work drains.
+                let _ = device.poll(eframe::wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(Duration::from_millis(200)),
+                });
+            }
+        }
+        self.lost.load(Ordering::Acquire)
+    }
+}
+
+fn is_staging_buffer_panic(panic: &(dyn Any + Send)) -> bool {
+    panic.downcast_ref::<String>().is_some_and(|message| {
+        message.starts_with("Failed to create staging buffer for index data.")
+            || message.starts_with("Failed to create staging buffer for vertex data.")
+    })
+}
+
+fn close_after_upload_loss(editor: &mut Editor) {
+    let Err(error) = editor.suspend_graphics() else {
+        MessageDialog::new()
+            .set_title("Noon Sketch")
+            .set_level(MessageLevel::Warning)
+            .set_description("Graphics stopped during rendering. Reopen Sketch to continue.")
+            .show();
+        return;
+    };
+    const SAVE: &str = "Save drawing…";
+    let mut detail = error;
+    loop {
+        let message =
+            format!("Graphics stopped and Sketch could not update the recovery copy. {detail}");
+        let answer = MessageDialog::new()
+            .set_title("Noon Sketch")
+            .set_level(MessageLevel::Warning)
+            .set_description(message)
+            .set_buttons(MessageButtons::OkCancelCustom(
+                SAVE.into(),
+                "Close without saving".into(),
+            ))
+            .show();
+        if !matches!(answer, MessageDialogResult::Ok)
+            && !matches!(answer, MessageDialogResult::Custom(label) if label == SAVE)
+        {
+            return;
+        }
+        match editor.try_save_drawing(SaveDestination::Choose) {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => detail = error,
+        }
+    }
+}
+
 fn open_window(
     editor: &RefCell<Option<Editor>>,
     reopen: &Cell<Option<egui::Vec2>>,
     opened: &Cell<bool>,
-    device_lost: Arc<AtomicBool>,
+    graphics: &WindowGraphics,
     size: egui::Vec2,
 ) -> eframe::Result {
     let mut options = eframe::NativeOptions {
@@ -55,7 +138,7 @@ fn open_window(
         run_and_return: true,
         ..Default::default()
     };
-    let surface_lost = device_lost.clone();
+    let surface_lost = graphics.lost.clone();
     let surface_status = options.wgpu_options.on_surface_status;
     options.wgpu_options.on_surface_status = Arc::new(move |status| {
         if surface_lost.load(Ordering::Acquire) {
@@ -74,8 +157,9 @@ fn open_window(
                 .as_ref()
                 .ok_or("No WGPU device")?
                 .device;
+            graphics.device.replace(Some(device.clone()));
             let wake_editor = cc.egui_ctx.clone();
-            let watch = device_lost.clone();
+            let watch = graphics.lost.clone();
             device.set_device_lost_callback(move |_, _| {
                 watch.store(true, Ordering::Release);
                 wake_editor.request_repaint();
@@ -92,7 +176,7 @@ fn open_window(
             Ok(Box::new(DesktopEditor {
                 editor,
                 reopen,
-                device_lost,
+                device_lost: graphics.lost.clone(),
             }))
         }),
     )

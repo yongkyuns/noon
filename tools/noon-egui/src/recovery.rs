@@ -9,6 +9,7 @@ pub struct Recovery {
     observed: (u64, bool),
     written: Option<u64>,
     deadline: Option<f64>,
+    preserved_reason: Option<String>,
 }
 
 impl Recovery {
@@ -18,6 +19,7 @@ impl Recovery {
             observed: (0, false),
             written: None,
             deadline: None,
+            preserved_reason: None,
         }
     }
 
@@ -27,7 +29,30 @@ impl Recovery {
             .map_or(Ok(None), RecoveryStorage::load)
     }
 
+    pub fn preserve_unreadable(&mut self, reason: String) {
+        self.preserved_reason = Some(reason);
+        self.deadline = None;
+    }
+
+    pub fn preserved_reason(&self) -> Option<&str> {
+        self.preserved_reason.as_deref()
+    }
+
+    pub fn discard_preserved(&mut self) -> Result<(), String> {
+        if let Some(storage) = &self.storage {
+            storage.clear()?;
+        }
+        self.preserved_reason = None;
+        self.observed = (0, false);
+        self.written = None;
+        self.deadline = None;
+        Ok(())
+    }
+
     pub fn clear(&mut self) -> Result<(), String> {
+        if self.preserved_reason.is_some() {
+            return Ok(());
+        }
         self.deadline = None;
         self.written = None;
         self.storage.as_ref().map_or(Ok(()), RecoveryStorage::clear)
@@ -41,6 +66,9 @@ impl Recovery {
     }
 
     pub fn tick(&mut self, ctx: &egui::Context, document: &Document) -> Result<(), String> {
+        if self.preserved_reason.is_some() {
+            return Ok(());
+        }
         let checkpoint = document.recovery_checkpoint();
         let now = ctx.input(|input| input.time);
         if self.observed != checkpoint {
@@ -71,7 +99,7 @@ impl Recovery {
         prepared: Option<&[u8]>,
     ) -> Result<(), String> {
         let (sequence, dirty) = document.recovery_checkpoint();
-        if !dirty || self.written == Some(sequence) {
+        if self.preserved_reason.is_some() || !dirty || self.written == Some(sequence) {
             return Ok(());
         }
         let storage = self
@@ -108,6 +136,7 @@ fn recovery_preserves_a_committed_document_without_marking_it_saved() {
         observed: (0, false),
         written: None,
         deadline: None,
+        preserved_reason: None,
     };
     let mut drawing = Document::new().unwrap();
     drawing
@@ -131,6 +160,18 @@ fn recovery_preserves_a_committed_document_without_marking_it_saved() {
     );
     recovery.clear().unwrap();
     assert!(recovery.load().unwrap().is_none());
+
+    let unreadable = br#"{"version":99}"#;
+    recovery.storage.as_ref().unwrap().save(unreadable).unwrap();
+    recovery.preserve_unreadable("Requires a newer build.".into());
+    recovery.flush(&drawing).unwrap();
+    recovery.flush_with_bytes(&drawing, Some(&bytes)).unwrap();
+    recovery.clear().unwrap();
+    assert_eq!(recovery.load().unwrap().unwrap(), unreadable);
+    recovery.discard_preserved().unwrap();
+    assert!(recovery.load().unwrap().is_none());
+    recovery.flush(&drawing).unwrap();
+    assert_eq!(recovery.load().unwrap().unwrap(), bytes);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

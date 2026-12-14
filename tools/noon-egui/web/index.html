@@ -47,6 +47,7 @@
             try {
                 sketch.suspend();
             } catch (error) {
+                message += " The recovery copy could not be updated. Save the drawing after graphics restarts.";
                 console.error("Could not update the Sketch recovery copy.", error);
             }
             canvas.hidden = true;

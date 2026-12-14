@@ -76,6 +76,14 @@ async function expectFrame(page, clip, predicate, label) {
 async function graphicsRecoverySmoke() {
   const page = await openSketch({ width: 1100, height: 720 }, {
     init: () => {
+      const setItem = Storage.prototype.setItem;
+      window.rejectSketchRecovery = true;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "noon-sketch-recovery" && window.rejectSketchRecovery) {
+          throw new DOMException("Test recovery storage is full", "QuotaExceededError");
+        }
+        return setItem.call(this, key, value);
+      };
       const requestDevice = GPUAdapter.prototype.requestDevice;
       window.sketchDevices = [];
       GPUAdapter.prototype.requestDevice = async function (...args) {
@@ -93,6 +101,7 @@ async function graphicsRecoverySmoke() {
     await page.keyboard.press("Enter");
   };
   const retry = page.getByRole("button", { name: "Retry graphics" });
+  const recoveryWarning = "The recovery copy could not be updated. Save the drawing after graphics restarts.";
   const center = { x: 550, y: 360, width: 8, height: 8 };
 
   try {
@@ -114,12 +123,17 @@ async function graphicsRecoverySmoke() {
     });
     assert.equal(reason, "destroyed");
     await retry.waitFor({ state: "visible" });
+    await page.getByRole("status").filter({ hasText: recoveryWarning }).waitFor({ state: "visible" });
     await page.mouse.up();
     assert.equal(await retry.evaluate(button => button === document.activeElement), true);
     await page.evaluate(() => { window.rejectSketchDevice = true; });
     await page.keyboard.press("Enter");
-    await page.getByText("Sketch could not restart graphics. Try again.", { exact: true }).waitFor({ state: "visible" });
-    await page.evaluate(() => { window.rejectSketchDevice = false; });
+    await page.getByText(`Sketch could not restart graphics. Try again. ${recoveryWarning}`, { exact: true })
+      .waitFor({ state: "visible" });
+    await page.evaluate(() => {
+      window.rejectSketchDevice = false;
+      window.rejectSketchRecovery = false;
+    });
     assert.equal(await retry.evaluate(button => button === document.activeElement), true);
     await page.keyboard.press("Enter");
     await page.locator("#startup[hidden]").waitFor({ state: "attached" });
@@ -276,6 +290,43 @@ async function panelSmoke() {
     await expectFrame(page, panel, panelVisible, "leaving Focus canvas did not restore Properties");
     await expectFrame(page, clip, (frame) => frame.data.equals(panned.data), "restoring Properties changed the canvas");
 
+    const control = name => page.locator("#sketch").getByText(name, { exact: true });
+    const activate = async name => {
+      await control(name).focus();
+      await page.keyboard.press("Enter");
+    };
+    const showPanel = async name => {
+      await activate("View");
+      await activate(name);
+    };
+    const sceneSelection = control("Rectangle 1").and(page.locator('[aria-pressed="true"]'));
+    const source = control("Copy Python");
+    await showPanel("Scene");
+    await sceneSelection.waitFor({ state: "attached" });
+    await fillControl.waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => frame.data.equals(panned.data), "two panels changed the panned canvas");
+
+    const compact = { width: 390, height: 750 };
+    await page.setViewportSize(compact);
+    await expectViewport(page, compact);
+    await sceneSelection.waitFor({ state: "attached" });
+    await fillControl.waitFor({ state: "detached" });
+    await showPanel("Source");
+    await source.waitFor({ state: "attached" });
+    await sceneSelection.waitFor({ state: "detached" });
+    await showPanel("Source");
+    await source.waitFor({ state: "detached" });
+    await sceneSelection.waitFor({ state: "detached" });
+
+    const wide = { width: 1100, height: 720 };
+    await page.setViewportSize(wide);
+    await expectViewport(page, wide);
+    await sceneSelection.waitFor({ state: "attached", timeout: 4000 });
+    await fillControl.waitFor({ state: "attached", timeout: 4000 });
+    await source.waitFor({ state: "detached" });
+    await expectFrame(page, clip, frame => frame.data.equals(panned.data),
+      "changing the compact panel changed the panned canvas or selection");
+
     await page.mouse.click(1055, 677); // Fit frame
     await expectFrame(page, clip, (frame) => frame.data.equals(drawn.data),
       "Fit frame did not restore the selected drawing after Space-drag");
@@ -406,7 +457,11 @@ async function accessibilitySmoke() {
     await (await chooseProject()).element().dispatchEvent("cancel");
     await page.locator('input[type="file"]').waitFor({ state: "detached" });
     await openProject(Buffer.from('{"version":99}'));
+    await control("Done").waitFor({ state: "attached" });
+    assert.match(await control("Done").getAttribute("aria-description"), /format version 99/);
     assert.equal(await control("Discard changes and open").count(), 0);
+    await activate("Done");
+    await control("Done").waitFor({ state: "detached" });
     await expectFrame(page, clip, atOriginal, "an unsupported file replaced the active drawing");
 
     await openProject(bytes);
@@ -560,6 +615,85 @@ async function recoverySmoke({ hasTouch = false } = {}) {
   }
 }
 
+async function unreadableDrawingSmoke() {
+  const key = "noon-sketch-recovery";
+  const original = '{"version":99}';
+  const page = await openSketch({ width: 390, height: 760 }, {
+    init: () => sessionStorage.setItem("noon-sketch-recovery", '{"version":99}'),
+  });
+  const canvas = page.locator("#sketch");
+  const control = (name) => canvas.getByText(name, { exact: true });
+  const backup = () => page.evaluate((key) => sessionStorage.getItem(key), key);
+  const activate = async (name) => {
+    await control(name).focus();
+    await page.keyboard.press("Enter");
+  };
+  const command = process.platform === "darwin" ? "Meta" : "Control";
+  const open = async (name, buffer, expected) => {
+    const chooser = page.waitForEvent("filechooser", { timeout: 5000 });
+    await page.keyboard.press(`${command}+o`);
+    await (await chooser).setFiles({ name, mimeType: "application/json", buffer });
+    await control("Done").waitFor({ state: "attached" });
+    const description = await control("Done").getAttribute("aria-description");
+    assert.ok(description.includes(name));
+    assert.match(description, expected);
+    assert.equal(await control("Drawing files").count(), 0, "modal exposed the background toolbar");
+    await page.keyboard.press("Escape");
+    await control("Done").waitFor({ state: "detached" });
+  };
+  try {
+    const keep = control("Keep recovery copy");
+    await keep.waitFor({ state: "attached" });
+    assert.match(await keep.getAttribute("aria-description"), /format version 99.*Automatic recovery is paused/s);
+    await page.waitForFunction(() => document.activeElement?.textContent === "Keep recovery copy");
+    assert.equal(await canvas.locator('[role="dialog"]').getAttribute("aria-modal"), "true");
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.locator(":focus").textContent(), "Discard recovery copy");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator(":focus").textContent(), "Keep recovery copy");
+    await page.keyboard.press("Enter");
+    await keep.waitFor({ state: "detached" });
+    await canvas.focus();
+    await page.keyboard.press("r");
+    await page.keyboard.press("Enter");
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+
+    await open("broken.noon", Buffer.from('{"version":'), /incomplete or malformed/);
+    const fixture = await readFile(new URL("../examples/rise-over-run.noon", import.meta.url));
+    if (equations) {
+      const missingFont = Buffer.from(fixture.toString().replace('"font": "Arimo"', '"font": "Noon Missing Test Font"'));
+      await open("missing-font.noon", missingFont, /Noon Missing Test Font.*unavailable/);
+    } else {
+      await open("equations.noon", fixture, /build with equations enabled/);
+    }
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    await activate("Drawing files");
+    const projectDownload = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const drawing = await projectDownload;
+    assert.equal(drawing.suggestedFilename(), "drawing.noon");
+    const authored = await readFile(await drawing.path(), "utf8");
+    assert.equal(JSON.parse(authored).objects.length, 1, "failed open changed the authored drawing");
+    assert.equal(await backup(), original, "saving the new drawing overwrote the protected copy");
+
+    await activate("Drawing files");
+    await activate("Recovery copy…");
+    const copyDownload = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download recovery copy");
+    const copy = await copyDownload;
+    assert.equal(copy.suggestedFilename(), "recovered.noon");
+    assert.equal(await readFile(await copy.path(), "utf8"), original);
+    assert.equal(await backup(), original, "downloading removed the protected copy");
+
+    await activate("Drawing files");
+    await activate("Recovery copy…");
+    await activate("Discard recovery copy");
+    await page.waitForFunction(([key, authored]) => sessionStorage.getItem(key) === authored, [key, authored]);
+  } finally {
+    await page.close();
+  }
+}
+
 async function motionSmoke() {
   const page = await openSketch({ width: 1100, height: 720 });
   const command = process.platform === "darwin" ? "Meta" : "Control";
@@ -671,10 +805,13 @@ async function motionSmoke() {
     await page.keyboard.press("Backspace");
     await page.keyboard.insertText("1.5");
     await timeValue("Edit Move duration (s)", "1.5").waitFor({ state: "attached" });
-    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await control("Move easing").and(page.locator(":focus")).waitFor({ state: "attached" });
+    await page.keyboard.press("Tab");
+    await control("Change destination").and(page.locator(":focus")).waitFor({ state: "attached" });
+    await control("Undo edit animation").waitFor({ state: "attached" });
     await activate("View");
     await activate("Source");
-    await control("Undo edit animation").waitFor({ state: "attached" });
     await replaceSingleDigit("Edit Move start (s)", "0.5");
     await activate("Move easing");
     await activate("Linear");
@@ -803,6 +940,7 @@ async function motionSmoke() {
     await page.keyboard.press(`${command}+o`);
     await (await picker).setFiles({ name: "animated.noon", mimeType: "application/json", buffer: animatedProject });
     await activate("Discard changes and open");
+    await control("Discard changes and open").waitFor({ state: "detached" });
     await control("Undo edit animation").waitFor({ state: "detached" });
     await control("Animate").waitFor({ state: "detached" });
     await activate("Preview drawing");
@@ -1147,6 +1285,7 @@ async function labelsSmoke() {
     await activate("Open drawing…");
     await (await chooser).setFiles({ name: "label.noon", mimeType: "application/json", buffer: project });
     await activate("Discard changes and open");
+    await control("Discard changes and open").waitFor({ state: "detached" });
     await control("Undo add label").waitFor({ state: "detached" });
     await page.mouse.click(520, 255);
     await control("Edit label").waitFor({ state: "attached" });
@@ -1222,6 +1361,7 @@ async function freehandSmoke() {
     await activate("Open drawing…");
     await (await chooser).setFiles({ name: "ink.noon", mimeType: "application/json", buffer: project });
     await activate("Discard changes and open");
+    await control("Discard changes and open").waitFor({ state: "detached" });
     await control("Undo draw stroke").waitFor({ state: "detached" });
     await page.mouse.click(456, 278);
     await control("Animate").waitFor({ state: "attached" });
@@ -1302,6 +1442,9 @@ async function equationSmoke() {
   const page = await openSketch({ width: 1100, height: 720 });
   const clip = { x: 400, y: 226, width: 240, height: 68 };
   const status = { x: 8, y: 657, width: 380, height: 56 };
+  const equationInk = Buffer.from([0x7d, 0x74, 0x97, 0xff]);
+  // Sample the artboard under the draft popup and look for the equation glyphs.
+  const committedEquation = frame => pixel(frame, 20, 58) === 0xfef7ffff && frame.data.includes(equationInk);
   const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
   const activate = async (name) => {
     const button = control(name).and(page.locator(":enabled"));
@@ -1319,7 +1462,6 @@ async function equationSmoke() {
     await equation(source).waitFor({ state: "attached" });
   };
   try {
-    const empty = await capture(page, clip);
     await activate("Text");
     await page.mouse.click(520, 258);
     await activate("Math equation");
@@ -1327,7 +1469,7 @@ async function equationSmoke() {
     await enterFormula("frac(x, 2) = 3");
     await activate("Apply equation");
     await control("Undo add label").waitFor({ state: "attached" });
-    const initial = await expectFrame(page, clip, frame => !frame.data.equals(empty.data), "the fraction did not render");
+    const initial = await expectFrame(page, clip, committedEquation, "the committed fraction did not render");
 
     await activate("Drawing files");
     const download = page.waitForEvent("download", { timeout: 5000 });
@@ -1339,6 +1481,7 @@ async function equationSmoke() {
     await activate("Open drawing…");
     await (await picker).setFiles({ name: "equation.noon", mimeType: "application/json", buffer: original });
     await activate("Discard changes and open");
+    await control("Discard changes and open").waitFor({ state: "detached" });
     await control("Undo add label").waitFor({ state: "detached" });
     await activate("View");
     await activate("Scene");
@@ -1356,7 +1499,8 @@ async function equationSmoke() {
     await enterFormula("sqrt(x) = 4", true);
     await activate("Apply equation");
     await control("Undo edit label").waitFor({ state: "attached" });
-    await expectFrame(page, clip, frame => !frame.data.equals(initial.data), "the revised equation did not render");
+    await expectFrame(page, clip, frame => committedEquation(frame) && !frame.data.equals(initial.data),
+      "the revised equation did not render");
     await activate("View");
     await activate("Source");
     const exported = page.waitForEvent("download", { timeout: 5000 });
@@ -1795,6 +1939,7 @@ async function signalHandoffSmoke() {
     await control("Undo draw rectangle").waitFor({ state: "attached" });
     await open();
     await activate("Discard changes and open");
+    await control("Discard changes and open").waitFor({ state: "detached" });
     await control("Undo draw rectangle").waitFor({ state: "detached" });
 
     await activate("Preview drawing");
@@ -2037,6 +2182,7 @@ async function connectorSmoke() {
 
     await open(revised);
     await activate("Discard changes and open");
+    await control("Discard changes and open").waitFor({ state: "detached" });
     await control("Undo edit connector").waitFor({ state: "detached" });
     await activate("Preview drawing");
     await activate("Preview end");
@@ -2057,6 +2203,7 @@ try {
   await graphicsRecoverySmoke();
   if (!useWebKit) await accessibilitySmoke();
   await recoverySmoke();
+  await unreadableDrawingSmoke();
   if (!useWebKit) await recoverySmoke({ hasTouch: true });
   await motionSmoke();
   await circleSmoke();

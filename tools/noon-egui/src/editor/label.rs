@@ -135,7 +135,7 @@ impl Editor {
     }
 
     pub(super) fn label_editor(&mut self, ctx: &egui::Context) {
-        if self.replacement.is_some() {
+        if self.drawing_dialog.is_some() {
             return;
         }
         let Some(draft) = &mut self.label else {
