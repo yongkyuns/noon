@@ -97,6 +97,12 @@ enum FileMember {
         anchors: [(f64, f64); 2],
         arrow: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<Color>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reference_endpoints: bool,
+        #[serde(skip)]
+        pending_endpoints: Option<[SemanticNodeId; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
 }
@@ -141,22 +147,86 @@ impl FileMember {
                 endpoints: [start, end],
                 anchors: [a, b],
                 arrow,
+                color,
+                reference_endpoints,
                 name,
+                ..
             } => {
-                let start = take_object(objects, used, start)?;
-                let end = take_object(objects, used, end)?;
-                let kind = if arrow {
-                    ConnectionKind::Arrow
-                } else {
-                    ConnectionKind::Line
+                let style = crate::ConnectionStyle {
+                    kind: if arrow {
+                        ConnectionKind::Arrow
+                    } else {
+                        ConnectionKind::Line
+                    },
+                    color: color.unwrap_or(Color::WHITE),
                 };
-                let family = scene
-                    .connect(start, end, a, b, kind)
-                    .map_err(SceneFileError::Connection)?;
+                let family = if reference_endpoints {
+                    scene.connect_referenced(
+                        object_at(objects, start)?,
+                        object_at(objects, end)?,
+                        a,
+                        b,
+                        style,
+                    )
+                } else {
+                    let start = take_object(objects, used, start)?;
+                    let end = take_object(objects, used, end)?;
+                    scene.connect(start, end, a, b, style)
+                }
+                .map_err(SceneFileError::Connection)?;
                 restore_family_name(scene, &family, name)?;
                 Ok(RestoredMember::Group(family))
             }
         }
+    }
+
+    fn visit_referenced_endpoints(&self, visit: &mut impl FnMut([usize; 2])) {
+        match self {
+            Self::Group { members, .. } => {
+                for member in members {
+                    member.visit_referenced_endpoints(visit);
+                }
+            }
+            Self::Connection {
+                endpoints,
+                reference_endpoints: true,
+                ..
+            } => visit(*endpoints),
+            _ => {}
+        }
+    }
+
+    fn resolve_referenced_endpoints(
+        &mut self,
+        indices: &HashMap<SemanticNodeId, usize>,
+    ) -> Result<(), SceneFileError> {
+        match self {
+            Self::Group { members, .. } => {
+                for member in members {
+                    member.resolve_referenced_endpoints(indices)?;
+                }
+            }
+            Self::Connection {
+                endpoints,
+                pending_endpoints,
+                ..
+            } => {
+                let Some([start, end]) = pending_endpoints.take() else {
+                    return Ok(());
+                };
+                let key = |node| {
+                    indices
+                        .get(&node)
+                        .copied()
+                        .ok_or(SceneFileError::Unsupported(
+                            "both referenced connection endpoints must belong to the drawing",
+                        ))
+                };
+                *endpoints = [key(start)?, key(end)?];
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     fn write_python(&self, source: &mut String, group: &mut usize) -> String {
@@ -180,7 +250,10 @@ impl FileMember {
                 endpoints: [start, end],
                 anchors: [a, b],
                 arrow,
+                color,
+                reference_endpoints,
                 name,
+                ..
             } => {
                 *group += 1;
                 if let Some(name) = name {
@@ -188,7 +261,20 @@ impl FileMember {
                 }
                 let name = format!("connection_{group}");
                 let kind = if *arrow { "arrow" } else { "line" };
-                writeln!(source, "        {name} = self.connect(object_{}, object_{}, start_anchor={a:?}, end_anchor={b:?}, kind={kind:?})",
+                let ownership = if *reference_endpoints {
+                    ", reference_endpoints=True"
+                } else {
+                    ""
+                };
+                let ink = color.map_or_else(String::new, |color| {
+                    format!(
+                        ", color=Color({}, {}, {}, {})",
+                        color.red, color.green, color.blue, color.alpha
+                    )
+                });
+                let (ax, ay) = a;
+                let (bx, by) = b;
+                writeln!(source, "        {name} = self.connect(object_{}, object_{}, start_anchor=({ax}, {ay}), end_anchor=({bx}, {by}), kind={kind:?}{ownership}{ink})",
                     start + 1, end + 1,
                 ).expect("writing to a string");
                 name
@@ -207,6 +293,10 @@ fn take_object<'a>(
             "object aliases are outside the file profile",
         ));
     }
+    object_at(objects, key)
+}
+
+fn object_at(objects: &[Mobject], key: usize) -> Result<&Mobject, SceneFileError> {
     objects.get(key).ok_or(SceneFileError::Unsupported(
         "object key is absent from the file",
     ))
@@ -387,17 +477,42 @@ impl SceneFile {
         };
         if !self.roots[initial_roots..]
             .iter()
-            .zip(delayed_reveals)
-            .all(|(root, key)| matches!(root, FileMember::Object(index) if *index == key))
+            .zip(&delayed_reveals)
+            .all(|(root, key)| matches!(root, FileMember::Object(index) if index == key))
         {
             return Err(SceneFileError::Unsupported(
                 "delayed Python Reveal requires direct roots in authored painter order",
             ));
         }
+        let roots = &self.roots[..initial_roots];
+        let mut has_references = false;
+        let mut delayed_endpoint = false;
+        for root in roots {
+            root.visit_referenced_endpoints(&mut |keys| {
+                has_references = true;
+                delayed_endpoint |= keys.iter().any(|key| delayed_reveals.contains(key));
+            });
+        }
+        if delayed_endpoint {
+            return Err(SceneFileError::Unsupported(
+                "Python source requires referenced connection endpoints to be mounted from the start",
+            ));
+        }
         let mut group = 0;
-        for member in &self.roots[..initial_roots] {
-            let name = member.write_python(source, &mut group);
-            writeln!(source, "        self.add({name})").expect("writing to a string");
+        if has_references {
+            // A connector can precede an endpoint in painter order. Mount the
+            // initial roots together so every dependency resolves in one edit.
+            let names: Vec<_> = roots
+                .iter()
+                .map(|member| member.write_python(source, &mut group))
+                .collect();
+            writeln!(source, "        self.add({})", names.join(", "))
+                .expect("writing to a string");
+        } else {
+            for member in roots {
+                let name = member.write_python(source, &mut group);
+                writeln!(source, "        self.add({name})").expect("writing to a string");
+            }
         }
         if tracks.is_empty() {
             source.push_str("        self.wait(1)\n");
@@ -488,10 +603,13 @@ impl SceneFile {
         }
         let mut objects = Vec::with_capacity(root.member_count());
         let mut object_indices = HashMap::with_capacity(root.member_count());
-        let roots = root
+        let mut roots = root
             .members_iter()
             .map(|id| capture_member(&store, id, scene.root(), &mut objects, &mut object_indices))
             .collect::<Result<Vec<_>, _>>()?;
+        for root in &mut roots {
+            root.resolve_referenced_endpoints(&object_indices)?;
+        }
         let mut tracks = Vec::new();
         let mut channels = BTreeSet::new();
         for (_, state) in store.animation_declarations() {
@@ -568,9 +686,16 @@ fn capture_member(
                 .ok_or(SceneFileError::Unsupported(
                     "connection backing family is absent",
                 ))?;
+            let reference_endpoints = graph.has_external_vertices();
+            let members = [binding.family(), start, end];
+            let expected = if reference_endpoints {
+                &members[..1]
+            } else {
+                &members[..]
+            };
             if edges.next().is_some()
                 || graph.vertices().count() != 2
-                || !node.members_iter().eq([binding.family(), start, end])
+                || !node.members_iter().eq(expected.iter().copied())
                 || !ordinary_family_style(edge_family)
                 || edge_family.parents() != [id]
                 || edge_family.graph_declaration().is_some()
@@ -586,26 +711,31 @@ fn capture_member(
                     "unsupported connection structure",
                 ));
             }
-            let kind = crate::graph_authoring::portable_anchored_edge(store, binding).ok_or(
+            let style = crate::graph_authoring::portable_anchored_edge(store, binding).ok_or(
                 SceneFileError::Unsupported(
-                    "the drawing file profile requires a default connector appearance",
+                    "the drawing file profile supports connectors with their original geometry and a solid color",
                 ),
             )?;
-            let FileMember::Object(start) = capture_member(store, start, id, objects, indices)?
-            else {
-                return Err(SceneFileError::Unsupported(
-                    "a connection endpoint must be a shape",
-                ));
-            };
-            let FileMember::Object(end) = capture_member(store, end, id, objects, indices)? else {
-                return Err(SceneFileError::Unsupported(
-                    "a connection endpoint must be a shape",
-                ));
-            };
+            let mut endpoints = [0; 2];
+            if !reference_endpoints {
+                for (key, node) in endpoints.iter_mut().zip([start, end]) {
+                    let FileMember::Object(index) =
+                        capture_member(store, node, id, objects, indices)?
+                    else {
+                        return Err(SceneFileError::Unsupported(
+                            "a connection endpoint must be a shape",
+                        ));
+                    };
+                    *key = index;
+                }
+            }
             return Ok(FileMember::Connection {
-                endpoints: [start, end],
+                endpoints,
                 anchors,
-                arrow: kind == ConnectionKind::Arrow,
+                arrow: style.kind == ConnectionKind::Arrow,
+                color: (style.color != Color::WHITE).then_some(style.color),
+                reference_endpoints,
+                pending_endpoints: reference_endpoints.then_some([start, end]),
                 name: store.authored_name(id).map(ToString::to_string),
             });
         }
@@ -1091,6 +1221,122 @@ mod tests {
         assert!(matches!(
             reopened.scene().encode_authoring_file(),
             Err(SceneFileError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn mounted_arrow_reopens_with_references_to_later_painter_members() {
+        let mut scene = Scene::new();
+        let ink = Color::from_hex(0x7D7497);
+        let left = scene.rectangle(2.0, 1.0).unwrap();
+        let marker = scene.circle(0.25).unwrap();
+        let right = scene.rectangle(2.0, 1.0).unwrap();
+        scene.set_translation(&left, -3.0, 0.0).unwrap();
+        scene.set_translation(&right, 3.0, 0.0).unwrap();
+        let group = scene.family(&[(&marker).into(), (&right).into()]).unwrap();
+        scene.add_many(&[(&left).into(), (&group).into()]).unwrap();
+        let (arrow, _) = scene
+            .connect_mounted(
+                &left,
+                &right,
+                (1.0, 0.25),
+                (-1.0, -0.25),
+                crate::ConnectionStyle {
+                    kind: ConnectionKind::Arrow,
+                    color: ink,
+                },
+            )
+            .unwrap();
+        scene
+            .place_root_member((&arrow).into(), Some((&left).into()))
+            .unwrap();
+        scene
+            .add_planar_track(
+                &right,
+                crate::PlanarAnimation::Move {
+                    from: (3.0, 0.0),
+                    to: (3.0, 2.0),
+                },
+                TrackTiming::new(0.5, 1.0, crate::RateFunction::Linear),
+            )
+            .unwrap();
+
+        let bytes = scene.encode_authoring_file().unwrap();
+        let mut file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(file["objects"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            file["roots"][0]["connection"]["endpoints"],
+            serde_json::json!([0, 2])
+        );
+        assert_eq!(file["roots"][0]["connection"]["reference_endpoints"], true);
+        assert_eq!(
+            serde_json::from_value::<Color>(file["roots"][0]["connection"]["color"].clone())
+                .unwrap(),
+            ink,
+        );
+        let mut reopened = Scene::decode_authoring_file(&bytes).unwrap();
+        assert_eq!(reopened.scene().encode_authoring_file().unwrap(), bytes);
+
+        let store = reopened.scene().integration_store().clone();
+        let roots = reopened.scene().root_member_ids().unwrap();
+        let (shaft, tip) = {
+            let store = store.borrow();
+            let group = store.semantic_family_members_checked(roots[2]).unwrap();
+            let graph = store.semantic_graph_declaration(roots[0]).unwrap().unwrap();
+            assert_eq!(
+                graph.vertices().map(|(_, id)| id).collect::<Vec<_>>(),
+                [roots[1], group[1]]
+            );
+            assert_eq!(store.node(group[1]).unwrap().parents(), [roots[2]]);
+            let edge = graph.edges().next().unwrap().1;
+            let noon_core::SemanticGraphEdgeDependency::Arrow { end_tip, .. } = edge.dependency()
+            else {
+                panic!("expected an Arrow tip");
+            };
+            (edge.line(), end_tip)
+        };
+        let shaft = Mobject::from_node(store.clone(), shaft).unwrap();
+        assert_eq!(reopened.begin_drawing_preview().unwrap(), Some(1.5));
+        for (time, expected_y) in [(0.25, -0.25), (1.5, 1.75), (1.0, 0.75), (0.25, -0.25)] {
+            reopened.seek_authoring_preview(time).unwrap();
+            assert_eq!(
+                reopened
+                    .scene()
+                    .effective_line_endpoints(&shaft)
+                    .unwrap()
+                    .start,
+                (-2.0, 0.25)
+            );
+            let tip = reopened
+                .session()
+                .effective_semantic_object(&store.borrow(), tip)
+                .unwrap();
+            let Some(noon_core::GeometryRef::VectorPath(path)) = tip.render_geometry else {
+                panic!("expected an Arrow tip basis");
+            };
+            let noon_core::PathCommand::MoveTo { to: apex } = path.commands()[0] else {
+                panic!("the tip path starts at its apex");
+            };
+            let actual = tip.render_transform.unwrap().transform_point(apex);
+            assert!(
+                (actual - Vec2::new(2.0, expected_y)).length() < 1e-6,
+                "time {time}: {actual:?}"
+            );
+        }
+        let python = reopened.scene().to_authoring_python().unwrap();
+        assert!(python.contains("self.connect(object_1, object_3, start_anchor=(1, 0.25), end_anchor=(-1, -0.25), kind=\"arrow\", reference_endpoints=True, color=Color("));
+        assert!(python.contains("group_2 = Group(object_2, object_3)\n        self.add(connection_1, object_1, group_2)"));
+        assert!(
+            python.contains("self.wait(0.5)\n        self.play(object_3.animate.shift((0, 2, 0))")
+        );
+
+        file["roots"][0]["connection"]["endpoints"][1] = 99.into();
+        let invalid = serde_json::to_vec(&file).unwrap();
+        assert!(matches!(
+            Scene::decode_authoring_file(&invalid),
+            Err(SceneFileError::Unsupported(
+                "object key is absent from the file"
+            ))
         ));
     }
 
