@@ -16,6 +16,7 @@ pub const PLAY: char = '\u{e037}';
 pub const PAUSE: char = '\u{e034}';
 pub const EDIT: char = '\u{f097}';
 pub const GROUP: char = '\u{e886}';
+pub const TEXT: char = '\u{e264}';
 pub const START: char = '\u{e045}';
 pub const END: char = '\u{e044}';
 pub const TIMELINE: char = '\u{e922}';
