@@ -68,7 +68,7 @@ async function touchSmoke() {
   const destination = (image) => pixel(image, 193, 127);
 
   try {
-    await page.touchscreen.tap(113, 93);
+    await page.touchscreen.tap(160, 105);
     const openDrawing = page.locator("#sketch").getByText("Open drawing…", { exact: true });
     await openDrawing.waitFor({ state: "attached" });
     await page.keyboard.press("Escape");
@@ -100,6 +100,26 @@ async function touchSmoke() {
     await touch("touchEnd");
     await expectFrame(page, clip, (frame) => destination(frame) === fill && original(frame) === original(empty),
       "the second touch did not commit the move");
+
+    const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+    for (const name of ["Animate", "Reveal"]) {
+      await control(name).focus();
+      await page.keyboard.press("Enter");
+    }
+    await control("Undo add animation").waitFor({ state: "attached" });
+    await page.touchscreen.tap(210, 105);
+    const slider = page.locator('#sketch [role="slider"][aria-label="Preview"]');
+    await slider.waitFor({ state: "attached" });
+    const { nodes } = await input.send("Accessibility.getFullAXTree");
+    assert.ok(nodes.some((node) => !node.ignored && node.role?.value === "slider" && node.name?.value === "Preview"),
+      "the preview scrubber is missing its name in Chromium's accessibility tree");
+    await expectFrame(page, clip, (frame) => destination(frame) !== fill, "narrow preview did not start at zero");
+    await control("Preview end").focus();
+    await page.keyboard.press("Enter");
+    await expectFrame(page, clip, (frame) => destination(frame) === fill, "narrow preview could not seek to the end");
+    await slider.focus();
+    await page.keyboard.press("Home");
+    await expectFrame(page, clip, (frame) => destination(frame) !== fill, "narrow preview could not rewind");
   } finally {
     await page.close();
   }
@@ -184,14 +204,14 @@ async function accessibilitySmoke() {
   try {
     await control("Rectangle").waitFor({ state: "attached" });
     const { nodes } = await input.send("Accessibility.getFullAXTree");
-    for (const name of ["Select", "Rectangle", "Circle", "Text", "Pan view", "View", "Drawing files", "Fit frame"]) {
+    for (const name of ["Select", "Rectangle", "Circle", "Freehand", "Text", "Pan view", "View", "Drawing files", "Preview drawing", "Fit frame"]) {
       assert.ok(nodes.some((node) => !node.ignored && node.role?.value === "button" && node.name?.value === name),
         `${name} is missing from Chromium's accessibility tree`);
     }
     assert.equal(await control("Rectangle").getAttribute("aria-keyshortcuts"), "R");
     assert.equal(await control("Rectangle").getAttribute("aria-pressed"), "true");
     await page.locator("#sketch").focus();
-    for (const name of ["Select", "Rectangle", "Circle", "Text", "Pan view"]) {
+    for (const name of ["Select", "Rectangle", "Circle", "Freehand", "Text", "Pan view"]) {
       await page.keyboard.press("Tab");
       assert.equal(await page.locator(":focus").textContent(), name, "Tab did not follow the canvas controls");
     }
@@ -400,8 +420,20 @@ async function motionSmoke() {
   const atSecondEnd = (frame) => pixel(frame, 98, 95);
   const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
   const activate = async (name) => {
-    await control(name).focus();
+    const enabled = control(name).and(page.locator(":enabled"));
+    await enabled.waitFor({ state: "attached" });
+    await enabled.focus();
     await page.keyboard.press("Enter");
+  };
+  const timeValue = (name, seconds) => control(name).and(page.locator(`[aria-description="${seconds}"]`));
+  const replaceSingleDigit = async (name, value, finish = "Enter") => {
+    await activate(name);
+    await page.locator("input:focus").waitFor({ state: "attached" });
+    await page.keyboard.press("End");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.insertText(value);
+    await timeValue(name, value).waitFor({ state: "attached" });
+    await page.keyboard.press(finish);
   };
   try {
     const initial = await capture(page, clip);
@@ -436,58 +468,80 @@ async function motionSmoke() {
     await control("Preview drawing").waitFor({ state: "attached" });
 
     await activate("Timeline");
-    await activate("Edit Duration (s)");
-    await page.locator("input:focus").waitFor({ state: "attached" });
-    await page.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a");
-    await page.keyboard.insertText("1.5");
-    await page.keyboard.press("Enter");
-    await control("Edit Duration (s)").and(page.locator('[aria-description="1.5"]')).waitFor({ state: "attached" });
-    await activate("Rate function");
+    await replaceSingleDigit("Edit Move start (s)", "0.75", "Escape");
+    await timeValue("Edit Move start (s)", "0").waitFor({ state: "attached" });
+    assert.equal(await control("Undo edit animation").count(), 0, "Escape committed the timing draft");
+    await replaceSingleDigit("Edit Move duration (s)", "1.5");
+    await control("Undo edit animation").waitFor({ state: "attached" });
+    await replaceSingleDigit("Edit Move start (s)", "0.5");
+    await activate("Move easing");
     await activate("Linear");
-    await control("Rate function").and(page.locator('[aria-description="Linear"]')).waitFor({ state: "attached" });
+    await timeValue("Move easing", "Linear").waitFor({ state: "attached" });
     await activate("Change destination");
     await page.mouse.click(258, 335);
     await control("Undo edit animation").waitFor({ state: "attached", timeout: 5000 });
     await activate("Preview drawing");
     const slider = control("Preview").and(page.locator('[role="slider"]'));
+    await slider.and(page.locator('[aria-valuenow="0"][aria-valuemax="2"]')).waitFor({ state: "attached" });
     await activate("Play preview");
     await page.waitForFunction(() => {
       const time = Number(document.querySelector('#sketch [role="slider"]')?.getAttribute("aria-valuenow"));
-      return time > 0.06 && time < 1.5;
+      return time > 0.06 && time < 2;
     });
     await activate("Pause preview");
     await control("Play preview").waitFor({ state: "attached" });
     const paused = await slider.getAttribute("aria-valuenow");
-    assert.ok(Number(paused) > 0 && Number(paused) < 1.5);
+    assert.ok(Number(paused) > 0 && Number(paused) < 2);
     await page.waitForTimeout(120);
     assert.equal(await slider.getAttribute("aria-valuenow"), paused, "the shared preview advanced while paused");
     await activate("Play preview");
     await expectFrame(page, clip, frame => atSecondEnd(frame) === fill && atFirstEnd(frame) === blank,
       "the edited Move did not reach its new destination");
-    await slider.and(page.locator('[aria-valuenow="1.5"][aria-valuemax="1.5"]')).waitFor({ state: "attached" });
+    await slider.and(page.locator('[aria-valuenow="2"][aria-valuemax="2"]')).waitFor({ state: "attached" });
     await control("Play preview").waitFor({ state: "attached" });
     await slider.focus();
     await page.keyboard.press("ArrowLeft");
     await page.waitForFunction(() => {
       const time = Number(document.querySelector('#sketch [role="slider"]')?.getAttribute("aria-valuenow"));
-      return time > 0 && time < 1.5;
+      return time > 0 && time < 2;
     });
     await page.keyboard.press("Home");
     await expectFrame(page, clip, frame => atStart(frame) === fill && atSecondEnd(frame) === blank,
       "keyboard scrubbing did not rewind the rendered scene");
+    const compact = { width: 390, height: 640 };
+    await page.setViewportSize(compact);
+    await expectViewport(page, compact);
+    await control("Remove Move").waitFor({ state: "detached" });
+    await activate("Preview end");
+    await slider.and(page.locator('[aria-valuenow="2"][aria-valuemax="2"]')).waitFor({ state: "attached" });
     await activate("Return to layout");
+    await timeValue("Edit Move duration (s)", "1.5").waitFor({ state: "attached" });
+    const desktop = { width: 1100, height: 720 };
+    await page.setViewportSize(desktop);
+    await expectViewport(page, desktop);
 
-    // Return to the simultaneous Move and Reveal timing the shared Python
-    // exporter can express as one ordinary self.play call.
+    await activate("Remove Move");
+    await control("Remove Move").waitFor({ state: "detached" });
+    await activate("Undo remove animation");
+    await timeValue("Edit Move start (s)", "0.5").waitFor({ state: "attached" });
+    await activate("Redo remove animation");
+    await control("Remove Move").waitFor({ state: "detached" });
+    await activate("Undo remove animation");
+    await timeValue("Edit Move start (s)", "0.5").waitFor({ state: "attached" });
+
     await activate("Undo edit animation");
     await control("Redo edit animation").waitFor({ state: "attached" });
     await activate("Undo edit animation");
-    await control("Rate function").and(page.locator('[aria-description="Smooth"]')).waitFor({ state: "attached" });
+    await timeValue("Move easing", "Smooth").waitFor({ state: "attached" });
     await activate("Undo edit animation");
-    await control("Edit Duration (s)").and(page.locator('[aria-description="1"]')).waitFor({ state: "attached" });
+    await timeValue("Edit Move start (s)", "0").waitFor({ state: "attached" });
+    await activate("Undo edit animation");
+    await timeValue("Edit Move duration (s)", "1").waitFor({ state: "attached" });
     await activate("Animate");
     await activate("Reveal");
     await control("Reveal").waitFor({ state: "detached" });
+    await replaceSingleDigit("Edit Move start (s)", "1");
+    await control("Undo edit animation").waitFor({ state: "attached" });
 
     const downloadProject = async () => {
       await activate("Drawing files");
@@ -510,20 +564,29 @@ async function motionSmoke() {
     await activate("Return to layout");
     await expectFrame(page, clip, frame => atStart(frame) === fill && atSecondEnd(frame) === blank,
       "Layout did not restore the authored drawing independently of preview at time zero");
-    await control("Undo add animation").waitFor({ state: "attached" });
+    await control("Undo edit animation").waitFor({ state: "attached" });
     assert.ok((await downloadProject()).equals(animatedProject), "preview changed the authored project bytes");
 
+    await activate("View");
+    await activate("Source");
+    const exported = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download .py");
+    const source = await readFile(await (await exported).path(), "utf8");
+    assert.match(source, /self\.play\(Create\(object_1\), .*\)\s+self\.play\(object_1\.animate\.shift\(/);
+    await activate("View");
+    await activate("Source");
     await activate("Drawing files");
     const picker = page.waitForEvent("filechooser", { timeout: 5000 });
     await activate("Open drawing…");
     await (await picker).setFiles({ name: "animated.noon", mimeType: "application/json", buffer: animatedProject });
     await activate("Discard changes and open");
-    await control("Undo add animation").waitFor({ state: "detached" });
-    await activate("Preview timeline");
+    await control("Undo edit animation").waitFor({ state: "detached" });
+    await control("Animate").waitFor({ state: "detached" });
+    await activate("Preview drawing");
     await activate("Play preview");
-    await slider.and(page.locator('[aria-valuenow="1"]')).waitFor({ state: "attached" });
+    await slider.and(page.locator('[aria-valuenow="2"][aria-valuemax="2"]')).waitFor({ state: "attached" });
     await expectFrame(page, clip, frame => atFirstEnd(frame) === fill && atStart(frame) === blank,
-      "the reopened Reveal and Move did not replay together");
+      "the reopened Reveal followed by Move did not reach its destination");
   } finally {
     await page.close();
   }
@@ -563,8 +626,8 @@ async function circleSmoke() {
     await expectFrame(page, clip, frame => center(frame) === center(drawn), "redo did not restore the circle");
 
     await activate("View");
-    await activate("Insert / Scene");
-    await control("Insert / Scene").waitFor({ state: "detached" });
+    await activate("Scene");
+    await control("Scene").waitFor({ state: "detached" });
     await activate("Circle 1");
     const nameField = control("Edit Object name");
     const agent = page.locator("input:focus, textarea:focus");
@@ -782,8 +845,6 @@ async function labelsSmoke() {
     await agent.waitFor({ state: "attached" });
     assert.equal(await field.getAttribute("aria-description"), "Café\nStep two");
     await page.keyboard.press(command + "+a");
-    await page.keyboard.press("Backspace");
-    await fieldValue("");
     await page.keyboard.insertText("Measure");
     await fieldValue("Measure");
     await page.keyboard.press(command + "+Enter");
@@ -849,6 +910,8 @@ async function freehandSmoke() {
     const blank = await capture(page, clip);
     await page.locator("#sketch").focus();
     await page.keyboard.press("p");
+    await control("Freehand").and(page.locator('[aria-pressed="true"][aria-keyshortcuts="P"]'))
+      .waitFor({ state: "attached" });
     await beginStroke();
     await expectFrame(page, clip, frame => !frame.data.equals(blank.data), "the freehand preview did not paint");
     await page.keyboard.press("Escape");

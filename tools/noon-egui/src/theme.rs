@@ -11,7 +11,6 @@ pub const HAND: char = '\u{e925}';
 pub const PANELS: char = '\u{f114}';
 pub const FOLDER: char = '\u{e2c8}';
 pub const ANIMATE: char = '\u{e71c}';
-pub const PREVIEW: char = '\u{e8f4}';
 pub const PLAY: char = '\u{e037}';
 pub const PAUSE: char = '\u{e034}';
 pub const EDIT: char = '\u{f097}';

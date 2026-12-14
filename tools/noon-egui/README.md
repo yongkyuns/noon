@@ -28,18 +28,20 @@ Open [Noon Sketch](http://127.0.0.1:8080) in a WebGPU browser.
 - Select a top-level shape and use the copy icon or **Shift+D** to duplicate it at the same position. Drag the copy or tap the arrow keys to place it. Each nudge moves the selection by 0.1 scene units.
 - To group adjacent objects in scene order, select the first object and use **Select objects to group**. Click or tap the other objects on the canvas and confirm with the group icon. **Escape** cancels the selection.
 - Press **T** or select the Text icon, click where the label belongs, and type. **Enter** adds a line. Use the check icon or **Ctrl+Enter** (**⌘Enter** on macOS) to apply. Click an existing label to select it and use the arrow keys to move it. Double-click it or click it with the Text tool to edit.
-- Press **P** or choose **Freehand** in **Insert / Scene**, then drag to draw a stroke. Release to smooth and save the curve as a Noon path. Use **Escape** to cancel while drawing. Click a saved stroke and use the arrow keys to move it. Choose **Edit path points** to drag its anchors individually. Release to apply each move and use the check icon to finish.
+- Press **P** or choose **Freehand** in the toolbar, then drag to draw a stroke. Release to smooth and save the curve as a Noon path. Use **Escape** to cancel while drawing. Click a saved stroke and use the arrow keys to move it. Choose **Edit path points** to drag its anchors individually. Release to apply each move and use the check icon to finish.
 - **View** opens the scene list, properties, or source. **Focus canvas** hides the panels and restores the same arrangement when unchecked.
-- Select a shape in **Insert / Scene** and use the pencil to name it. Press **Enter** or use the check icon to apply. An empty name restores the default label. The up and down arrows move the selection one place in scene order.
+- Select a shape in **Scene** and use the pencil to name it. Press **Enter** or use the check icon to apply. An empty name restores the default label. The up and down arrows move the selection one place in scene order.
 - **Properties** offers fill colors and sets whether new shapes use a hand-drawn outline.
 - **Source** generates ordinary Noon Python from the committed scene for copy, native save, or browser download.
 - The folder icon opens a `.noon` drawing or saves your current work. Use **Download drawing** in the browser. Sketch keeps the tab’s recovery copy because the browser can still cancel a download. Sketch asks before replacing a drawing with unsaved edits.
 - After a short pause, Sketch keeps a recovery copy of unsaved edits. Reopen the desktop app or reload the same browser tab to restore it. To keep a separate file, use the folder menu.
-- Select a shape and open **Animate** to reveal it or place a Move destination on the canvas. **Preview drawing** opens read-only Play, Pause, and scrub controls. **Return to layout** or **Escape** resumes editing. Open **Timeline** to adjust duration, easing, or the Move destination.
+- Select a shape and open **Animate** to reveal it or place a Move destination on the canvas. **Preview drawing** in the main toolbar opens Play, Pause, and scrub controls for the whole drawing. A narrow window tucks away the timing editor until you return to Layout. **Return to layout** or **Escape** resumes editing. Open **Timeline** to adjust the start time, duration, easing, or Move destination. The trash icon removes that action and Undo restores it.
+
+Generated Python supports actions that start together and actions that play one after the other. The `.noon` drawing preserves the shared engine's supported preview tracks, including staggered overlaps.
 
 The editor draws rectangles, circles, labels, and freehand paths, and authors Reveal and Move actions. The shared Rust engine handles picking, edits, preview, rendering, and Python generation. Edit the drawing on the canvas or copy the generated code into a Python scene of your own.
 
-The toolbar uses a local subset of [Google Material Symbols Rounded](https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/variablefont) under the [Apache 2.0 license](assets/material-symbols-LICENSE.txt). Each tool shows its shortcut on the icon button. Hover for control names and shortcuts. Use **Tab** or **Shift+Tab** to move among controls, and **Enter** or **Space** to activate the focused one. **Escape** closes the View menu.
+The toolbar uses a local subset of [Google Material Symbols Rounded](https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/variablefont) under the [Apache 2.0 license](assets/material-symbols-LICENSE.txt). Each drawing tool shows its shortcut. Hover for the control name. Use **Tab** or **Shift+Tab** to move among controls, and **Enter** or **Space** to activate the focused one. **Escape** closes the View menu.
 
 ## Check browser interactions
 
