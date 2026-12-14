@@ -353,6 +353,9 @@ async function accessibilitySmoke() {
     const file = await download;
     assert.equal(file.suggestedFilename(), "練習.py", "the accessible form did not reach the editor's real IME field");
     const python = await readFile(await file.path(), "utf8");
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.baseUrl });
+    await activate("Copy Python");
+    await page.waitForFunction(async (expected) => await navigator.clipboard.readText() === expected, python, { timeout: 5000 });
     assert.match(python, /self\.add\(object_1\)/);
     const fillColor = python.match(/fill=Color\(([^)]+)\)/)?.[1].split(", ").map(Number);
     assert.equal(fillColor?.length, 3, "the shared exporter did not emit a solid fill");
