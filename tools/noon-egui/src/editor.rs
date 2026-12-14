@@ -17,7 +17,7 @@ mod source;
 mod stroke;
 use label::LabelDraft;
 use motion::Motion;
-use panels::Panel;
+use panels::{Panel, SceneRows};
 use points::PointEdit;
 use source::GeneratedPython;
 use stroke::StrokeSamples;
@@ -138,6 +138,7 @@ pub(crate) struct Editor {
     fill: usize,
     sketch: bool,
     open_panels: Vec<Panel>,
+    scene_rows: SceneRows,
     rename: Option<String>,
     fit_requested: bool,
     focus_canvas: bool,
@@ -152,7 +153,7 @@ pub(crate) struct Editor {
 }
 
 impl Editor {
-    fn canvas_id() -> egui::Id {
+    pub(super) fn canvas_id() -> egui::Id {
         egui::Id::unique("Sketch canvas input")
     }
 
@@ -182,6 +183,7 @@ impl Editor {
             fill: 0,
             sketch: true,
             open_panels: Vec::new(),
+            scene_rows: SceneRows::default(),
             rename: None,
             fit_requested: true,
             focus_canvas: false,
@@ -216,6 +218,7 @@ impl Editor {
         self.gesture = None;
         self.group_draft = None;
         self.motion.endpoint = None;
+        self.motion.space_playback_armed = false;
     }
 
     fn change_tool(&mut self, tool: Tool) {
@@ -409,6 +412,7 @@ impl Editor {
     fn replace_document(&mut self, document: Document, file: ProjectFile) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         self.motion = Motion::default();
+        self.scene_rows = SceneRows::default();
         self.label = None;
         self.select(None);
         self.python = None;
@@ -431,41 +435,72 @@ impl Editor {
 
     fn save_drawing(&mut self, destination: SaveDestination) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
-        let bytes = match self.document.project_bytes() {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.status = format!("Could not save drawing. {error}");
-                return;
-            }
-        };
-        #[cfg(target_arch = "wasm32")]
-        let recovery = self.recovery.flush_with_bytes(&self.document, Some(&bytes));
-        match save_project(&self.project_file, &bytes, destination) {
-            Ok(Some(file)) => {
-                let name = &file.name;
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    self.document.mark_saved();
-                    self.status = format!("Saved {name}.");
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    self.status = format!("Download requested for {name}.");
-                    if let Err(error) = recovery {
-                        self.status
-                            .push_str(&format!(" Could not update the recovery copy. {error}"));
-                    }
-                }
-                self.project_file = file;
-            }
-            Ok(None) => {}
-            Err(error) => self.status = format!("Could not save drawing. {error}"),
+        if let Err(error) = self.try_save_drawing(destination) {
+            self.status = format!("Could not save drawing. {error}");
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn try_save_drawing(
+        &mut self,
+        destination: SaveDestination,
+    ) -> Result<bool, String> {
+        let bytes = self
+            .document
+            .project_bytes()
+            .map_err(|error| error.to_string())?;
+        #[cfg(target_arch = "wasm32")]
+        let recovery = self.recovery.flush_with_bytes(&self.document, Some(&bytes));
+        let Some(file) = save_project(&self.project_file, &bytes, destination)? else {
+            return Ok(false);
+        };
+        let name = &file.name;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.document.mark_saved();
+            self.status = format!("Saved {name}.");
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.status = format!("Download requested for {name}.");
+            if let Err(error) = recovery {
+                self.status
+                    .push_str(&format!(" Could not update the recovery copy. {error}"));
+            }
+        }
+        self.project_file = file;
+        Ok(true)
+    }
+
     pub(crate) fn flush_recovery(&mut self) -> Result<(), String> {
         self.recovery.flush(&self.document)
+    }
+
+    pub(crate) fn suspend_graphics(&mut self) -> Result<(), String> {
+        self.cancel_gesture(NativePointerCancellation::CaptureLost);
+        self.project_picker = None;
+        self.motion.timeline_rows.clear();
+        self.scene_rows = SceneRows::default();
+        if let Err(error) = self.document.execution.show_authoring_layout() {
+            self.status = error.to_string();
+        }
+        let saved = self.flush_recovery();
+        if let Err(error) = &saved {
+            self.status = format!("Could not update the recovery copy. {error}");
+        }
+        saved
+    }
+
+    pub(crate) fn restore_graphics(
+        &mut self,
+        cc: &eframe::CreationContext<'_>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let gpu = cc
+            .wgpu_render_state
+            .clone()
+            .ok_or("Noon Sketch requires a WGPU device")?;
+        theme::configure(&cc.egui_ctx);
+        self.canvas = Canvas::new(gpu);
+        Ok(())
     }
 
     fn replace_dialog(&mut self, ctx: &egui::Context) {
@@ -515,6 +550,7 @@ impl Editor {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        let space_armed = std::mem::take(&mut self.motion.space_playback_armed);
         if ctx.input(|input| {
             !input.focused || input.events.contains(&egui::Event::WindowFocused(false))
         }) {
@@ -555,11 +591,7 @@ impl Editor {
             self.rename = None;
             return;
         }
-        if self.replacement.is_none() && self.label.is_some() {
-            self.label_shortcuts(ctx);
-            return;
-        }
-        if self.replacement.is_some() || ctx.text_edit_focused() {
+        if self.replacement.is_some() || self.label.is_some() || ctx.text_edit_focused() {
             return;
         }
         if let Some(command) = take_file_shortcut(ctx) {
@@ -581,6 +613,8 @@ impl Editor {
                 self.leave_preview(ctx);
             } else if plain(Key::H) {
                 self.change_tool(Tool::Hand);
+            } else {
+                self.preview_space_shortcut(ctx, space_armed);
             }
             return;
         }
@@ -603,16 +637,26 @@ impl Editor {
         } else if ctx.input_mut(|input| input.consume_shortcut(&UNDO)) {
             self.step_history(HistoryDirection::Undo);
         }
+        if let Some(edit) = &mut self.point_edit {
+            if plain(Key::Escape) {
+                if self.gesture.is_some() {
+                    self.cancel_gesture(NativePointerCancellation::Cancelled);
+                } else if !edit.discard_nudge() {
+                    self.point_edit = None;
+                }
+            } else {
+                self.point_shortcuts(ctx);
+            }
+            return;
+        }
         if plain(Key::Escape) {
             if self.gesture.is_some() {
                 self.cancel_gesture(NativePointerCancellation::Cancelled);
-            } else if self.point_edit.is_some() {
-                self.point_edit = None;
             } else {
                 self.select(None);
             }
         }
-        if self.point_edit.is_some() {
+        if self.timeline_shortcuts(ctx) || self.scene_navigation(ctx) {
             return;
         }
         if plain(Key::Delete) || plain(Key::Backspace) {
@@ -954,37 +998,71 @@ impl Editor {
             ui.label("No objects yet");
         } else {
             let row_height = ui.spacing().interact_size.y;
-            egui::ScrollArea::vertical()
-                .max_height((ui.available_height() - 59.0).clamp(36.0, 260.0))
-                .show_rows(ui, row_height, objects.len(), |ui, range| {
-                    for index in range {
-                        let object = &objects[index];
-                        let current = self
-                            .group_draft
-                            .as_ref()
-                            .map_or(self.selected.as_ref() == Some(object), |draft| {
-                                draft.contains(object)
-                            });
-                        let available = can_edit
-                            && (self.group_draft.is_none() || self.document.is_root_object(object));
-                        let label = self
-                            .document
-                            .execution
-                            .scene()
-                            .authored_name(object.into())
-                            .ok()
-                            .flatten()
-                            .map(|name| name.to_string())
-                            .unwrap_or_else(|| format!("{} {}", object_kind(object), index + 1));
-                        let row = Button::new(label)
-                            .selected(current)
-                            .truncate()
-                            .min_size(egui::vec2(ui.available_width(), row_height));
-                        if ui.add_enabled(available, row).clicked() {
-                            selected = Some(object.clone());
+            let height = (ui.available_height() - 59.0).clamp(row_height, 260.0);
+            let pending = self.scene_rows.jump.take().and_then(|(node, scroll)| {
+                objects
+                    .iter()
+                    .position(|object| object.node_id() == node)
+                    .map(|index| (index, scroll))
+            });
+            let mut list = egui::ScrollArea::vertical().max_height(height);
+            if let Some((index, true)) = pending {
+                let stride = row_height + ui.spacing().item_spacing.y;
+                let content_height = stride * (objects.len() - 1) as f32 + row_height;
+                let offset = (stride * index as f32).min((content_height - height).max(0.0));
+                list = list.vertical_scroll_offset(offset);
+            }
+            let mut matched_focus = false;
+            list.show_rows(ui, row_height, objects.len(), |ui, range| {
+                for index in range {
+                    let object = &objects[index];
+                    let node = object.node_id();
+                    let current = self
+                        .group_draft
+                        .as_ref()
+                        .map_or(self.selected.as_ref() == Some(object), |draft| {
+                            draft.contains(object)
+                        });
+                    let available = can_edit
+                        && (self.group_draft.is_none() || self.document.is_root_object(object));
+                    let label = self
+                        .document
+                        .execution
+                        .scene()
+                        .authored_name(object.into())
+                        .ok()
+                        .flatten()
+                        .map(|name| name.to_string())
+                        .unwrap_or_else(|| format!("{} {}", object_kind(object), index + 1));
+                    let row = Button::new(label)
+                        .selected(current)
+                        .truncate()
+                        .min_size(egui::vec2(ui.available_width(), row_height));
+                    let scope = ui.make_persistent_id(("Scene object", node));
+                    let row = ui
+                        .scope_builder(egui::UiBuilder::new().scope_id(scope), |ui| {
+                            ui.add_enabled(available, row)
+                        })
+                        .inner;
+                    if row.enabled() && self.group_draft.is_none() && ui.is_rect_visible(row.rect) {
+                        self.scene_rows.record(ui, &row, index, node);
+                        if pending.is_some_and(|(target, _)| index == target) {
+                            matched_focus = true;
+                            row.request_focus();
+                            #[cfg(target_arch = "wasm32")]
+                            crate::web_accessibility::request_focus(ui.ctx(), row.id);
+                            ui.ctx().request_repaint();
                         }
                     }
-                });
+                    if row.clicked() {
+                        selected = Some(object.clone());
+                    }
+                }
+            });
+            if let Some((index, false)) = pending.filter(|_| !matched_focus) {
+                self.scene_rows.jump = Some((objects[index].node_id(), true));
+                ui.ctx().request_repaint();
+            }
         }
         if let Some(object) = selected {
             if self.group_draft.is_some() {
@@ -1217,8 +1295,11 @@ impl Editor {
             }
             return;
         };
-        let pan_mode =
-            self.tool == Tool::Hand || space && !response.ctx.egui_wants_keyboard_input();
+        let pan_mode = self.tool == Tool::Hand
+            || space
+                && response
+                    .ctx
+                    .memory(|memory| memory.focused().is_none_or(|id| id == Self::canvas_id()));
         let origin = press.unwrap_or(pointer);
         let primary = PointerButton::Primary;
         let middle = PointerButton::Middle;
@@ -1473,7 +1554,13 @@ impl Editor {
         ui.ctx().accesskit_node_builder(response.id, |node| {
             node.set_role(egui::Role::Group);
             node.set_label("Drawing canvas");
-            node.set_description("Press R, C, L, or T to choose a tool, then Enter to place it.");
+            node.set_description(if self.preview_open() {
+                "Tap Space to play or pause. Hold Space while dragging to pan."
+            } else if self.point_edit.is_some() {
+                "Use square brackets to select points, arrow keys to move, and Enter to apply."
+            } else {
+                "Press R, C, L, or T to choose a tool, then Enter to place it."
+            });
         });
         let scale = ui.ctx().pixels_per_point();
         if self.canvas.surface_changed(rect, scale) {
@@ -1635,6 +1722,8 @@ impl eframe::App for Editor {
         };
         let painted = publication(self);
 
+        self.motion.timeline_rows.clear();
+        self.scene_rows.clear_visible();
         self.panels(&ctx);
         self.floating_controls(&ctx);
         self.motion_controls(&ctx);

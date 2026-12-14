@@ -1,6 +1,9 @@
+mod text_input;
+
 use eframe::egui;
 use noon::Mobject;
 use noon_core::{NativePointerCancellation, Vec2};
+use text_input::TextDraft;
 
 use super::{Editor, Tool, COMPACT_PANEL_TOP, DEFAULT_INK, TWO_ROW_TOOLBAR_WIDTH};
 use crate::document::LabelKind;
@@ -13,7 +16,7 @@ pub(super) struct LabelDraft {
     object: Option<Mobject>,
     kind: LabelKind,
     anchor: Vec2,
-    text: String,
+    input: TextDraft,
     focus_on_open: bool,
 }
 
@@ -83,7 +86,7 @@ impl Editor {
             object,
             kind,
             anchor,
-            text,
+            input: TextDraft::new(text),
             focus_on_open: true,
         });
     }
@@ -92,12 +95,13 @@ impl Editor {
         let Some(mut draft) = self.label.take() else {
             return;
         };
-        if draft.text.trim().is_empty() {
+        let text = draft.input.text();
+        if text.trim().is_empty() {
             self.label = Some(draft);
             return;
         }
         if let Some(object) = &draft.object {
-            match self.document.edit_label(object, &draft.text) {
+            match self.document.edit_label(object, text) {
                 Ok(changed) => {
                     if changed {
                         self.python = None;
@@ -113,7 +117,7 @@ impl Editor {
         } else {
             match self
                 .document
-                .add_label(draft.kind, &draft.text, draft.anchor, DEFAULT_INK)
+                .add_label(draft.kind, text, draft.anchor, DEFAULT_INK)
             {
                 Ok(object) => {
                     self.select(Some(object));
@@ -130,13 +134,6 @@ impl Editor {
         }
     }
 
-    pub(super) fn label_shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            self.label = None;
-            self.status.clear();
-        }
-    }
-
     pub(super) fn label_editor(&mut self, ctx: &egui::Context) {
         if self.replacement.is_some() {
             return;
@@ -144,7 +141,21 @@ impl Editor {
         let Some(draft) = &mut self.label else {
             return;
         };
-        let keyboard_apply = ctx.input_mut(|input| input.focused && input.consume_shortcut(&APPLY));
+        let field_id = egui::Id::unique("label draft text");
+        let edit_frame = draft.input.begin_edit(ctx, field_id);
+        let composing = edit_frame.composing;
+        let (keyboard_apply, keyboard_cancel) = ctx.input_mut(|input| {
+            let apply = input.focused && input.consume_shortcut(&APPLY);
+            let cancel =
+                input.focused && input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+            // Candidate confirmation and its key can arrive in the same frame.
+            (apply && !composing, cancel && !composing)
+        });
+        if keyboard_cancel {
+            self.label = None;
+            self.status.clear();
+            return;
+        }
         let bounds = ctx.content_rect();
         let width = 228.0_f32.min(bounds.width() - 52.0).max(80.0);
         let top = bounds.top()
@@ -193,19 +204,20 @@ impl Editor {
                             LabelKind::Typst => ("Typst source", ""),
                         };
                         let label = ui.label(caption);
-                        let field = ui
-                            .add(
-                                egui::TextEdit::multiline(&mut draft.text)
+                        let field = draft
+                            .input
+                            .show(ui, edit_frame, |text| {
+                                egui::TextEdit::multiline(text)
                                     .desired_width(width)
                                     .desired_rows(2)
-                                    .hint_text(hint),
-                            )
+                                    .hint_text(hint)
+                            })
                             .labelled_by(label.id);
                         if std::mem::take(&mut draft.focus_on_open) {
                             field.request_focus();
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let ready = !draft.text.trim().is_empty();
+                            let ready = !composing && !draft.input.text().trim().is_empty();
                             let button = if ready {
                                 theme::primary_icon(theme::CONFIRM, ui.visuals())
                             } else {
