@@ -12,17 +12,19 @@ mod label;
 mod motion;
 mod panels;
 mod points;
+mod source;
 mod stroke;
 use label::LabelDraft;
 use motion::Motion;
 use panels::Panel;
 use points::PointEdit;
+use source::GeneratedPython;
 use stroke::StrokeSamples;
 
 use crate::{
     canvas::Canvas,
     document::{Document, HistoryDirection, Shape},
-    files::{pick_project, save_project, save_python, ProjectPicker},
+    files::{pick_project, save_project, ProjectPicker},
     recovery::Recovery,
     theme,
 };
@@ -121,7 +123,7 @@ pub(crate) struct Editor {
     fit_requested: bool,
     focus_canvas: bool,
     motion: Motion,
-    python: Option<Result<String, String>>,
+    python: Option<Result<GeneratedPython, String>>,
     output: String,
     project_name: String,
     project_picker: Option<ProjectPicker>,
@@ -977,52 +979,6 @@ impl Editor {
         }
         ui.separator();
         ui.checkbox(&mut self.sketch, "Hand-drawn outline for new shapes");
-    }
-
-    fn source(&mut self, ui: &mut egui::Ui) {
-        let output = self.python.get_or_insert_with(|| {
-            self.document
-                .execution
-                .scene()
-                .to_authoring_python()
-                .map_err(|error| error.to_string())
-        });
-        let python = match output.as_deref() {
-            Ok(python) => python,
-            Err(error) => {
-                ui.label(error.as_str());
-                return;
-            }
-        };
-        ui.horizontal_wrapped(|ui| {
-            if theme::describe(ui.add(theme::icon(theme::COPY)), "Copy Python", None).clicked() {
-                ui.ctx().copy_text(python.to_owned());
-            }
-            let is_web = cfg!(target_arch = "wasm32");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.output)
-                    .desired_width(122.0)
-                    .hint_text(if is_web { "File name" } else { "Output path" }),
-            );
-            let label = if is_web { "Download .py" } else { "Save .py" };
-            let glyph = if is_web { theme::DOWNLOAD } else { theme::SAVE };
-            if theme::describe(ui.add(theme::icon(glyph)), label, None).clicked() {
-                let destination = self.output.trim();
-                self.status = match save_python(destination, python) {
-                    Ok(()) if is_web => "Download requested.".to_owned(),
-                    Ok(()) => format!("Saved {destination}."),
-                    Err(error) => error,
-                };
-            }
-        });
-        ui.separator();
-        egui::ScrollArea::both().show(ui, |ui| {
-            ui.add(
-                egui::Label::new(egui::RichText::new(python).monospace())
-                    .extend()
-                    .selectable(true),
-            );
-        });
     }
 
     fn select_at(&mut self, pointer: Pos2, modifiers: egui::Modifiers, drag: bool) -> bool {
