@@ -265,6 +265,16 @@ impl SceneEditReceipt {
         )
     }
 
+    pub(crate) fn appended_root_member(scene: &Scene, node: SemanticNodeId) -> Self {
+        Self::new(
+            scene,
+            node,
+            EditValue::Member(MemberPosition::Detached),
+            EditValue::Member(MemberPosition::Before(None)),
+        )
+        .expect("inserting a root member is an edit")
+    }
+
     fn new(
         scene: &Scene,
         node: SemanticNodeId,
@@ -490,7 +500,8 @@ impl SceneEditReceipt {
                                 Into::into,
                             )
                             .with_anchors(Some(anchors.value))],
-                        ),
+                        )
+                        .with_external_vertices(declaration.has_external_vertices()),
                     );
                 }
                 (EditValue::Group(group, grouped), EditValue::Group(_, _)) => {
@@ -1067,7 +1078,17 @@ fn anchored_connection(
     let (edge, binding) = edges.next()?;
     let start = declaration.vertex_node(edge.start)?;
     let end = declaration.vertex_node(edge.end)?;
-    if edges.next().is_some() || !family.members_iter().eq([binding.family(), start, end]) {
+    let expected = [binding.family(), start, end];
+    let member_count = if declaration.has_external_vertices() {
+        1
+    } else {
+        3
+    };
+    if edges.next().is_some()
+        || !family
+            .members_iter()
+            .eq(expected[..member_count].iter().copied())
+    {
         return None;
     }
     Some((
