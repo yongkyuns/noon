@@ -298,6 +298,10 @@ impl Canvas {
         Some(self.pointer_position(position)?.scene())
     }
 
+    pub fn view_center(&self) -> Option<Vec2> {
+        Some(self.displayed.as_ref()?.pointer.view().camera().center)
+    }
+
     pub fn project(&self, rect: egui::Rect, point: Vec2) -> Option<egui::Pos2> {
         let frame = self.displayed.as_ref()?;
         let camera = frame.pointer.view().camera();
