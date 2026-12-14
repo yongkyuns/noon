@@ -59,7 +59,13 @@ def copy_notices(destination):
     notices.mkdir()
     shutil.copytree(ROOT / "licenses/typst-assets-0.15.1", notices / "typst-assets-0.15.1")
     shutil.copy2(ROOT / "crates/noon/assets/arimo/OFL.txt", notices / "Arimo-OFL.txt")
-    shutil.copy2(APP / "assets/material-symbols-LICENSE.txt", notices)
+    for license_name in (
+        "material-symbols-LICENSE.txt",
+        "GoogleSansCode-OFL.txt",
+        "sublime-packages-LICENSE.txt",
+        "syntect-LICENSE.txt",
+    ):
+        shutil.copy2(APP / "assets" / license_name, notices)
 
 
 def web_package(artifact, stage, package):

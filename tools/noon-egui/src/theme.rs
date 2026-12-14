@@ -4,6 +4,7 @@ use eframe::egui::{
 };
 
 const SYMBOLS: &str = "Material Symbols Rounded";
+const CODE_FONT: &str = "Google Sans Code";
 pub const SELECT: char = '\u{f82f}';
 pub const RECTANGLE: char = '\u{eb54}';
 pub const CIRCLE: char = '\u{e836}';
@@ -112,6 +113,14 @@ pub fn configure(ctx: &egui::Context) {
         FontData::from_static(include_bytes!("../assets/material-symbols-rounded.ttf")).into(),
     );
     fonts.families.insert(family(), vec![SYMBOLS.to_owned()]);
+    fonts.font_data.insert(
+        CODE_FONT.to_owned(),
+        FontData::from_static(include_bytes!("../assets/GoogleSansCode-Regular.ttf")).into(),
+    );
+    let mut code_fonts = vec![CODE_FONT.to_owned()];
+    code_fonts.extend(fonts.families[&FontFamily::Monospace].iter().cloned());
+    let code_family = FontFamily::Name(CODE_FONT.into());
+    fonts.families.insert(code_family.clone(), code_fonts);
     ctx.set_fonts(fonts);
     ctx.set_visuals_of(Theme::Light, LIGHT.visuals(Visuals::light()));
     ctx.set_visuals_of(Theme::Dark, DARK.visuals(Visuals::dark()));
@@ -120,11 +129,73 @@ pub fn configure(ctx: &egui::Context) {
             style
                 .text_styles
                 .insert(egui::TextStyle::Body, FontId::proportional(13.0));
+            style.text_styles.insert(
+                egui::TextStyle::Monospace,
+                FontId::new(14.0, code_family.clone()),
+            );
             style.spacing.window_margin = egui::Margin::same(11);
             style.spacing.button_padding = egui::vec2(10.0, 6.0);
             style.spacing.item_spacing = egui::vec2(6.0, 7.0);
             style.spacing.interact_size.y = 36.0;
         });
+    }
+}
+
+pub(super) struct CodeColors {
+    pub text: Color32,
+    pub keyword: Color32,
+    pub string: Color32,
+    pub number: Color32,
+    pub call: Color32,
+    pub builtin: Color32,
+    pub declaration: Color32,
+    pub ty: Color32,
+    pub comment: Color32,
+    pub parameter: Color32,
+    pub operator: Color32,
+    pub punctuation: Color32,
+    pub format: Color32,
+    pub constant: Color32,
+    pub invalid: Color32,
+}
+
+pub(super) fn code_colors(visuals: &Visuals) -> CodeColors {
+    if visuals.dark_mode {
+        CodeColors {
+            text: DARK.ink,
+            keyword: rgb(0xe4c6ff),
+            string: rgb(0xa9e4b6),
+            number: rgb(0xffc299),
+            call: rgb(0xbbcdff),
+            builtin: rgb(0xeab7e5),
+            declaration: rgb(0xc1afff),
+            ty: rgb(0xa1deec),
+            comment: rgb(0xa3abbe),
+            parameter: rgb(0xd1c9dd),
+            operator: rgb(0xc1cfea),
+            punctuation: DARK.muted,
+            format: rgb(0xafd9d0),
+            constant: rgb(0xf5b0ce),
+            invalid: rgb(0xffb4ab),
+        }
+    } else {
+        CodeColors {
+            text: LIGHT.ink,
+            keyword: rgb(0x7026a2),
+            string: rgb(0x1c6545),
+            number: rgb(0x943b16),
+            call: rgb(0x2856a1),
+            builtin: rgb(0x843569),
+            declaration: rgb(0x51408d),
+            ty: rgb(0x0d6276),
+            comment: rgb(0x536479),
+            parameter: rgb(0x4b4258),
+            operator: rgb(0x435572),
+            punctuation: LIGHT.muted,
+            format: rgb(0x1a695b),
+            constant: rgb(0x963255),
+            invalid: rgb(0x9f2420),
+        }
     }
 }
 

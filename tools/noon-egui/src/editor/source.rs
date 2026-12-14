@@ -1,16 +1,22 @@
+mod highlight;
+
 use std::ops::Range;
 
-use eframe::egui::{self, text::LayoutJob, FontId, Rect, TextFormat, TextStyle, UiBuilder};
+use eframe::egui::{self, FontId, Rect, TextStyle, UiBuilder};
+use web_time::Duration;
 
 use super::Editor;
 use crate::{files::save_python, theme};
+use highlight::Highlight;
 
 const LINES_PER_BLOCK: usize = 64;
+const HIGHLIGHT_BUDGET: Duration = Duration::from_millis(5);
 
 pub(super) struct GeneratedPython {
     text: String,
     line_starts: Vec<usize>,
     extent: Option<(FontId, f32)>,
+    highlight: Highlight,
 }
 
 impl GeneratedPython {
@@ -22,16 +28,17 @@ impl GeneratedPython {
             text,
             line_starts,
             extent: None,
+            highlight: Highlight::python(),
         }
     }
 
-    fn lines(&self, range: Range<usize>) -> &str {
+    fn line_range(&self, range: Range<usize>) -> Range<usize> {
         let start = self.line_starts[range.start];
         let end = self
             .line_starts
             .get(range.end)
             .map_or(self.text.len(), |&offset| offset - 1);
-        &self.text[start..end]
+        start..end
     }
 
     fn width(&mut self, ui: &egui::Ui, font: &FontId) -> f32 {
@@ -77,13 +84,18 @@ impl GeneratedPython {
             let top = ui.max_rect().min + egui::vec2(0.0, first as f32 * row_height);
             let rect =
                 Rect::from_min_size(top, egui::vec2(width, (end - first) as f32 * row_height));
-            let format = TextFormat {
-                font_id: font,
-                color: egui::Color32::PLACEHOLDER,
-                line_height: Some(row_height),
-                ..Default::default()
-            };
-            let job = LayoutJob::simple_format(self.lines(first..end).to_owned(), format);
+            let range = self.line_range(first..end);
+            if !self.highlight.advance(
+                &self.text,
+                range.end,
+                ui.ctx().cumulative_frame_nr(),
+                HIGHLIGHT_BUDGET,
+            ) {
+                ui.request_repaint();
+            }
+            let job = self
+                .highlight
+                .layout(&self.text, range, font, row_height, ui.visuals());
             ui.scope_builder(UiBuilder::new().id_salt(first).max_rect(rect), |ui| {
                 ui.add(egui::Label::new(job).extend().selectable(true));
             });
@@ -172,9 +184,10 @@ mod tests {
     #[test]
     fn source_blocks_keep_indentation_blank_lines_and_unicode() {
         let source = GeneratedPython::new("class Drawing:\n    # θ\n\n    pass\n".into());
-        assert_eq!(source.lines(0..3), "class Drawing:\n    # θ\n");
-        assert_eq!(source.lines(1..4), "    # θ\n\n    pass");
-        assert_eq!(source.lines(3..5), "    pass\n");
-        assert_eq!(source.lines(4..5), "");
+        let lines = |range| &source.text[source.line_range(range)];
+        assert_eq!(lines(0..3), "class Drawing:\n    # θ\n");
+        assert_eq!(lines(1..4), "    # θ\n\n    pass");
+        assert_eq!(lines(3..5), "    pass\n");
+        assert_eq!(lines(4..5), "");
     }
 }
