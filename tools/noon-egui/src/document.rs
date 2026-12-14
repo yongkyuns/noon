@@ -19,6 +19,7 @@ use noon_core::{
 };
 
 const STROKE: Color = Color::from_hex(0xA9BAFF);
+pub const DEFAULT_INK: Color = Color::from_hex(0x7D7497);
 const FILL_OPACITY: f64 = 0.38;
 const STROKE_WIDTH: f64 = 0.05;
 
@@ -46,6 +47,10 @@ pub fn is_shape_pick_target(store: &SemanticStore, id: SemanticNodeId) -> bool {
 pub enum Shape {
     Rectangle,
     Circle,
+    Line,
+    Ellipse,
+    Triangle,
+    Diamond,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,13 +94,40 @@ impl LabelKind {
 }
 
 impl Shape {
+    pub const MORE: [(Self, &'static str); 4] = [
+        (Self::Line, "Line"),
+        (Self::Ellipse, "Ellipse"),
+        (Self::Triangle, "Triangle"),
+        (Self::Diamond, "Diamond"),
+    ];
+
     pub fn half_extents(self, start: Vec2, end: Vec2) -> Vec2 {
         let delta = (end - start) * 0.5;
         let (x, y) = (delta.x.abs(), delta.y.abs());
         match self {
-            Self::Rectangle => Vec2::new(x, y),
             Self::Circle => Vec2::new(x.min(y), x.min(y)),
+            _ => Vec2::new(x, y),
         }
+    }
+
+    pub fn polygon_vertices(self, half: Vec2) -> impl Iterator<Item = Vec2> {
+        const TRIANGLE: [Vec2; 3] = [
+            Vec2::new(0.0, 1.0),
+            Vec2::new(-1.0, -1.0),
+            Vec2::new(1.0, -1.0),
+        ];
+        const DIAMOND: [Vec2; 4] = [
+            Vec2::new(0.0, 1.0),
+            Vec2::new(-1.0, 0.0),
+            Vec2::new(0.0, -1.0),
+            Vec2::new(1.0, 0.0),
+        ];
+        let corners: &[Vec2] = match self {
+            Self::Triangle => &TRIANGLE,
+            Self::Diamond => &DIAMOND,
+            _ => &[],
+        };
+        corners.iter().map(move |corner| corner.component_mul(half))
     }
 }
 
@@ -157,6 +189,10 @@ impl EditKind {
         match self {
             Self::Create(Shape::Rectangle) => "draw rectangle",
             Self::Create(Shape::Circle) => "draw circle",
+            Self::Create(Shape::Line) => "draw line",
+            Self::Create(Shape::Ellipse) => "draw ellipse",
+            Self::Create(Shape::Triangle) => "draw triangle",
+            Self::Create(Shape::Diamond) => "draw diamond",
             Self::DrawStroke => "draw stroke",
             Self::EditPath => "edit path",
             Self::EditConnector => "edit connector",
@@ -274,7 +310,13 @@ impl Document {
         sketch: bool,
     ) -> Result<Option<Mobject>, SceneEditError> {
         let half = shape.half_extents(start, end);
-        if half.x < 0.04 || half.y < 0.04 {
+        let line = shape == Shape::Line;
+        let too_small = if line {
+            half.length() < 0.04
+        } else {
+            half.x < 0.04 || half.y < 0.04
+        };
+        if too_small {
             return Ok(None);
         }
         let center = (start + end) * 0.5;
@@ -284,26 +326,49 @@ impl Document {
                 ManimGeometryOptions::rectangle(f64::from(half.x) * 2.0, f64::from(half.y) * 2.0)?
             }
             Shape::Circle => ManimGeometryOptions::circle(half.x.into())?,
+            Shape::Line => {
+                let start = start - center;
+                let end = end - center;
+                ManimGeometryOptions::line(
+                    start.x.into(),
+                    start.y.into(),
+                    end.x.into(),
+                    end.y.into(),
+                )?
+            }
+            Shape::Ellipse => {
+                ManimGeometryOptions::ellipse(f64::from(half.x) * 2.0, f64::from(half.y) * 2.0)?
+            }
+            Shape::Triangle | Shape::Diamond => ManimGeometryOptions::polygon(
+                &shape
+                    .polygon_vertices(half)
+                    .map(|point| (point.x.into(), point.y.into()))
+                    .collect::<Vec<_>>(),
+            )?,
         };
-        options.set_fill(
-            fill.red.into(),
-            fill.green.into(),
-            fill.blue.into(),
-            FILL_OPACITY,
-        )?;
+        if !line {
+            options.set_fill(
+                fill.red.into(),
+                fill.green.into(),
+                fill.blue.into(),
+                FILL_OPACITY,
+            )?;
+        }
         options.set_stroke_width(STROKE_WIDTH)?;
-        if sketch {
+        if sketch && !line {
             options.set_sketch_stroke(STROKE, 1.2, 17)?;
         } else {
-            options.set_stroke(
-                STROKE.red.into(),
-                STROKE.green.into(),
-                STROKE.blue.into(),
-                1.0,
-            )?;
+            let ink = if line { DEFAULT_INK } else { STROKE };
+            options.set_stroke(ink.red.into(), ink.green.into(), ink.blue.into(), 1.0)?;
         }
         let object = scene.geometry(options)?;
         scene.set_translation(&object, center.x.into(), center.y.into())?;
+        if let Some((_, label)) = Shape::MORE
+            .into_iter()
+            .find(|(entry, _)| *entry == shape && !line)
+        {
+            scene.rename((&object).into(), Some(label))?;
+        }
         let receipt = scene.place_root_member((&object).into(), None)?;
         self.record_edit(EditKind::Create(shape), receipt);
         Ok(Some(object))
@@ -818,6 +883,53 @@ mod tests {
         );
         document.execution.seek_authoring_preview(2.0).unwrap();
         assert!((f64::from(position(&document).x) - end.x).abs() < 1e-6);
+    }
+
+    #[test]
+    fn palette_shapes_round_trip_through_shared_geometry_and_history() {
+        use HistoryDirection::{Redo, Undo};
+
+        let mut document = Document::new().unwrap();
+        for (shape, label) in Shape::MORE {
+            let start = Vec2::new(-2.0, -1.0);
+            let end = if shape == Shape::Line {
+                Vec2::new(2.0, -1.0)
+            } else {
+                Vec2::new(2.0, 1.0)
+            };
+            let object = document
+                .add_shape(shape, end, start, Color::TEAL, true)
+                .unwrap()
+                .unwrap();
+            let bounds = object.layout_bounds().unwrap().unwrap();
+            assert_eq!(
+                (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
+                (start.x.into(), start.y.into(), end.x.into(), end.y.into())
+            );
+            if shape != Shape::Line {
+                let scene = document.execution.scene();
+                assert_eq!(
+                    scene.authored_name((&object).into()).unwrap().as_deref(),
+                    Some(label)
+                );
+            }
+            for direction in [Undo, Redo] {
+                assert_eq!(
+                    document.step_history(direction).unwrap(),
+                    Some(EditKind::Create(shape))
+                );
+            }
+        }
+
+        let saved = document.project_bytes().unwrap();
+        let reopened = Document::open_project(&saved).unwrap();
+        assert_eq!(reopened.project_bytes().unwrap(), saved);
+        let source = reopened.execution.scene().to_authoring_python().unwrap();
+        assert!(source.contains("Line("));
+        assert!(source.contains("Circle(radius=1,"));
+        assert!(source.contains("scale=(2, 1)"));
+        assert_eq!(source.matches("Path(VectorPath()").count(), 2);
+        assert_eq!(source.matches("stroke=SketchStroke(").count(), 3);
     }
 
     #[test]

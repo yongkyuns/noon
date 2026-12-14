@@ -1,11 +1,12 @@
-use eframe::egui::{self, Align2, Pos2, Rect, Sense, StrokeKind};
+use eframe::egui::{self, Align2, Key, Modifiers, Pos2, Rect, Sense, StrokeKind};
 use noon::{
     AuthoringPreviewStatus, DeclaredAnimation, EffectiveMobjectLayout, Mobject, PlanarAnimation,
+    SceneEditError,
 };
 use noon_core::{NativePointerCancellation, RateFunction, SemanticNodeId, TrackTiming, Vec2};
 use noon_runtime::TimelineWakeState;
 
-use super::{Editor, Panel, Tool, DUPLICATE, TWO_ROW_TOOLBAR_WIDTH};
+use super::{Editor, Panel, Tool, DUPLICATE, NUDGE_DIRECTIONS, NUDGE_STEP, TWO_ROW_TOOLBAR_WIDTH};
 use crate::theme;
 
 const FIRST_ACTION: TrackTiming = TrackTiming::new(0.0, 1.0, RateFunction::Smooth);
@@ -18,9 +19,31 @@ pub(super) struct Motion {
     inspected_track: Option<SemanticNodeId>,
 }
 
-pub(super) enum Endpoint {
-    New,
-    Existing(DeclaredAnimation),
+pub(super) struct Endpoint {
+    track: Option<DeclaredAnimation>,
+    steps: Vec2,
+}
+
+impl Endpoint {
+    fn timing_and_destination(
+        &self,
+        from: (f64, f64),
+    ) -> Result<(TrackTiming, (f64, f64)), SceneEditError> {
+        let (timing, end) = self
+            .track
+            .as_ref()
+            .map(DeclaredAnimation::planar_track)
+            .transpose()?
+            .unwrap_or((FIRST_ACTION, None));
+        let (x, y) = end.map_or(from, |end| (end.x, end.y));
+        Ok((
+            timing,
+            (
+                x + f64::from(self.steps.x) * NUDGE_STEP,
+                y + f64::from(self.steps.y) * NUDGE_STEP,
+            ),
+        ))
+    }
 }
 
 impl Editor {
@@ -97,48 +120,73 @@ impl Editor {
         }
     }
 
-    fn start_endpoint(&mut self, ctx: &egui::Context, endpoint: Endpoint) {
+    fn start_endpoint(&mut self, ctx: &egui::Context, track: Option<DeclaredAnimation>) {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         self.tool = Tool::Select;
         self.status.clear();
-        self.motion.endpoint = Some(endpoint);
+        self.motion.endpoint = Some(Endpoint {
+            track,
+            steps: Vec2::ZERO,
+        });
+        ctx.memory_mut(|memory| memory.request_focus(Self::canvas_id()));
         ctx.request_repaint();
     }
 
     pub(super) fn place_endpoint(&mut self, pointer: Pos2) {
-        let Some((point, object)) = self.canvas.point(pointer).zip(self.selected.as_ref()) else {
+        if let Some(point) = self.canvas.point(pointer) {
+            self.commit_endpoint(Some(point));
+        }
+    }
+
+    pub(super) fn endpoint_shortcuts(&mut self, ctx: &egui::Context) {
+        let Some(endpoint) = self.motion.endpoint.as_mut() else {
             return;
         };
-        let Some(endpoint) = self.motion.endpoint.take() else {
+        if self.gesture.is_some()
+            || !ctx.memory(|memory| memory.focused().is_none_or(|id| id == Self::canvas_id()))
+        {
             return;
-        };
-        let scene = self.document.execution.scene();
-        let placement = (|| {
-            let start = scene.authored(object)?.transform.translation;
-            let center = scene.effective_layout(object)?.center;
-            let from = (start.x, start.y);
-            let to = (
-                start.x + f64::from(point.x) - center.0,
-                start.y + f64::from(point.y) - center.1,
-            );
-            Ok::<_, noon::AuthoringError>((from, to))
-        })();
-        let (from, to) = match placement {
-            Ok(positions) => positions,
-            Err(error) => {
-                self.status = error.to_string();
-                return;
+        }
+        let apply = ctx.input_mut(|input| {
+            for (key, direction) in NUDGE_DIRECTIONS {
+                endpoint.steps +=
+                    direction * input.count_and_consume_key(Modifiers::NONE, key) as f32;
             }
+            input.consume_key(Modifiers::NONE, Key::Enter) && endpoint.steps != Vec2::ZERO
+        });
+        if apply {
+            self.commit_endpoint(None);
+            ctx.request_repaint();
+        }
+    }
+
+    fn commit_endpoint(&mut self, point: Option<Vec2>) {
+        let Some((object, endpoint)) = self.selected.as_ref().zip(self.motion.endpoint.take())
+        else {
+            return;
         };
-        let result = match endpoint {
-            Endpoint::New => self
-                .document
-                .add_animation(object, PlanarAnimation::Move { from, to }, FIRST_ACTION)
-                .map(|()| true),
-            Endpoint::Existing(track) => track
-                .planar_track()
-                .and_then(|(timing, _)| self.document.edit_animation(&track, timing, Some(to))),
-        };
+        let result = (|| {
+            let scene = self.document.execution.scene();
+            let start = scene.authored(object)?.transform.translation;
+            let from = (start.x, start.y);
+            let (timing, keyboard_target) = endpoint.timing_and_destination(from)?;
+            let to = if let Some(point) = point {
+                let center = scene.effective_layout(object)?.center;
+                (
+                    from.0 + f64::from(point.x) - center.0,
+                    from.1 + f64::from(point.y) - center.1,
+                )
+            } else {
+                keyboard_target
+            };
+            if let Some(track) = endpoint.track {
+                self.document.edit_animation(&track, timing, Some(to))
+            } else {
+                self.document
+                    .add_animation(object, PlanarAnimation::Move { from, to }, timing)
+                    .map(|()| true)
+            }
+        })();
         self.animation_result(result);
     }
 
@@ -160,18 +208,30 @@ impl Editor {
         rect: Rect,
         layout: EffectiveMobjectLayout,
     ) {
-        if self.motion.endpoint.is_none() {
+        let Some(endpoint) = self.motion.endpoint.as_ref() else {
             return;
-        }
+        };
         let center = Vec2::new(layout.center.0 as f32, layout.center.1 as f32);
         let Some(start) = self.canvas.project(rect, center) else {
             return;
         };
-        let Some(target) = ui
-            .ctx()
-            .pointer_hover_pos()
-            .filter(|position| rect.contains(*position))
-        else {
+        let target = if endpoint.steps == Vec2::ZERO {
+            ui.ctx()
+                .pointer_hover_pos()
+                .filter(|position| rect.contains(*position))
+        } else {
+            self.selected.as_ref().and_then(|object| {
+                let authored = self.document.execution.scene().authored(object).ok()?;
+                let from = (
+                    authored.transform.translation.x,
+                    authored.transform.translation.y,
+                );
+                let (_, (x, y)) = endpoint.timing_and_destination(from).ok()?;
+                let offset = Vec2::new((x - from.0) as f32, (y - from.1) as f32);
+                self.canvas.project(rect, center + offset)
+            })
+        };
+        let Some(target) = target else {
             return;
         };
         let bounds = Vec2::new(layout.width as f32, layout.height as f32) * 0.5;
@@ -225,7 +285,7 @@ impl Editor {
                                 if close.clicked() {
                                     self.cancel_gesture(NativePointerCancellation::Cancelled);
                                 }
-                                ui.label("Place Move destination");
+                                ui.label("Click to place, or use arrow keys and Enter");
                             });
                         } else if let Some(object) = self.selected.clone() {
                             ui.horizontal(|ui| self.selected_motion_controls(ui, &object));
@@ -276,7 +336,7 @@ impl Editor {
             }
             if ui.add_sized(size, menu_item("Move")).clicked() {
                 ui.close();
-                self.start_endpoint(ui.ctx(), Endpoint::New);
+                self.start_endpoint(ui.ctx(), None);
             }
         });
         theme::describe(menu, "Animate", None);
@@ -492,7 +552,7 @@ impl Editor {
         }
         ui.horizontal(|ui| {
             if has_endpoint && ui.button("Change destination").clicked() {
-                self.start_endpoint(ui.ctx(), Endpoint::Existing(track.clone()));
+                self.start_endpoint(ui.ctx(), Some(track.clone()));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let remove = ui.add(theme::icon(theme::DELETE));

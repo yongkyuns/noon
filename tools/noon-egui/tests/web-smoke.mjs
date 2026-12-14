@@ -157,9 +157,9 @@ async function touchSmoke() {
 async function panelSmoke() {
   const clip = { x: 300, y: 240, width: 360, height: 220 };
   const panel = { x: 860, y: 70, width: 225, height: 185 };
-  const menu = { x: 620, y: 75, width: 110, height: 160 };
+  const menu = { x: 645, y: 75, width: 110, height: 160 };
   const page = await openSketch({ width: 1100, height: 720 });
-  const view = { x: 656, y: 44 };
+  const view = { x: 681, y: 44 };
   const original = (image) => pixel(image, 118, 75);
   const destination = (image) => pixel(image, 292, 92);
   const toggleView = async (closed, label, y) => {
@@ -245,14 +245,14 @@ async function accessibilitySmoke() {
   try {
     await control("Rectangle").waitFor({ state: "attached" });
     const { nodes } = await input.send("Accessibility.getFullAXTree");
-    for (const name of ["Select", "Rectangle", "Circle", "Freehand", "Text", "Pan view", "View", "Drawing files", "Preview drawing", "Fit frame"]) {
+    for (const name of ["Select", "Rectangle", "Circle", "More shapes", "Freehand", "Text", "Pan view", "View", "Drawing files", "Preview drawing", "Fit frame"]) {
       assert.ok(nodes.some((node) => !node.ignored && node.role?.value === "button" && node.name?.value === name),
         `${name} is missing from Chromium's accessibility tree`);
     }
     assert.equal(await control("Rectangle").getAttribute("aria-keyshortcuts"), "R");
     assert.equal(await control("Rectangle").getAttribute("aria-pressed"), "true");
     await page.locator("#sketch").focus();
-    for (const name of ["Select", "Rectangle", "Circle", "Freehand", "Text", "Pan view"]) {
+    for (const name of ["Select", "Rectangle", "Circle", "More shapes", "Freehand", "Text", "Pan view"]) {
       await page.keyboard.press("Tab");
       assert.equal(await page.locator(":focus").textContent(), name, "Tab did not follow the canvas controls");
     }
@@ -1195,6 +1195,197 @@ async function equationSmoke() {
   }
 }
 
+async function keyboardPlacementSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const canvas = page.locator("#sketch");
+  const control = (name) => canvas.getByText(name, { exact: true });
+  const place = async (key, name) => {
+    await page.keyboard.press(key);
+    await control(name).and(page.locator('[aria-pressed="true"]')).waitFor({ state: "attached" });
+    await page.keyboard.press("Enter");
+  };
+  const center = { x: 550, y: 360, width: 1, height: 1 };
+  const command = process.platform === "darwin" ? "Meta" : "Control";
+  try {
+    const blank = await capture(page, center);
+    await control("Circle").focus();
+    await page.keyboard.press("Enter");
+    await control("Circle").and(page.locator('[aria-pressed="true"]')).waitFor({ state: "attached" });
+    assert.equal(await control("Undo draw circle").count(), 0,
+      "Enter on the toolbar placed a circle instead of selecting the tool");
+
+    for (const name of ["Rectangle", "Select"]) {
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(await page.locator(":focus").textContent(), name);
+    }
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.locator(":focus").getAttribute("id"), "sketch");
+    await place("r", "Rectangle");
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    await expectFrame(page, center, frame => !frame.data.equals(blank.data),
+      "keyboard placement did not paint a rectangle at the center of the view");
+    await page.keyboard.press("ArrowRight");
+    await control("Undo move object").waitFor({ state: "attached" });
+    await place("c", "Circle");
+    await control("Undo draw circle").waitFor({ state: "attached" });
+
+    const field = control("Edit Label text");
+    await place("t", "Text");
+    await field.waitFor({ state: "attached" });
+    await page.keyboard.press("Escape");
+    await field.waitFor({ state: "detached" });
+    await page.keyboard.press("Enter");
+    await page.locator("input:focus, textarea:focus").waitFor({ state: "attached" });
+    await page.keyboard.type("center");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("label");
+    await page.waitForFunction(() => [...document.querySelectorAll("#sketch button")].some(
+      button => button.textContent === "Edit Label text"
+        && button.getAttribute("aria-description") === "center\nlabel"));
+    await page.keyboard.press(`${command}+Enter`);
+    await control("Undo add label").waitFor({ state: "attached" });
+
+    await canvas.focus();
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 5000 }),
+      page.keyboard.press(`${command}+s`),
+    ]);
+    const project = JSON.parse(await readFile(await file.path(), "utf8"));
+    assert.deepEqual(project.objects.map(object => object.content.shape), ["rectangle", "circle", "text"]);
+    assert.ok(Math.abs(project.objects[0].transform.translation.x - 0.1) < 1e-6);
+    for (const object of project.objects.slice(1)) {
+      assert.deepEqual(object.transform.translation, { x: 0, y: 0, z: 0 });
+    }
+    assert.equal(project.objects[2].content.source, "center\nlabel");
+  } finally {
+    await page.close();
+  }
+}
+
+async function keyboardMoveSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const canvas = page.locator("#sketch");
+  const control = (name) => canvas.getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).and(page.locator(":enabled")).focus();
+    await page.keyboard.press("Enter");
+  };
+  const draft = control("Cancel Move destination");
+  const focusDraft = async () => {
+    await draft.waitFor({ state: "attached" });
+    await canvas.and(page.locator(":focus")).waitFor({ state: "attached" });
+  };
+  const start = async () => {
+    await activate("Animate");
+    await activate("Move");
+    await focusDraft();
+  };
+  const download = async () => {
+    const command = process.platform === "darwin" ? "Meta" : "Control";
+    await canvas.focus();
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 5000 }),
+      page.keyboard.press(`${command}+s`),
+    ]);
+    return JSON.parse(await readFile(await file.path(), "utf8"));
+  };
+  const clip = { x: 636, y: 360, width: 1, height: 1 };
+  try {
+    await canvas.focus();
+    await page.keyboard.press("r");
+    await page.keyboard.press("Enter");
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    const original = await download();
+    const before = await capture(page, clip);
+    await start();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Escape");
+    await draft.waitFor({ state: "detached" });
+    assert.deepEqual(await download(), original);
+
+    await start();
+    for (let n = 0; n < 6; n++) await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await control("Undo add animation").waitFor({ state: "attached" });
+    assert.equal(await control("Edit Move duration (s)").count(), 0);
+    await activate("Preview drawing");
+    await activate("Play preview");
+    const slider = canvas.locator('[role="slider"][aria-label="Preview"]');
+    await slider.and(page.locator('[aria-valuenow="1"]')).waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => !frame.data.equals(before.data),
+      "the key-authored Move did not reach its destination");
+    await activate("Preview start");
+    await expectFrame(page, clip, frame => frame.data.equals(before.data),
+      "rewinding did not restore the key-authored Move");
+    await activate("Return to layout");
+    await slider.waitFor({ state: "detached" });
+    const moved = await download();
+    assert.deepEqual(moved.objects, original.objects);
+    assert.equal(moved.tracks.length, 1);
+    assert.ok(Math.abs(moved.tracks[0].action.to[0] - 0.6) < 1e-6);
+
+    await activate("Timeline");
+    await activate("Change destination");
+    await focusDraft();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await control("Undo edit animation").waitFor({ state: "attached" });
+    const revised = await download();
+    const expected = structuredClone(moved);
+    expected.tracks[0].action.to[1] = 0.2;
+    assert.deepEqual(revised, expected, "editing with the arrow keys changed a different authored value");
+  } finally {
+    await page.close();
+  }
+}
+
+async function shapePaletteSmoke() {
+  const page = await openSketch({ width: 320, height: 750 }, { colorScheme: "dark" });
+  const canvas = page.locator("#sketch");
+  const control = name => canvas.getByText(name, { exact: true });
+  const activate = async name => {
+    await control(name).and(page.locator(":enabled")).focus();
+    await page.keyboard.press("Enter");
+  };
+  try {
+    const shapes = ["Line", "Ellipse", "Triangle", "Diamond"];
+    for (const shape of shapes.slice(1)) {
+      await activate("More shapes");
+      assert.equal(await control("Line").getAttribute("aria-keyshortcuts"), "L");
+      for (const entry of shapes) {
+        await page.keyboard.press("Tab");
+        assert.equal(await page.locator(":focus").textContent(), entry);
+        if (entry === shape) break;
+      }
+      await page.keyboard.press("Enter");
+      await control(shape).waitFor({ state: "detached" });
+      await canvas.and(page.locator(":focus")).waitFor({ state: "attached" });
+      await page.keyboard.press("Enter");
+      await control(`Undo draw ${shape.toLowerCase()}`).waitFor({ state: "attached" });
+    }
+    await page.keyboard.press("l");
+    await page.keyboard.press("Enter");
+    await control("Undo draw line").waitFor({ state: "attached" });
+
+    const command = process.platform === "darwin" ? "Meta" : "Control";
+    await canvas.focus();
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 5000 }),
+      page.keyboard.press(`${command}+s`),
+    ]);
+    const { objects } = JSON.parse(await readFile(await file.path(), "utf8"));
+    assert.deepEqual(objects.map(({ content }) => content.shape), ["circle", "path", "path", "line"]);
+    assert.deepEqual(objects.slice(0, 3).map(({ name }) => name), ["Ellipse", "Triangle", "Diamond"]);
+    assert.equal(objects[0].transform.scale.x, 1);
+    assert.ok(Math.abs(objects[0].transform.scale.y - 0.6) < 1e-6);
+    assert.deepEqual(objects[3].content.start, { x: -1, y: 0 });
+    assert.deepEqual(objects[3].content.end, { x: 1, y: 0 });
+  } finally {
+    await page.close();
+  }
+}
+
 async function signalHandoffSmoke() {
   const page = await openSketch({ width: 1100, height: 720 });
   const clip = { x: 125, y: 245, width: 850, height: 315 };
@@ -1341,13 +1532,7 @@ async function slopeLessonSmoke() {
     await page.keyboard.press("Enter");
     await control("Undo edit animation").waitFor({ state: "attached" });
 
-    await activate("View");
-    await activate("Timeline");
-    await activate("View");
-    await activate("Scene");
-    await page.mouse.move(125, 210);
-    await page.mouse.wheel(0, 1600);
-    await activate("Slope calculation");
+    await page.mouse.click(725, 431);
     await activate("Edit equation");
     await activate("Edit Equation (Typst)");
     await page.locator("input:focus").waitFor({ state: "attached" });
@@ -1472,6 +1657,9 @@ try {
   await duplicateSmoke();
   await groupingSmoke();
   if (!useWebKit) await labelsSmoke();
+  await keyboardPlacementSmoke();
+  await keyboardMoveSmoke();
+  await shapePaletteSmoke();
   await signalHandoffSmoke();
   if (equations) {
     await equationSmoke();
