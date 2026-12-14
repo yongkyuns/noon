@@ -5,7 +5,10 @@ use eframe::egui::{
     accesskit::{Action, ActionData, ActionRequest, NodeId, Role, Toggled, TreeId, TreeUpdate},
 };
 use wasm_bindgen::prelude::*;
-use web_sys::{Document, Event, HtmlButtonElement, HtmlCanvasElement, HtmlElement, KeyboardEvent};
+use web_sys::{
+    Document, Event, HtmlButtonElement, HtmlCanvasElement, HtmlElement, HtmlInputElement,
+    KeyboardEvent,
+};
 
 use crate::editor::{file_shortcut, Editor};
 
@@ -92,12 +95,9 @@ fn set_attribute(
     }
 }
 
-fn controls(update: &TreeUpdate) -> Vec<Control> {
-    let Some(tree) = &update.tree else {
-        return vec![];
-    };
+fn controls(update: &TreeUpdate, root: NodeId) -> Vec<Control> {
     let nodes: HashMap<_, _> = update.nodes.iter().map(|(id, node)| (*id, node)).collect();
-    let mut pending = vec![tree.root];
+    let mut pending = vec![root];
     let mut result = vec![];
     while let Some(id) = pending.pop() {
         let Some(node) = nodes.get(&id).filter(|node| !node.is_hidden()) else {
@@ -226,6 +226,9 @@ fn focus_controls(region: &HtmlElement, from: Option<&HtmlButtonElement>, key: &
         } else {
             element.next_element_sibling()
         };
+    }
+    if from.is_some() && region.has_attribute("aria-modal") {
+        focus_controls(region, None, key);
     }
 }
 
@@ -414,7 +417,28 @@ impl CanvasAccessibility {
     pub(crate) fn update(&mut self, update: &TreeUpdate) -> Result<(), JsValue> {
         // egui supplies a complete snapshot on each pass. Stay out of the DOM
         // when pointer movement leaves the named controls unchanged.
-        let next = controls(update);
+        let Some(tree) = &update.tree else {
+            return Ok(());
+        };
+        let modal = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == Role::Dialog && node.is_modal() && !node.is_hidden());
+        let label = modal
+            .and_then(|(_, node)| node.label())
+            .unwrap_or("Noon Sketch controls");
+        let changed_region = self.region.get_attribute("aria-label").as_deref() != Some(label);
+        if changed_region {
+            self.region.set_attribute("aria-label", label)?;
+            if modal.is_some() {
+                self.region.set_attribute("role", "dialog")?;
+                self.region.set_attribute("aria-modal", "true")?;
+            } else {
+                self.region.set_attribute("role", "group")?;
+                self.region.remove_attribute("aria-modal")?;
+            }
+        }
+        let next = controls(update, modal.map_or(tree.root, |(id, _)| *id));
         if self.rendered.iter().map(|(control, _)| control).eq(&next) {
             return Ok(());
         }
@@ -458,30 +482,55 @@ impl CanvasAccessibility {
                 self.focus_after_output(self.canvas.clone().unchecked_into(), None);
             }
         }
+        if changed_region && modal.is_some() {
+            if let Some((_, button)) = self.rendered.iter().find(|(control, _)| !control.disabled) {
+                self.focus_after_output(button.clone().unchecked_into(), self.active_button());
+            }
+        }
         Ok(())
     }
 
-    pub(crate) fn apply_focus_request(&self, ctx: &egui::Context) {
+    fn enabled_control(&self, id: NodeId) -> Option<&(Control, HtmlButtonElement)> {
+        self.rendered
+            .iter()
+            .find(|(control, _)| control.id == id && !control.disabled)
+    }
+
+    pub(crate) fn follow_focus_from_text_agent(&self, id: NodeId) {
+        // eframe inserts its text agent directly after the canvas.
+        let text_agent_focused = self.canvas.next_element_sibling().is_some_and(|element| {
+            element.is_instance_of::<HtmlInputElement>()
+                && self.document.active_element().as_ref() == Some(&element)
+        });
+        if !text_agent_focused {
+            return;
+        }
+        let Some((control, button)) = self.enabled_control(id) else {
+            return;
+        };
+        if !text_input(control.role) {
+            self.focus_after_output(button.clone().unchecked_into(), None);
+        }
+    }
+
+    pub(crate) fn apply_focus_request(&self, ctx: &egui::Context) -> bool {
         let Some(id) = ctx.data_mut(|data| {
             data.remove_temp::<Option<egui::Id>>(focus_request_id())
                 .flatten()
         }) else {
-            return;
+            return false;
         };
         let from = self.active_button();
         let target = if id == Editor::canvas_id() {
             self.canvas.clone().unchecked_into()
         } else {
-            let Some((_, button)) = self
-                .rendered
-                .iter()
-                .find(|(control, _)| control.id == id.accesskit_id() && !control.disabled)
-            else {
-                return;
+            let Some((_, button)) = self.enabled_control(id.accesskit_id()) else {
+                return false;
             };
             button.clone().unchecked_into()
         };
         self.focus_after_output(target, from);
+        true
     }
 
     fn focus_after_output(&self, target: HtmlElement, from: Option<HtmlButtonElement>) {

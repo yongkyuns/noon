@@ -49,12 +49,19 @@ mod web {
             ctx: &eframe::egui::Context,
             output: &mut eframe::egui::FullOutput,
         ) {
-            if let Some(update) = &output.platform_output.accesskit_update {
+            let update = output.platform_output.accesskit_update.as_ref();
+            if let Some(update) = update {
                 if let Err(error) = self.accessibility.update(update) {
                     web_sys::console::error_1(&error);
                 }
             }
-            self.accessibility.apply_focus_request(ctx);
+            if self.accessibility.apply_focus_request(ctx) || output.platform_output.ime.is_some() {
+                return;
+            }
+            if let Some(update) = update {
+                self.accessibility
+                    .follow_focus_from_text_agent(update.focus);
+            }
         }
 
         fn ui(&mut self, ui: &mut eframe::egui::Ui, frame: &mut eframe::Frame) {

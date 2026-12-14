@@ -51,6 +51,14 @@ pub(super) enum Panel {
     Timeline,
 }
 
+#[derive(Default)]
+pub(super) enum CompactPanel {
+    #[default]
+    FollowDesktop,
+    Closed,
+    Open(Panel),
+}
+
 impl Panel {
     pub(super) const ALL: [Self; 4] = [Self::Scene, Self::Properties, Self::Source, Self::Timeline];
 
@@ -192,20 +200,28 @@ impl Editor {
 
     pub(super) fn panel_open(&self, panel: Panel, ctx: &egui::Context) -> bool {
         if Panel::compact(ctx.content_rect()) {
-            self.open_panels.last() == Some(&panel)
+            match self.compact_panel {
+                CompactPanel::FollowDesktop => self.desktop_panels.last() == Some(&panel),
+                CompactPanel::Closed => false,
+                CompactPanel::Open(showing) => showing == panel,
+            }
         } else {
-            self.open_panels.contains(&panel)
+            self.desktop_panels.contains(&panel)
         }
     }
 
     pub(super) fn set_panel_open(&mut self, panel: Panel, open: bool, ctx: &egui::Context) {
         if Panel::compact(ctx.content_rect()) {
-            self.open_panels.clear();
+            self.compact_panel = if open {
+                CompactPanel::Open(panel)
+            } else {
+                CompactPanel::Closed
+            };
         } else {
-            self.open_panels.retain(|shown| *shown != panel);
-        }
-        if open {
-            self.open_panels.push(panel);
+            self.desktop_panels.retain(|shown| *shown != panel);
+            if open {
+                self.desktop_panels.push(panel);
+            }
         }
         if !self.panel_open(Panel::Scene, ctx) {
             self.rename = None;
@@ -217,6 +233,7 @@ impl Editor {
             self.rename = None;
             self.scene_rows.jump = None;
         }
+        let compact = Panel::compact(ctx.content_rect());
         for panel in Panel::ALL {
             if !self.panel_open(panel, ctx) || !self.panel_available(panel, ctx) {
                 continue;
@@ -236,6 +253,8 @@ impl Editor {
             };
             let mut open = true;
             egui::Window::new(title)
+                // Each layout keeps its own window size when the viewport constrains the panel.
+                .id(egui::Id::unique(("sketch-panel", title, compact)))
                 .open(&mut open)
                 .constrain_to(slot)
                 .anchor(anchor, Vec2::ZERO)
