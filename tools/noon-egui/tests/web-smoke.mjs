@@ -742,7 +742,7 @@ async function labelsSmoke() {
   const agent = page.locator("input:focus, textarea:focus");
   const fieldValue = async (text) => {
     await page.waitForFunction((value) => Array.from(document.querySelectorAll("#sketch button")).some(
-      button => button.textContent === "Edit Label text" && button.getAttribute("aria-description") === value), text);
+      button => button.textContent === "Edit Label text" && (button.getAttribute("aria-description") ?? "") === value), text);
   };
   const command = process.platform === "darwin" ? "Meta" : "Control";
   try {
@@ -782,6 +782,8 @@ async function labelsSmoke() {
     await agent.waitFor({ state: "attached" });
     assert.equal(await field.getAttribute("aria-description"), "Café\nStep two");
     await page.keyboard.press(command + "+a");
+    await page.keyboard.press("Backspace");
+    await fieldValue("");
     await page.keyboard.insertText("Measure");
     await fieldValue("Measure");
     await page.keyboard.press(command + "+Enter");
@@ -830,6 +832,92 @@ async function labelsSmoke() {
   }
 }
 
+async function freehandSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const clip = { x: 350, y: 252, width: 214, height: 110 };
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).focus();
+    await page.keyboard.press("Enter");
+  };
+  const beginStroke = async () => {
+    await page.mouse.move(380, 340);
+    await page.mouse.down();
+    await page.mouse.move(456, 278, { steps: 5 });
+  };
+  try {
+    const blank = await capture(page, clip);
+    await page.locator("#sketch").focus();
+    await page.keyboard.press("p");
+    await beginStroke();
+    await expectFrame(page, clip, frame => !frame.data.equals(blank.data), "the freehand preview did not paint");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expectFrame(page, clip, frame => frame.data.equals(blank.data), "the cancelled stroke stayed visible");
+    assert.equal(await control("Undo draw stroke").count(), 0);
+
+    await beginStroke();
+    await page.mouse.move(532, 330, { steps: 5 });
+    await page.mouse.up();
+    await control("Undo draw stroke").waitFor({ state: "attached" });
+    await activate("Drawing files");
+    const saved = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const project = await readFile(await (await saved).path());
+    const [object] = JSON.parse(project).objects;
+    assert.equal(object.content.shape, "path");
+    assert.equal(object.style.fill, null);
+    assert.equal(object.style.fill_opacity, 0);
+    assert.match(JSON.stringify(object.content.path), /cubic_to/i);
+
+    await activate("Drawing files");
+    const chooser = page.waitForEvent("filechooser", { timeout: 5000 });
+    await activate("Open drawing…");
+    await (await chooser).setFiles({ name: "ink.noon", mimeType: "application/json", buffer: project });
+    await activate("Discard changes and open");
+    await control("Undo draw stroke").waitFor({ state: "detached" });
+    await page.mouse.click(456, 278);
+    await control("Animate").waitFor({ state: "attached" });
+
+    await activate("Edit path points");
+    await control("Finish editing path").waitFor({ state: "attached" });
+    const dragStart = async () => {
+      await page.mouse.move(380, 340);
+      await page.mouse.down();
+      await page.mouse.move(397, 315, { steps: 5 });
+      await page.screenshot();
+    };
+    await dragStart();
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    assert.equal(await control("Undo edit path").count(), 0);
+
+    await dragStart();
+    await page.mouse.up();
+    await control("Undo edit path").waitFor({ state: "attached" });
+    await activate("Finish editing path");
+    await activate("Drawing files");
+    const edited = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const [revised] = JSON.parse(await readFile(await (await edited).path())).objects;
+    assert.notDeepEqual(revised.content.path.commands[0], object.content.path.commands[0]);
+    assert.deepEqual(revised.content.path.commands.slice(1), object.content.path.commands.slice(1));
+    assert.deepEqual(revised.transform, object.transform);
+    assert.deepEqual(revised.style, object.style);
+    await activate("Undo edit path");
+    await control("Redo edit path").focus();
+    await page.keyboard.press("ArrowRight");
+    await control("Undo move object").waitFor({ state: "attached" });
+    await activate("View");
+    await activate("Source");
+    const python = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download .py");
+    assert.match(await readFile(await (await python).path(), "utf8"), /fill=None, fill_opacity=0,/);
+  } finally {
+    await page.close();
+  }
+}
+
 try {
   browser = await chromium.launch({
     args: [...browserArgs("webgpu"), "--force-device-scale-factor=2"],
@@ -843,6 +931,7 @@ try {
   await duplicateSmoke();
   await groupingSmoke();
   await labelsSmoke();
+  await freehandSmoke();
   assert.deepEqual(browserErrors, []);
   console.log("Noon Sketch WebGPU navigation, accessibility, history, project recovery, and animation checks passed.");
 } finally {

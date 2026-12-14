@@ -2737,6 +2737,7 @@ dependencies = [
  "js-sys",
  "noon",
  "noon-core",
+ "noon-geometry",
  "noon-render-wgpu",
  "noon-runtime",
  "rfd",

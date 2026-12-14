@@ -1,11 +1,10 @@
 use eframe::egui;
 use noon::Mobject;
-use noon_core::{Color, NativePointerCancellation, SemanticAuthoredText, Vec2};
+use noon_core::{NativePointerCancellation, SemanticAuthoredText, Vec2};
 
-use super::{Editor, Tool, TWO_ROW_TOOLBAR_WIDTH};
+use super::{Editor, Tool, DEFAULT_INK, TWO_ROW_TOOLBAR_WIDTH};
 use crate::theme;
 
-const LABEL_INK: Color = Color::from_hex(0x7D7497);
 pub(crate) const EDIT_LABEL: &str = "Edit label";
 const APPLY: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Enter);
@@ -100,7 +99,7 @@ impl Editor {
         } else {
             match self
                 .document
-                .add_label(&draft.text, draft.anchor, LABEL_INK)
+                .add_label(&draft.text, draft.anchor, DEFAULT_INK)
             {
                 Ok(object) => {
                     self.select(Some(object));
