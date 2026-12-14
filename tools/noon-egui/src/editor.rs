@@ -1,6 +1,7 @@
 use eframe::egui::{
     self, Align2, Button, Color32, Key, PointerButton, Pos2, Rect, Stroke, StrokeKind,
 };
+use eframe::emath::GuiRounding;
 use noon::{EffectiveMobjectLayout, Mobject};
 use noon_core::{
     Color, NativePointerCancellation, SemanticPaint, StoredGeometry, Vec2, DEFAULT_FRAME_HEIGHT,
@@ -133,6 +134,16 @@ pub(crate) struct Editor {
 }
 
 impl Editor {
+    fn canvas_id() -> egui::Id {
+        egui::Id::unique("Sketch canvas input")
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn canvas_has_pointer_capture(ctx: &egui::Context) -> bool {
+        ctx.read_response(Self::canvas_id())
+            .is_some_and(|response| response.is_pointer_button_down_on())
+    }
+
     pub(crate) fn new(
         cc: &eframe::CreationContext<'_>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
@@ -578,7 +589,8 @@ impl Editor {
 
     fn floating_controls(&mut self, ctx: &egui::Context) {
         let width = ctx.content_rect().width();
-        let separate_workspace = width < TWO_ROW_TOOLBAR_WIDTH;
+        let preview = self.preview_open();
+        let separate_workspace = !preview && width < TWO_ROW_TOOLBAR_WIDTH;
         egui::Area::new(egui::Id::unique("tools"))
             .anchor(Align2::CENTER_TOP, egui::vec2(0.0, 14.0))
             .order(egui::Order::Foreground)
@@ -591,28 +603,26 @@ impl Editor {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                             }
                             for (tool, label, key, glyph) in Tool::BUTTONS {
+                                if preview && tool != Tool::Hand {
+                                    continue;
+                                }
                                 let selected = self.tool == tool;
                                 let button = theme::icon(glyph)
                                     .selected(selected)
                                     .frame_when_inactive(selected);
                                 let control = theme::describe_shortcut(
-                                    ui.add_enabled(
-                                        !self.preview_open() || tool == Tool::Hand,
-                                        button,
-                                    ),
+                                    ui.add(button),
                                     label,
                                     Some(selected),
                                     egui::KeyboardShortcut::new(egui::Modifiers::NONE, key),
                                 );
-                                if control.enabled() {
-                                    ui.painter().text(
-                                        control.rect.right_bottom() - egui::vec2(5.0, 3.0),
-                                        Align2::RIGHT_BOTTOM,
-                                        key.name(),
-                                        egui::FontId::monospace(10.5),
-                                        ui.visuals().weak_text_color(),
-                                    );
-                                }
+                                ui.painter().text(
+                                    control.rect.right_bottom() - egui::vec2(5.0, 3.0),
+                                    Align2::RIGHT_BOTTOM,
+                                    key.name(),
+                                    egui::FontId::monospace(10.5),
+                                    ui.visuals().weak_text_color(),
+                                );
                                 if control.clicked() {
                                     self.change_tool(tool);
                                 }
@@ -697,8 +707,10 @@ impl Editor {
             });
         theme::describe(view, "View", None);
         self.file_menu(ui);
-        let can_preview = !self.preview_open()
-            && self.gesture.is_none()
+        if self.preview_open() {
+            return;
+        }
+        let can_preview = self.gesture.is_none()
             && self.label.is_none()
             && self.rename.is_none()
             && self.group_draft.is_none()
@@ -1256,8 +1268,13 @@ impl Editor {
         if rect.width().min(rect.height()) < 4.0 {
             return;
         }
+        ui.advance_cursor_after_rect(rect);
         let response = ui
-            .allocate_rect(rect, egui::Sense::click_and_drag())
+            .interact(
+                rect.round_ui(),
+                Self::canvas_id(),
+                egui::Sense::click_and_drag(),
+            )
             .on_hover_cursor(if matches!(self.gesture, Some(Gesture::Pan { .. })) {
                 egui::CursorIcon::Grabbing
             } else if self.motion.endpoint.is_some() {

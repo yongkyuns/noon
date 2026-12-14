@@ -32,7 +32,9 @@ impl Editor {
         self.cancel_gesture(NativePointerCancellation::Cancelled);
         match self.document.execution.begin_drawing_preview() {
             Ok(Some(_)) => self.seek_preview(ctx, 0.0),
-            Ok(None) => self.status = "Add a Reveal or Move to preview this drawing.".to_owned(),
+            Ok(None) => {
+                self.status = "Select an object and add a Reveal or Move from Animate.".to_owned()
+            }
             Err(error) => self.status = error.to_string(),
         }
     }
@@ -263,7 +265,8 @@ impl Editor {
         .ui(ui, |ui| {
             ui.set_min_width(112.0);
             let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-            if ui.add_sized(size, egui::Button::new("Reveal")).clicked() {
+            let menu_item = |label| egui::Button::new((label, egui::Atom::grow()));
+            if ui.add_sized(size, menu_item("Reveal")).clicked() {
                 ui.close();
                 let result = self
                     .document
@@ -271,7 +274,7 @@ impl Editor {
                     .map(|()| true);
                 self.animation_result(result);
             }
-            if ui.add_sized(size, egui::Button::new("Move")).clicked() {
+            if ui.add_sized(size, menu_item("Move")).clicked() {
                 ui.close();
                 self.start_endpoint(ui.ctx(), Endpoint::New);
             }
@@ -350,10 +353,13 @@ impl Editor {
     fn preview_scrubber(&mut self, ui: &mut egui::Ui, duration: f64, width: f32) {
         let mut time = self.document.execution.session().frame().time;
         ui.spacing_mut().slider_width = width;
+        let visuals = ui.visuals_mut();
+        let rail = visuals.widgets.inactive.bg_fill;
+        visuals.widgets.inactive.bg_fill = rail.lerp_to_gamma(visuals.weak_text_color(), 0.62);
         if ui
             .add(
                 egui::Slider::new(&mut time, 0.0..=duration)
-                    .suffix(" s")
+                    .suffix(format!(" / {}", time_label(duration)))
                     .text("Preview"),
             )
             .changed()
@@ -499,13 +505,16 @@ impl Editor {
     }
 }
 
+fn time_label(seconds: f64) -> String {
+    if (0.01..1000.0).contains(&seconds) {
+        format!("{seconds:.2} s")
+    } else {
+        format!("{seconds:.2e} s")
+    }
+}
+
 fn timeline_ruler(ui: &mut egui::Ui, end: f64) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 16.0), Sense::hover());
-    let end_label = if (0.01..1000.0).contains(&end) {
-        format!("{end:.2} s")
-    } else {
-        format!("{end:.2e} s")
-    };
     let text_color = ui.visuals().weak_text_color();
     let font = egui::FontId::monospace(11.0);
     ui.painter().text(
@@ -518,7 +527,7 @@ fn timeline_ruler(ui: &mut egui::Ui, end: f64) {
     ui.painter().text(
         Pos2::new(rect.right() - AXIS_RIGHT, rect.center().y),
         Align2::RIGHT_CENTER,
-        end_label,
+        time_label(end),
         font,
         text_color,
     );
