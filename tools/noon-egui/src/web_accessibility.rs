@@ -7,6 +7,8 @@ use eframe::egui::{
 use wasm_bindgen::prelude::*;
 use web_sys::{Document, Event, HtmlButtonElement, HtmlCanvasElement, HtmlElement, KeyboardEvent};
 
+use crate::editor::file_shortcut;
+
 #[derive(Clone, Debug, PartialEq)]
 struct Control {
     id: NodeId,
@@ -243,7 +245,7 @@ fn control_key(event: &KeyboardEvent, pressed: bool) -> Option<egui::Event> {
         "ArrowRight" if modifiers == egui::Modifiers::NONE => egui::Key::ArrowRight,
         "ArrowUp" if modifiers == egui::Modifiers::NONE => egui::Key::ArrowUp,
         "ArrowDown" if modifiers == egui::Modifiers::NONE => egui::Key::ArrowDown,
-        _ => return None,
+        key => file_shortcut(egui::Key::from_name(key)?, modifiers)?.logical_key,
     };
     event.prevent_default();
     event.stop_propagation();

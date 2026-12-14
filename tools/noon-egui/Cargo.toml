@@ -20,6 +20,7 @@ noon = { path = "../../crates/noon", default-features = false, features = ["auth
 noon-core = { path = "../../crates/noon-core" }
 noon-geometry = { path = "../../crates/noon-geometry" }
 noon-runtime = { path = "../../crates/noon-runtime" }
+png = "=0.18.1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 dirs = "=6.0.0"
 eframe = { version = "=0.38.0", default-features = false, features = ["accesskit", "clipboard", "x11", "wayland"] }

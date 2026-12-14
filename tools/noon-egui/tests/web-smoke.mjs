@@ -314,8 +314,10 @@ async function accessibilitySmoke() {
     await expectFrame(page, clip, (frame) => destination(frame) === mint, "undo did not restore the deleted rectangle");
 
     await activate("Drawing files");
+    assert.equal(await control("Download drawing").getAttribute("aria-keyshortcuts"), `${command}+S`);
+    await control("Download drawing").focus();
     const projectDownload = page.waitForEvent("download", { timeout: 5_000 });
-    await activate("Download drawing");
+    await page.keyboard.press(`${command}+s`);
     const project = await projectDownload;
     assert.equal(project.suggestedFilename(), "drawing.noon");
     const bytes = await readFile(await project.path());
@@ -326,8 +328,10 @@ async function accessibilitySmoke() {
 
     const chooseProject = async () => {
       await activate("Drawing files");
+      assert.equal(await control("Open drawing…").getAttribute("aria-keyshortcuts"), `${command}+O`);
+      await control("Open drawing…").focus();
       const fileChooser = page.waitForEvent("filechooser", { timeout: 5_000 });
-      await activate("Open drawing…");
+      await page.keyboard.press(`${command}+o`);
       return fileChooser;
     };
     const openProject = async (buffer) => {
@@ -493,6 +497,7 @@ async function recoverySmoke({ hasTouch = false } = {}) {
 
 async function motionSmoke() {
   const page = await openSketch({ width: 1100, height: 720 });
+  const command = process.platform === "darwin" ? "Meta" : "Control";
   const clip = { x: 160, y: 240, width: 510, height: 220 };
   const atStart = (frame) => pixel(frame, 258, 75);
   const atFirstEnd = (frame) => pixel(frame, 440, 100);
@@ -503,6 +508,14 @@ async function motionSmoke() {
     await enabled.waitFor({ state: "attached" });
     await enabled.focus();
     await page.keyboard.press("Enter");
+  };
+  const exportFrame = async () => {
+    await activate("Drawing files");
+    const download = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download frame PNG");
+    const file = await download;
+    assert.equal(file.suggestedFilename(), "drawing.png");
+    return PNG.sync.read(await readFile(await file.path()));
   };
   const timeValue = (name, seconds) => control(name).and(page.locator(`[aria-description="${seconds}"]`));
   const replaceSingleDigit = async (name, value, finish = "Enter") => {
@@ -524,8 +537,21 @@ async function motionSmoke() {
     await page.mouse.up();
     const drawn = await expectFrame(page, clip, frame => atStart(frame) !== blank, "the rectangle did not paint");
     const fill = atStart(drawn);
+    const layoutImage = await exportFrame();
+    assert.deepEqual([layoutImage.width, layoutImage.height], [1280, 720]);
+    assert.equal(pixel(layoutImage, 0, 0), 0x000000ff, "PNG did not clear its authored camera frame");
 
     await activate("Pan view");
+    await page.mouse.move(620, 420);
+    await page.mouse.down();
+    await page.mouse.move(800, 420, { steps: 4 });
+    await page.mouse.up();
+    await expectFrame(page, clip, frame => atStart(frame) === blank && atFirstEnd(frame) === fill,
+      "the inspection pan did not move the displayed shape");
+    assert.ok((await exportFrame()).data.equals(layoutImage.data), "the inspection pan changed the PNG");
+    await activate("Fit frame");
+    await expectFrame(page, clip, frame => atStart(frame) === fill && atFirstEnd(frame) === blank,
+      "Fit frame did not restore the inspection camera");
     await activate("Animate");
     await activate("Move");
     await activate("Cancel Move destination");
@@ -539,12 +565,14 @@ async function motionSmoke() {
     await activate("Preview end");
     await expectFrame(page, clip, frame => atFirstEnd(frame) === fill && atStart(frame) === blank,
       "the Move preview did not reach the canvas destination");
+    assert.ok(!(await exportFrame()).data.equals(layoutImage.data), "the PNG ignored the paused Move endpoint");
     await control("Rectangle").waitFor({ state: "detached" });
     await control("Preview drawing").waitFor({ state: "detached" });
     await control("Pan view").and(page.locator(":enabled")).waitFor({ state: "attached" });
     await activate("Preview start");
     await expectFrame(page, clip, frame => atStart(frame) === fill && atFirstEnd(frame) === blank,
       "backward seeking did not restore the Move start");
+    assert.ok((await exportFrame()).data.equals(layoutImage.data), "the PNG did not rewind with the drawing");
     await activate("Return to layout");
     await control("Preview drawing").waitFor({ state: "attached" });
 
@@ -652,11 +680,10 @@ async function motionSmoke() {
     assert.deepEqual(await actions.allTextContents(), [revealAction, "Move action, 1 to 2 seconds"]);
 
     const downloadProject = async () => {
-      await activate("Drawing files");
+      await page.locator("#sketch").focus();
       const download = page.waitForEvent("download", { timeout: 5000 });
-      await activate("Download drawing");
+      await page.keyboard.press(`${command}+s`);
       const bytes = await readFile(await (await download).path());
-      await control("Download drawing").waitFor({ state: "detached" });
       return bytes;
     };
     const animatedProject = await downloadProject();
@@ -686,9 +713,9 @@ async function motionSmoke() {
     assert.match(source, /self\.play\(Create\(object_1\), .*\)\s+self\.play\(object_1\.animate\.shift\(/);
     await activate("View");
     await activate("Source");
-    await activate("Drawing files");
+    await page.locator("#sketch").focus();
     const picker = page.waitForEvent("filechooser", { timeout: 5000 });
-    await activate("Open drawing…");
+    await page.keyboard.press(`${command}+o`);
     await (await picker).setFiles({ name: "animated.noon", mimeType: "application/json", buffer: animatedProject });
     await activate("Discard changes and open");
     await control("Undo edit animation").waitFor({ state: "detached" });
@@ -1161,7 +1188,194 @@ async function equationSmoke() {
     await activate("Download .py");
     assert.match(await readFile(await (await exported).path(), "utf8"), /MathTypst\("sqrt\(x\) = 4", font_size=36/);
     await activate("Undo edit label");
+    await control("Redo edit label").waitFor({ state: "attached" });
     await expectFrame(page, clip, frame => frame.data.equals(initial.data), "undo did not restore the fraction");
+  } finally {
+    await page.close();
+  }
+}
+
+async function signalHandoffSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const clip = { x: 125, y: 245, width: 850, height: 315 };
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    await control(name).and(page.locator(":enabled")).focus({ timeout: 5000 });
+    await page.keyboard.press("Enter");
+  };
+  const open = async () => {
+    await activate("Drawing files");
+    await control("Signal handoff").waitFor({ state: "attached" });
+    assert.equal(await control("Rise over run").count(), equations ? 1 : 0);
+    await activate("Signal handoff");
+  };
+  const framePixels = async () => {
+    await activate("Drawing files");
+    await control("Download frame PNG").and(page.locator(":enabled")).waitFor({ state: "attached" });
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 5000 }),
+      activate("Download frame PNG"),
+    ]);
+    return PNG.sync.read(await readFile(await file.path())).data;
+  };
+  const at = (frame, x, y) => pixel(frame, x - clip.x, y - clip.y);
+  const shaftNear = (frame, y) => [-3, -2, -1, 0, 1, 2, 3].some(offset => {
+    const color = at(frame, 554, y + offset);
+    return (color >>> 24) > 176 && (color >>> 16 & 255) > 176;
+  });
+  const startFrame = (frame) =>
+    at(frame, 930, 425) === 0x3d3656ff && at(frame, 205, 394) === 0x28454bff
+    && shaftNear(frame, 371);
+  const endFrame = (frame) =>
+    at(frame, 930, 425) === 0x192632ff && at(frame, 205, 394) === 0x83dbc9ff
+    && shaftNear(frame, 347) && !shaftNear(frame, 371);
+  const time = (value) => control("Preview").and(page.locator(`[role="slider"][aria-valuenow="${value}"]`));
+
+  try {
+    await page.mouse.move(200, 280);
+    await page.mouse.down();
+    await page.mouse.move(300, 350, { steps: 4 });
+    await page.screenshot();
+    await page.mouse.up();
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    await open();
+    await activate("Keep editing");
+    await control("Keep editing").waitFor({ state: "detached" });
+    await control("Undo draw rectangle").waitFor({ state: "attached" });
+    await open();
+    await activate("Discard changes and open");
+    await control("Undo draw rectangle").waitFor({ state: "detached" });
+
+    await activate("Preview drawing");
+    await time(0).waitFor({ state: "attached" });
+    const first = await expectFrame(page, clip, startFrame, "the preview did not start with a level arrow and hidden waveform");
+    await activate("Play preview");
+    await time(3.05).waitFor({ state: "attached", timeout: 10000 });
+    await control("Play preview").waitFor({ state: "attached" });
+    await expectFrame(page, clip, endFrame, "the arrow did not lift with the output card");
+    const last = await framePixels();
+    await activate("Preview start");
+    await time(0).waitFor({ state: "attached" });
+    await expectFrame(page, clip, frame => frame.data.equals(first.data), "the connected drawing did not rewind");
+    await activate("Preview end");
+    await time(3.05).waitFor({ state: "attached" });
+    assert.ok((await framePixels()).equals(last), "direct seek differed from forward playback in the PNG");
+    await activate("Return to layout");
+    await control("Preview").and(page.locator('[role="slider"]')).waitFor({ state: "detached" });
+    await expectFrame(page, clip, frame =>
+      at(frame, 930, 425) === 0x3d3656ff && shaftNear(frame, 371),
+    "Layout did not restore the authored position of the output card");
+
+    const command = process.platform === "darwin" ? "Meta" : "Control";
+    await page.locator("#sketch").focus();
+    const [file] = await Promise.all([
+      page.waitForEvent("download", { timeout: 5000 }),
+      page.keyboard.press(`${command}+s`),
+    ]);
+    assert.equal(file.suggestedFilename(), "signal-handoff.noon");
+    const original = JSON.parse(await readFile(new URL("../examples/signal-handoff.noon", import.meta.url)));
+    assert.deepEqual(JSON.parse(await readFile(await file.path(), "utf8")), original);
+
+    await activate("View");
+    await activate("Source");
+    const exported = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download .py");
+    const python = await readFile(await (await exported).path(), "utf8");
+    assert.match(python, /self\.connect\(object_2, object_3, .*kind="arrow"\)/);
+    assert.match(python, /object_3\.animate\.shift\(/);
+  } finally {
+    await page.close();
+  }
+}
+
+async function slopeLessonSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 });
+  const plot = { x: 155, y: 185, width: 180, height: 305 };
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    const button = control(name).and(page.locator(":enabled"));
+    await button.focus({ timeout: 5000 });
+    await page.keyboard.press("Enter");
+  };
+  const dotAt = (frame, x, y) => {
+    const color = pixel(frame, x, y);
+    const red = color >>> 24;
+    const green = (color >>> 16) & 255;
+    const blue = (color >>> 8) & 255;
+    return red > green + 20 && blue > red - 20 && blue < 140;
+  };
+  const runIsVisible = (frame) => {
+    const color = pixel(frame, 84, 286);
+    return (color >>> 8 & 255) > (color >>> 24) + 45;
+  };
+  const playhead = control("Preview").and(page.locator('[role="slider"]'));
+  const atTime = (time) => playhead.and(page.locator(`[aria-valuenow="${time}"]`));
+  const atEnd = (frame) => dotAt(frame, 148, 19) && runIsVisible(frame);
+
+  try {
+    await activate("Drawing files");
+    await activate("Rise over run");
+    await expectFrame(page, plot, runIsVisible, "the slope lesson did not open");
+    await activate("Preview drawing");
+    await atTime(0).waitFor({ state: "attached" });
+    const first = await expectFrame(page, plot, frame => dotAt(frame, 18, 286) && !runIsVisible(frame),
+      "the point or its reveal was already at the final position");
+    await activate("Preview end");
+    await atTime(4.4).waitFor({ state: "attached" });
+    await expectFrame(page, plot, atEnd, "the point did not reach (2, 5) with the run visible");
+    await activate("Preview start");
+    await expectFrame(page, plot, frame => frame.data.equals(first.data), "rewinding did not restore the first lesson frame");
+    await activate("Play preview");
+    await atTime(4.4).waitFor({ state: "attached", timeout: 10000 });
+    await expectFrame(page, plot, atEnd, "playback did not arrive at the same endpoint as the seek");
+
+    await activate("Return to layout");
+    await playhead.waitFor({ state: "detached" });
+    await page.mouse.click(166, 468);
+    await activate("Timeline");
+    await activate("Edit Move duration (s)");
+    await page.locator("input:focus").waitFor({ state: "attached" });
+    const command = process.platform === "darwin" ? "Meta" : "Control";
+    await page.keyboard.press(`${command}+a`);
+    await page.keyboard.insertText("1.4");
+    await page.keyboard.press("Enter");
+    await control("Undo edit animation").waitFor({ state: "attached" });
+
+    await activate("View");
+    await activate("Timeline");
+    await activate("View");
+    await activate("Scene");
+    await page.mouse.move(125, 210);
+    await page.mouse.wheel(0, 1600);
+    await activate("Slope calculation");
+    await activate("Edit equation");
+    await activate("Edit Equation (Typst)");
+    await page.locator("input:focus").waitFor({ state: "attached" });
+    const formula = "m = frac(5 - 1, 2 - 0) = 2";
+    await page.keyboard.press(`${command}+a`);
+    await page.keyboard.insertText(formula);
+    await control("Edit Equation (Typst)").and(page.locator(`[aria-description="${formula}"]`))
+      .waitFor({ state: "attached" });
+    await activate("Apply equation");
+    await control("Undo edit label").waitFor({ state: "attached" });
+
+    await activate("Drawing files");
+    const saved = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const project = JSON.parse(await readFile(await (await saved).path(), "utf8"));
+    const expected = JSON.parse(await readFile(new URL("../examples/rise-over-run.noon", import.meta.url)));
+    expected.tracks[0].timing.duration = 1.4;
+    expected.objects.find(object => object.name === "Slope calculation").content.source = formula;
+    assert.deepEqual(project, expected, "revising the lesson changed another authored value");
+
+    await activate("View");
+    await activate("Source");
+    const exported = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download .py");
+    const source = await readFile(await (await exported).path(), "utf8");
+    assert.match(source, /MathTypst\("y = 2x \+ 1",/);
+    assert.ok(source.includes(`MathTypst(${JSON.stringify(formula)},`));
+    assert.match(source, /animate\.shift\(.*run_time=1\.4/);
   } finally {
     await page.close();
   }
@@ -1258,7 +1472,11 @@ try {
   await duplicateSmoke();
   await groupingSmoke();
   if (!useWebKit) await labelsSmoke();
-  if (equations) await equationSmoke();
+  await signalHandoffSmoke();
+  if (equations) {
+    await equationSmoke();
+    await slopeLessonSmoke();
+  }
   await freehandSmoke();
   await connectorSmoke();
   assert.deepEqual(browserErrors, []);

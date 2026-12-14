@@ -2740,6 +2740,7 @@ dependencies = [
  "noon-geometry",
  "noon-render-wgpu",
  "noon-runtime",
+ "png",
  "rfd",
  "tempfile",
  "wasm-bindgen",

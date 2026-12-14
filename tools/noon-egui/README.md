@@ -32,6 +32,14 @@ Use Python 3.9 or later and the repository's pinned Rust toolchain.
 
 Pass `--equations` to either command to include the Typst compiler. Use a new destination each time. Both packages run the editor without a Python interpreter.
 
+## Try an editable example
+
+Open **Drawing files → Signal handoff** to play a connected diagram. The two waveforms reveal in sequence, the output card lifts with its waveform and label, and the arrow stays attached. The last reveal draws a freehand callout. Return to Layout to revise the drawing or export its Python from **Source**.
+
+In an equations build, open **Drawing files → Rise over run**. Preview the lesson to watch a point travel along the line. The marked run of 2 and rise of 4 explain the slope.
+
+Return to Layout, select the purple point at the lower end of the line, then open Timeline and shorten the Move to 1.4 seconds. In **Scene**, select **Slope calculation** and use **Edit equation** to enter `m = frac(5 - 1, 2 - 0) = 2`. Replay to see the point arrive earlier and the revised equation reveal at its original time. Save the drawing or export its Python from **Source**.
+
 ## Draw and inspect
 
 - **R** draws a rectangle. **C** draws a circle. Drag diagonally on the canvas to set the size. **V** selects and moves shapes. **H**, middle drag, or Space+drag pans the view. Scroll or pinch over the canvas to zoom. **Fit frame** returns to the authored output frame.
@@ -46,7 +54,8 @@ Pass `--equations` to either command to include the Typst compiler. Use a new de
 - Select a shape in **Scene** and use the pencil to name it. Press **Enter** or use the check icon to apply. An empty name restores the default label. The up and down arrows move the selection one place in scene order.
 - **Properties** offers fill colors and sets whether new shapes use a hand-drawn outline.
 - **Source** shows the Python generated from the committed scene. Select text for an excerpt or use **Copy Python** to copy the whole file at any scroll position. You can also save it on desktop or download it in the browser.
-- The folder icon opens a `.noon` drawing or saves your current work. Use **Download drawing** in the browser. Sketch keeps the tab’s recovery copy because the browser can still cancel a download. Sketch asks before replacing a drawing with unsaved edits.
+- Use the folder menu or press **Ctrl/⌘+O** to open a `.noon` drawing and **Ctrl/⌘+S** to save. On desktop, the first save asks where to write. Subsequent saves update that file unless it has changed on disk. Press **Ctrl/⌘+Shift+S** to save to a new path. In the browser, saving requests a download and keeps the tab’s recovery copy. Sketch asks before replacing a drawing with unsaved edits.
+- Use **Export frame PNG** on desktop or **Download frame PNG** in the browser to save a 1280 × 720 still. Export from Layout or pause Preview at the frame you want. The PNG uses the authored camera on an opaque black background.
 - After a short pause, Sketch keeps a recovery copy of unsaved edits. Reopen the desktop app or reload the same browser tab to restore it. To keep a separate file, use the folder menu.
 - Select a shape and open **Animate** to reveal it or place a Move destination on the canvas. **Preview drawing** opens Play, Pause, and scrub controls for the whole drawing. **Return to layout** or **Escape** resumes editing. Open **Timeline** to see the selected object's actions in start-time order. Select a bar to adjust its start time, duration, easing, or Move destination. The trash icon removes that action and Undo restores it.
 
