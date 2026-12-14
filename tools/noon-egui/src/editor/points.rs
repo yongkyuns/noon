@@ -5,18 +5,41 @@ use noon::Mobject;
 use noon_core::{NativePointerCancellation, PathCommand, Transform2D, Vec2, VectorPath};
 
 use super::{Editor, Gesture, Tool};
+use crate::document::ConnectionAnchors;
 use crate::theme;
 
-struct Anchor {
+pub(super) struct Anchor {
     point_index: usize,
     position: Vec2,
 }
 
-pub(super) struct PathEdit {
-    object: Mobject,
-    path: Arc<VectorPath>,
-    pose: Transform2D,
-    anchors: Vec<Anchor>,
+pub(super) enum PointEdit {
+    Path {
+        object: Mobject,
+        path: Arc<VectorPath>,
+        pose: Transform2D,
+        anchors: Vec<Anchor>,
+    },
+    Connection(ConnectionAnchors),
+}
+
+impl PointEdit {
+    fn handles(&self) -> usize {
+        match self {
+            Self::Path { anchors, .. } => anchors.len(),
+            Self::Connection(connection) => connection.points.len(),
+        }
+    }
+
+    fn handle(&self, index: usize) -> (Transform2D, Vec2) {
+        match self {
+            Self::Path { pose, anchors, .. } => (*pose, anchors[index].position),
+            Self::Connection(connection) => {
+                let (x, y) = connection.points[index];
+                (connection.poses[index], Vec2::new(x as f32, y as f32))
+            }
+        }
+    }
 }
 
 fn anchors(path: &VectorPath) -> Vec<Anchor> {
@@ -66,12 +89,8 @@ impl Editor {
             self.status = "This path cannot be edited in its current pose.".to_owned();
             return;
         }
-        self.cancel_gesture(NativePointerCancellation::Cancelled);
-        self.tool = Tool::Select;
-        self.rename = None;
-        self.status.clear();
         let anchors = anchors(&path);
-        self.path_edit = Some(PathEdit {
+        self.start_point_edit(PointEdit::Path {
             object: object.clone(),
             path,
             pose,
@@ -79,75 +98,131 @@ impl Editor {
         });
     }
 
-    pub(super) fn path_controls(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn begin_connection_edit(&mut self, connection: ConnectionAnchors) {
+        self.start_point_edit(PointEdit::Connection(connection));
+    }
+
+    fn start_point_edit(&mut self, edit: PointEdit) {
+        self.cancel_gesture(NativePointerCancellation::Cancelled);
+        self.tool = Tool::Select;
+        self.rename = None;
+        self.status.clear();
+        self.point_edit = Some(edit);
+    }
+
+    pub(super) fn point_controls(&mut self, ui: &mut egui::Ui) {
+        let (instruction, finish) = if matches!(self.point_edit, Some(PointEdit::Connection(_))) {
+            ("Drag an anchor", "Finish editing connector")
+        } else {
+            ("Drag a point", "Finish editing path")
+        };
         ui.horizontal(|ui| {
-            ui.label("Drag a point");
+            ui.label(instruction);
             let done = ui.add(theme::primary_icon(theme::CONFIRM, ui.visuals()));
-            if theme::describe(done, "Finish editing path", None).clicked() {
+            if theme::describe(done, finish, None).clicked() {
                 self.cancel_gesture(NativePointerCancellation::Cancelled);
-                self.path_edit = None;
+                self.point_edit = None;
             }
         });
     }
 
-    pub(super) fn begin_path_drag(&mut self, press: Pos2) {
-        let Some(edit) = self.path_edit.as_ref() else {
+    pub(super) fn begin_point_drag(&mut self, press: Pos2) {
+        let Some(edit) = self.point_edit.as_ref() else {
             return;
         };
         let Some(origin) = self.canvas.point(press) else {
             return;
         };
-        let target = edit
-            .anchors
-            .iter()
-            .enumerate()
-            .filter_map(|(index, anchor)| {
+        let target = (0..edit.handles())
+            .filter_map(|index| {
+                let (pose, point) = edit.handle(index);
+                if pose.scale.x == 0.0 || pose.scale.y == 0.0 {
+                    return None;
+                }
                 let screen = self
                     .canvas
-                    .project_on_surface(edit.pose.transform_point(anchor.position))?;
+                    .project_on_surface(pose.transform_point(point))?;
                 let distance = screen.distance_sq(press);
                 (distance <= 16.0 * 16.0).then_some((index, distance))
             })
             .min_by(|left, right| left.1.total_cmp(&right.1));
         if let Some((handle, _)) = target {
-            self.gesture = Some(Gesture::PathPoint {
+            self.gesture = Some(Gesture::PointDrag {
                 handle,
                 origin,
-                position: edit.anchors[handle].position,
+                offset: Vec2::ZERO,
             });
         }
     }
 
-    pub(super) fn path_drag(&mut self, handle: usize, origin: Vec2, pointer: Pos2, released: bool) {
-        let (Some(edit), Some(world)) = (self.path_edit.as_mut(), self.canvas.point(pointer))
+    pub(super) fn drag_point(
+        &mut self,
+        handle: usize,
+        origin: Vec2,
+        pointer: Pos2,
+        released: bool,
+    ) {
+        let (Some(edit), Some(world)) = (self.point_edit.as_mut(), self.canvas.point(pointer))
         else {
             return;
         };
-        let anchor = &edit.anchors[handle];
-        let delta = (world - origin).rotate(-edit.pose.rotation);
-        let position =
-            anchor.position + Vec2::new(delta.x / edit.pose.scale.x, delta.y / edit.pose.scale.y);
+        let (pose, original) = edit.handle(handle);
+        let delta = (world - origin).rotate(-pose.rotation);
+        let offset = Vec2::new(delta.x / pose.scale.x, delta.y / pose.scale.y);
+        let position = original + offset;
         if !position.x.is_finite() || !position.y.is_finite() {
             return;
         }
         if !released {
-            self.gesture = Some(Gesture::PathPoint {
+            self.gesture = Some(Gesture::PointDrag {
                 handle,
                 origin,
-                position,
+                offset,
             });
             return;
         }
-        let path = move_point(&edit.path, anchor, position);
-        match self.document.replace_path(&edit.object, path) {
+        let mut retained = true;
+        let result = match edit {
+            PointEdit::Path {
+                object,
+                path,
+                anchors: handles,
+                ..
+            } => {
+                let moved = move_point(path, &handles[handle], position);
+                self.document
+                    .replace_path(object, moved)
+                    .inspect(|&changed| {
+                        if !changed {
+                            return;
+                        }
+                        if let Some(revised) = self.document.vector_path(object) {
+                            *handles = anchors(&revised);
+                            *path = revised;
+                        } else {
+                            retained = false;
+                        }
+                    })
+            }
+            PointEdit::Connection(connection) => {
+                let mut points = connection.points;
+                points[handle].0 += f64::from(offset.x);
+                points[handle].1 += f64::from(offset.y);
+                self.document
+                    .edit_connection_anchors(&connection.family, points)
+                    .inspect(|&changed| {
+                        if changed {
+                            connection.points = points;
+                        }
+                    })
+            }
+        };
+        match result {
             Ok(true) => {
                 self.python = None;
                 self.status.clear();
-                if let Some(path) = self.document.vector_path(&edit.object) {
-                    edit.anchors = anchors(&path);
-                    edit.path = path;
-                } else {
-                    self.path_edit = None;
+                if !retained {
+                    self.point_edit = None;
                 }
             }
             Ok(false) => {}
@@ -155,25 +230,26 @@ impl Editor {
         }
     }
 
-    pub(super) fn paint_path_handles(&self, ui: &egui::Ui, rect: Rect) {
-        let Some(edit) = self.path_edit.as_ref() else {
+    pub(super) fn paint_point_handles(&self, ui: &egui::Ui, rect: Rect) {
+        let Some(edit) = self.point_edit.as_ref() else {
             return;
         };
-        let project = |point| self.canvas.project(rect, edit.pose.transform_point(point));
         let stroke = ui.visuals().selection.stroke;
         let painter = ui.painter();
-        for (handle, anchor) in edit.anchors.iter().enumerate() {
-            let Some(original) = project(anchor.position) else {
+        for handle in 0..edit.handles() {
+            let (pose, point) = edit.handle(handle);
+            let project = |point| self.canvas.project(rect, pose.transform_point(point));
+            let Some(original) = project(point) else {
                 continue;
             };
-            if let Some(Gesture::PathPoint {
+            if let Some(Gesture::PointDrag {
                 handle: active,
-                position,
+                offset,
                 ..
             }) = self.gesture
             {
                 if active == handle {
-                    if let Some(target) = project(position) {
+                    if let Some(target) = project(point + offset) {
                         painter.line_segment([original, target], stroke);
                         painter.circle_filled(target, 5.0, stroke.color);
                         continue;

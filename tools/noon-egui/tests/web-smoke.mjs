@@ -11,11 +11,11 @@ const webRoot = fileURLToPath(new URL("../web", import.meta.url));
 const server = await serveRepository(webRoot, 0);
 let browser;
 
-async function openSketch(viewport, { hasTouch = false, acceptDownloads = true } = {}) {
+async function openSketch(viewport, { hasTouch = false, colorScheme = "light", acceptDownloads = true } = {}) {
   const page = await browser.newPage({
     viewport,
     deviceScaleFactor: 2,
-    colorScheme: "light",
+    colorScheme,
     hasTouch,
     acceptDownloads,
   });
@@ -981,6 +981,81 @@ async function freehandSmoke() {
   }
 }
 
+async function connectorSmoke() {
+  const page = await openSketch({ width: 1100, height: 720 }, { colorScheme: "dark" });
+  const clip = { x: 510, y: 270, width: 80, height: 100 };
+  const control = (name) => page.locator("#sketch").getByText(name, { exact: true });
+  const activate = async (name) => {
+    const button = control(name).and(page.locator(":enabled"));
+    await button.waitFor({ state: "attached" });
+    await button.focus();
+    await page.keyboard.press("Enter");
+  };
+  const open = async (buffer) => {
+    await activate("Drawing files");
+    const picker = page.waitForEvent("filechooser", { timeout: 5000 });
+    await activate("Open drawing…");
+    await (await picker).setFiles({ name: "connected-cards.noon", mimeType: "application/json", buffer });
+  };
+  const arrowNear = (frame, y) => [-2, -1, 0, 1, 2].some(
+    offset => pixel(frame, 40, y - clip.y + offset) > 0xf0f0f0ff,
+  );
+  const dragAnchor = async () => {
+    await page.mouse.move(639, 360);
+    await page.mouse.down();
+    await page.mouse.move(639, 327, { steps: 5 });
+    await page.screenshot();
+  };
+  try {
+    // Generated with noon::example_scenes::visual_authoring::preview and the shared file codec.
+    const reference = await readFile(new URL("fixtures/connected-cards.noon", import.meta.url));
+    await open(reference);
+    await expectFrame(page, clip, frame => arrowNear(frame, 360), "the reference arrow did not render");
+    await page.mouse.click(705, 391);
+    await activate("Edit connector anchors");
+    await control("Finish editing connector").waitFor({ state: "attached" });
+    await dragAnchor();
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expectFrame(page, clip, frame => arrowNear(frame, 360), "cancelling the anchor drag changed the arrow");
+    assert.equal(await control("Undo edit connector").count(), 0);
+
+    await dragAnchor();
+    await page.mouse.up();
+    await control("Undo edit connector").waitFor({ state: "attached" });
+    await activate("Finish editing connector");
+    await expectFrame(page, clip, frame => arrowNear(frame, 344), "the arrow did not follow the new anchor");
+    await activate("Undo edit connector");
+    await expectFrame(page, clip, frame => arrowNear(frame, 360), "undo did not restore the old anchor");
+    await activate("Redo edit connector");
+    await expectFrame(page, clip, frame => arrowNear(frame, 344), "redo did not restore the edited anchor");
+    await activate("Drawing files");
+    const saved = page.waitForEvent("download", { timeout: 5000 });
+    await activate("Download drawing");
+    const revised = await readFile(await (await saved).path());
+    const before = JSON.parse(reference);
+    const after = JSON.parse(revised);
+    const [start, end] = after.roots[0].connection.anchors;
+    assert.deepEqual(start, before.roots[0].connection.anchors[0]);
+    assert.equal(end[0], -1.2);
+    assert.ok(end[1] > 0.4 && end[1] < 0.5);
+    assert.deepEqual(after.objects, before.objects);
+    assert.deepEqual(after.tracks, before.tracks);
+
+    await control("Download drawing").waitFor({ state: "detached" });
+    await open(revised);
+    await activate("Discard changes and open");
+    await control("Undo edit connector").waitFor({ state: "detached" });
+    await activate("Preview drawing");
+    await activate("Preview end");
+    await expectFrame(page, clip, frame => arrowNear(frame, 288), "the edited arrow detached during preview");
+    await activate("Preview start");
+    await expectFrame(page, clip, frame => arrowNear(frame, 344), "backward seeking lost the edited anchor");
+  } finally {
+    await page.close();
+  }
+}
+
 try {
   browser = await chromium.launch({
     args: [...browserArgs("webgpu"), "--force-device-scale-factor=2"],
@@ -995,6 +1070,7 @@ try {
   await groupingSmoke();
   await labelsSmoke();
   await freehandSmoke();
+  await connectorSmoke();
   assert.deepEqual(browserErrors, []);
   console.log("Noon Sketch WebGPU navigation, accessibility, history, project recovery, and animation checks passed.");
 } finally {

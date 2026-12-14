@@ -208,8 +208,8 @@ impl Editor {
                         } else if self.group_draft.is_some() {
                             // A queued Apply must not activate the selection toolbar after Escape.
                             ui.push_id("grouping", |ui| self.grouping_controls(ui));
-                        } else if self.path_edit.is_some() {
-                            ui.push_id("path editing", |ui| self.path_controls(ui));
+                        } else if self.point_edit.is_some() {
+                            ui.push_id("point editing", |ui| self.point_controls(ui));
                         } else if self.motion.endpoint.is_some() {
                             ui.horizontal(|ui| {
                                 let close = theme::describe(
@@ -240,6 +240,13 @@ impl Editor {
             let edit = ui.add_enabled(self.gesture.is_none(), theme::icon(theme::PATH));
             if theme::describe(edit, "Edit path points", None).clicked() {
                 self.begin_path_edit(object, path);
+                return;
+            }
+        }
+        if let Some(connection) = self.document.connection_anchors(object) {
+            let edit = ui.add_enabled(self.gesture.is_none(), theme::icon(theme::EDIT));
+            if theme::describe(edit, "Edit connector anchors", None).clicked() {
+                self.begin_connection_edit(connection);
                 return;
             }
         }
@@ -356,7 +363,7 @@ impl Editor {
     pub(super) fn timeline(&mut self, ctx: &egui::Context) {
         if !self.timeline_available(ctx)
             || self.group_draft.is_some()
-            || self.path_edit.is_some()
+            || self.point_edit.is_some()
             || self.label.is_some()
         {
             return;

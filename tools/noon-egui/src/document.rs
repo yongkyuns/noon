@@ -10,7 +10,8 @@ use noon::{
 };
 use noon_core::{
     Color, GeometryResource, SemanticAuthoredText, SemanticNodeId, SemanticObjectRole,
-    SemanticPaint, SemanticStore, SemanticStyle, StrokeWidthMode, TrackTiming, Vec2, VectorPath,
+    SemanticPaint, SemanticStore, SemanticStyle, StrokeWidthMode, TrackTiming, Transform2D, Vec2,
+    VectorPath,
 };
 
 const STROKE: Color = Color::from_hex(0xA9BAFF);
@@ -60,6 +61,12 @@ pub enum ScenePlacement {
     Last,
 }
 
+pub struct ConnectionAnchors {
+    pub family: MobjectFamily,
+    pub points: [(f64, f64); 2],
+    pub poses: [Transform2D; 2],
+}
+
 enum Member {
     Object(Mobject),
     Family(MobjectFamily),
@@ -86,6 +93,7 @@ pub enum EditKind {
     Create(Shape),
     DrawStroke,
     EditPath,
+    EditConnector,
     AddLabel,
     EditLabel,
     Duplicate,
@@ -107,6 +115,7 @@ impl EditKind {
             Self::Create(Shape::Circle) => "draw circle",
             Self::DrawStroke => "draw stroke",
             Self::EditPath => "edit path",
+            Self::EditConnector => "edit connector",
             Self::AddLabel => "add label",
             Self::EditLabel => "edit label",
             Self::Duplicate => "duplicate object",
@@ -327,6 +336,47 @@ impl Document {
             .scene_mut()
             .replace_authored_path(object, path)?;
         Ok(self.record_edit(EditKind::EditPath, receipt))
+    }
+
+    pub fn connection_anchors(&self, object: &Mobject) -> Option<ConnectionAnchors> {
+        let scene = self.execution.scene();
+        let store = scene.integration_store();
+        let arena = store.borrow();
+        let endpoint_pose = |id| {
+            let endpoint = Mobject::from_node(store.clone(), id).ok()?;
+            Some(scene.effective(&endpoint).ok()?.transform)
+        };
+        arena
+            .node(object.node_id())?
+            .parents()
+            .iter()
+            .find_map(|&id| {
+                let family = MobjectFamily::from_node(store.clone(), id).ok()?;
+                let points = scene.connection_anchors(&family).ok()??;
+                let graph = arena.semantic_graph_declaration(id).ok()??;
+                let (edge, _) = graph.edges().next()?;
+                let poses = [
+                    endpoint_pose(graph.vertex_node(edge.start)?)?,
+                    endpoint_pose(graph.vertex_node(edge.end)?)?,
+                ];
+                Some(ConnectionAnchors {
+                    family,
+                    points,
+                    poses,
+                })
+            })
+    }
+
+    pub fn edit_connection_anchors(
+        &mut self,
+        family: &MobjectFamily,
+        points: [(f64, f64); 2],
+    ) -> Result<bool, SceneEditError> {
+        let receipt = self
+            .execution
+            .scene_mut()
+            .edit_connection_anchors(family, points)?;
+        Ok(self.record_edit(EditKind::EditConnector, receipt))
     }
 
     pub fn drawing_object(&self, id: SemanticNodeId) -> Option<Mobject> {
