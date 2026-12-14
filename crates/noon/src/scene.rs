@@ -95,6 +95,11 @@ pub enum AuthoredLayoutCenter {
 
 /// Presentation/export intent attached to one authored section boundary.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "authoring-files",
+    derive(serde::Deserialize, serde::Serialize)
+)]
+#[cfg_attr(feature = "authoring-files", serde(rename_all = "snake_case"))]
 pub enum SectionType {
     #[default]
     Normal,
@@ -103,6 +108,11 @@ pub enum SectionType {
 
 /// One ordered non-rendering marker on the Scene-owned authored timeline.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "authoring-files",
+    derive(serde::Deserialize, serde::Serialize)
+)]
+#[cfg_attr(feature = "authoring-files", serde(deny_unknown_fields))]
 pub struct SceneSection {
     pub name: String,
     pub section_type: SectionType,
@@ -312,23 +322,12 @@ impl Scene {
         section_type: SectionType,
         time: f64,
     ) -> Result<&SceneSection, String> {
-        let name = name.into();
-        if name.contains(['\n', '\r', '\0']) {
-            return Err("section name must not contain newline or NUL characters".into());
-        }
-        if !time.is_finite() {
-            return Err("section time must be finite".into());
-        }
         if time < self.cursor {
             return Err("section timeline cannot move backwards".into());
         }
+        let index = self.insert_section(name, section_type, time)?;
         self.cursor = time;
-        self.sections.push(SceneSection {
-            name,
-            section_type,
-            time,
-        });
-        Ok(self.sections.last().expect("section was just appended"))
+        Ok(&self.sections[index])
     }
 
     pub fn sections(&self) -> &[SceneSection] {

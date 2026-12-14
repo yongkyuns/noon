@@ -275,7 +275,10 @@ mod scene;
 mod scene_edit;
 #[cfg(feature = "authoring-files")]
 mod scene_file;
-pub use scene_edit::{MobjectEditingState, PlanarAnimation, SceneEditError, SceneEditReceipt};
+pub use scene_edit::{
+    MobjectEditingState, PlanarAnimation, PlanarTimingDrag, PlanarTimingDragMode, SceneEditError,
+    SceneEditReceipt,
+};
 #[cfg(feature = "authoring-files")]
 pub use scene_file::SceneFileError;
 mod scene_membership;

@@ -886,13 +886,15 @@ def _canonical_set_motion_blur(
     return scene
 
 
-def _canonical_next_section(scene: _base.Scene, name: str, section_type: object) -> _base.Scene:
+def _canonical_next_section(scene: _base.Scene, name: str, section_type: object,
+                            at: float | None = None) -> _base.Scene:
     if not isinstance(name, str):
         raise TypeError("section name must be a string")
     value = getattr(section_type, "value", section_type)
     if value not in {"normal", "skip"}:
         raise ValueError("section type must be SectionType.NORMAL or SectionType.SKIP")
-    engine_call(_context(scene).nextSection, name, value == "skip", operation="Scene.next_section")
+    arguments = (name, value == "skip") if at is None else (name, value == "skip", float(at))
+    engine_call(_context(scene).nextSection, *arguments, operation="Scene.next_section")
     return scene
 
 
