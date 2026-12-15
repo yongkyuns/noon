@@ -81,6 +81,8 @@ struct SceneFile {
     roots: Vec<FileMember>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tracks: Vec<FileTrack>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sections: Vec<crate::SceneSection>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -410,6 +412,20 @@ impl Scene {
         for track in file.tracks {
             track.declare(&mut scene, &objects)?;
         }
+        if file
+            .sections
+            .windows(2)
+            .any(|pair| pair[0].time > pair[1].time)
+        {
+            return Err(SceneFileError::Unsupported(
+                "drawing sections must be ordered by time",
+            ));
+        }
+        for section in file.sections {
+            scene
+                .mark_section(section.name, section.section_type, section.time)
+                .map_err(SceneFileError::Unsupported)?;
+        }
         let mut execution = scene.into_execution().map_err(SceneFileError::Execution)?;
         if execution
             .begin_drawing_preview()
@@ -429,6 +445,22 @@ impl Scene {
         let mut source = String::from(
             "from noon import Circle, Color, Create, Group, Line, MathTypst, Path, Rectangle, Scene, SketchStroke, Text, Typst, VectorPath, rate_functions\n\n\nclass Drawing(Scene):\n    def construct(self):\n",
         );
+        for section in &file.sections {
+            let name = python_literal(&section.name);
+            let kind = match section.section_type {
+                crate::SectionType::Normal => "",
+                crate::SectionType::Skip => ", type=\"skip\"",
+            };
+            writeln!(
+                source,
+                "        self.next_section({name}{kind}, at={})",
+                section.time
+            )
+            .expect("writing to a string");
+        }
+        if !file.sections.is_empty() {
+            source.push('\n');
+        }
         // Exact Move holds its first source pose before its scheduled interval.
         let move_starts: HashMap<_, _> = file
             .tracks
@@ -586,7 +618,6 @@ impl SceneFile {
         let store = scene.integration_store().borrow();
         let root = store.node(scene.root()).expect("scene owns its root");
         if scene.time() != 0.0
-            || !scene.sections().is_empty()
             || scene.running_execution().is_some_and(|session| {
                 !session.authoring_preview_active()
                     && session.finite_timeline_end_time() != Some(0.0)
@@ -634,6 +665,7 @@ impl SceneFile {
             objects,
             roots,
             tracks,
+            sections: scene.sections().to_vec(),
         })
     }
 }
@@ -1174,6 +1206,64 @@ fn color(paint: &Option<SemanticPaint>) -> String {
 mod tests {
     use super::*;
     use crate::{AnimationOptions, ManimGeometryOptions, SemanticVec3};
+
+    #[test]
+    fn drawing_sections_round_trip_as_reversible_metadata_at_exact_times() {
+        use crate::{SceneSection, SectionNavigation, SectionType};
+
+        let mut scene = Scene::new();
+        let card = scene.rectangle(1.0, 1.0).unwrap();
+        scene.add(&card).unwrap();
+        let marker = |name: &str, time| SceneSection {
+            name: name.to_owned(),
+            section_type: SectionType::Normal,
+            time,
+        };
+        scene
+            .declare_reveal(
+                &card,
+                TrackTiming::new(0.0, 1.0, crate::RateFunction::Linear),
+            )
+            .unwrap();
+        let mut preview = scene.into_execution().unwrap();
+        preview.begin_drawing_preview().unwrap();
+        preview.seek_authoring_preview(0.25).unwrap();
+        let scene = preview.scene_mut();
+        let context = scene.revision();
+        scene
+            .edit_section(None, Some(marker("Intro", 0.25)))
+            .unwrap();
+        scene
+            .edit_section(None, Some(marker("Detail", 0.5)))
+            .unwrap();
+        let original = scene.encode_authoring_file().unwrap();
+        let undo = scene
+            .edit_section(Some(0), Some(marker("Wrap up", 0.75)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            scene.sections(),
+            &[marker("Detail", 0.5), marker("Wrap up", 0.75)]
+        );
+        assert_eq!(scene.revision(), context);
+        assert_eq!(scene.time(), 0.0);
+        let bytes = scene.encode_authoring_file().unwrap();
+        let reopened = Scene::decode_authoring_file(&bytes).unwrap();
+        assert_eq!(reopened.scene().encode_authoring_file().unwrap(), bytes);
+        let next = reopened
+            .scene()
+            .section_target(0.5, SectionNavigation::Next)
+            .unwrap()
+            .unwrap();
+        assert_eq!(next, (1, &marker("Wrap up", 0.75)));
+        let python = reopened.scene().to_authoring_python().unwrap();
+        assert!(python.contains("self.next_section(\"Detail\", at=0.5)"));
+        assert!(python.contains("self.next_section(\"Wrap up\", at=0.75)"));
+        assert!(python.contains("self.play(Create(object_1), run_time=1"));
+        undo.reverse(scene).unwrap();
+        assert_eq!(scene.encode_authoring_file().unwrap(), original);
+        assert_eq!(preview.session().frame().time, 0.25);
+    }
 
     #[cfg(all(feature = "native-text", feature = "bundled-fonts"))]
     #[test]

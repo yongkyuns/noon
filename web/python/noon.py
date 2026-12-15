@@ -1923,12 +1923,10 @@ class Scene:
         return _scene_operations()._canonical_set_motion_blur(self, enabled, strength)
 
     def next_section(
-        self, name: str = "", type: SectionType = SectionType.NORMAL
+        self, name: str = "", type: SectionType = SectionType.NORMAL, *, at: float | None = None
     ) -> Scene:
-        """Label the current authored time for section navigation. The default section type
-        is NORMAL.
-        """
-        return _scene_operations()._canonical_next_section(self, name, type)
+        """Label the authored cursor, or an exact time in seconds with ``at``."""
+        return _scene_operations()._canonical_next_section(self, name, type, at)
 
     @property
     def sections(self) -> list[dict[str, object]]:

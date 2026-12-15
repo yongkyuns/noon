@@ -1,6 +1,6 @@
-//! Read-only navigation over the Scene's existing authored section boundaries.
+//! Authoring and navigation for scene section boundaries.
 
-use super::{Scene, SceneSection};
+use super::{Scene, SceneSection, SectionType};
 
 /// Direction for finding a section boundary relative to an authored time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +52,73 @@ impl SceneSectionNavigation {
 }
 
 impl Scene {
+    /// Record a section at an exact authored time without changing the cursor.
+    /// Use this for cues within an animation already scheduled by the scene.
+    pub fn mark_section(
+        &mut self,
+        name: impl Into<String>,
+        section_type: SectionType,
+        time: f64,
+    ) -> Result<&SceneSection, &'static str> {
+        let index = self.insert_section(name, section_type, time)?;
+        Ok(&self.sections[index])
+    }
+
+    pub(super) fn insert_section(
+        &mut self,
+        name: impl Into<String>,
+        section_type: SectionType,
+        time: f64,
+    ) -> Result<usize, &'static str> {
+        let section = SceneSection {
+            name: name.into(),
+            section_type,
+            time,
+        };
+        section.validate()?;
+        let index = self.section_insertion_index(time);
+        self.sections.insert(index, section);
+        Ok(index)
+    }
+
+    pub(crate) fn section_insertion_index(&self, time: f64) -> usize {
+        self.sections
+            .partition_point(|section| section.time <= time)
+    }
+
+    pub(crate) fn replace_section(
+        &mut self,
+        previous: Option<(usize, &SceneSection)>,
+        replacement: Option<(usize, &SceneSection)>,
+    ) -> Result<(), crate::SceneEditError> {
+        if previous.is_some_and(|(index, section)| self.sections.get(index) != Some(section)) {
+            return Err(crate::SceneEditError::Stale);
+        }
+        if let Some((index, section)) = replacement {
+            section
+                .validate()
+                .map_err(crate::SceneEditError::Unsupported)?;
+            let remaining = self.sections.len() - usize::from(previous.is_some());
+            let time_at = |neighbor: usize| {
+                let skipped = usize::from(previous.is_some_and(|(removed, _)| removed <= neighbor));
+                self.sections[neighbor + skipped].time
+            };
+            if index > remaining
+                || (index > 0 && time_at(index - 1) > section.time)
+                || (index < remaining && time_at(index) < section.time)
+            {
+                return Err(crate::SceneEditError::Stale);
+            }
+        }
+        if let Some((index, _)) = previous {
+            self.sections.remove(index);
+        }
+        if let Some((index, section)) = replacement {
+            self.sections.insert(index, section.clone());
+        }
+        Ok(())
+    }
+
     /// Capture immutable section labels for a host without retaining the Scene
     /// or constructing another timeline. Later authored declarations do not
     /// change this value; replace it explicitly when replacing the scene.
@@ -97,6 +164,18 @@ impl Scene {
         direction: SectionNavigation,
     ) -> Result<Option<(usize, &SceneSection)>, String> {
         target(&self.sections, time, direction)
+    }
+}
+
+impl SceneSection {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        if self.name.contains(['\n', '\r', '\0']) {
+            return Err("section name must not contain newline or NUL characters");
+        }
+        if !self.time.is_finite() || self.time < 0.0 {
+            return Err("section time must be finite and non-negative");
+        }
+        Ok(())
     }
 }
 

@@ -1663,9 +1663,21 @@ impl CanonicalAuthoringScene {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn next_section(&mut self, name: String, skip: bool) -> Result<(), String> {
+    fn next_section(&mut self, name: String, skip: bool, at: Option<f64>) -> Result<(), String> {
         if self.player_ownership.is_transferred() {
             return Err("section declaration cannot mutate while execution is transferred".into());
+        }
+        let section_type = if skip {
+            noon::SectionType::Skip
+        } else {
+            noon::SectionType::Normal
+        };
+        if let Some(at) = at {
+            return self
+                .scene
+                .mark_section(name, section_type, at)
+                .map(|_| ())
+                .map_err(str::to_owned);
         }
         // Validate and commit the observed cursor plus section as one Scene
         // operation so a rejected declaration cannot advance authored metadata.
@@ -1673,15 +1685,7 @@ impl CanonicalAuthoringScene {
             .live_handoff_duration()
             .unwrap_or_else(|| self.scene.time());
         self.scene
-            .next_section_at(
-                name,
-                if skip {
-                    noon::SectionType::Skip
-                } else {
-                    noon::SectionType::Normal
-                },
-                time,
-            )
+            .next_section_at(name, section_type, time)
             .map(|_| ())
     }
 
@@ -7407,8 +7411,13 @@ mod wasm {
         }
 
         #[wasm_bindgen(js_name = nextSection)]
-        pub fn next_section(&mut self, name: String, skip: bool) -> Result<(), JsValue> {
-            self.inner.next_section(name, skip).map_err(js_error)
+        pub fn next_section(
+            &mut self,
+            name: String,
+            skip: bool,
+            at: Option<f64>,
+        ) -> Result<(), JsValue> {
+            self.inner.next_section(name, skip, at).map_err(js_error)
         }
 
         #[wasm_bindgen(js_name = sectionsJson)]
