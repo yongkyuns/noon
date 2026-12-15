@@ -1,13 +1,14 @@
 //! Graph input planning and one Scene-owned publication. No graph runtime.
 
 use super::{
-    ConnectionKind, GraphAuthoringError, GraphEdge, GraphEdgeEntry, GraphEdgeId, GraphEdgeMobject,
-    GraphEndpoint, GraphOptions, GraphTopology, GraphVertexEntry, GraphVertexId, RetainedGraph,
+    ConnectionKind, ConnectionStyle, GraphAuthoringError, GraphEdge, GraphEdgeEntry, GraphEdgeId,
+    GraphEdgeMobject, GraphEndpoint, GraphOptions, GraphTopology, GraphVertexEntry, GraphVertexId,
+    RetainedGraph,
 };
 use crate::{
     arrow_authoring::{resolve_staged_arrow, stage_prepared_arrow, PreparedArrow, StagedArrow},
     AuthoringError, ManimArrow, ManimArrowOptions, ManimGeometryOptions, Mobject, MobjectFamily,
-    Scene,
+    Scene, SceneEditReceipt,
 };
 use noon_core::{
     GeometryResourceHandle, SemanticLocalNodeToken, SemanticMutationTransaction,
@@ -399,13 +400,13 @@ pub(super) fn arrow_options(
     Ok(arrow)
 }
 
-/// Identify a constructor-owned edge that can be rebuilt from anchors alone.
+/// Identify a constructor-owned edge that can be rebuilt from anchors and ink.
 #[cfg(feature = "authoring-files")]
 pub(crate) fn portable_anchored_edge(
     store: &noon_core::SemanticStore,
     binding: noon_core::SemanticGraphEdgeBinding,
-) -> Option<ConnectionKind> {
-    use noon_core::{SemanticGraphEdgeDependency, StoredGeometry};
+) -> Option<ConnectionStyle> {
+    use noon_core::{SemanticGraphEdgeDependency, SemanticPaint, StoredGeometry};
 
     let leaf = |id| {
         let node = store.node(id)?;
@@ -424,11 +425,15 @@ pub(crate) fn portable_anchored_edge(
     let StoredGeometry::Line { start, end } = shaft.content.geometry()? else {
         return None;
     };
+    let Some(SemanticPaint::Solid(color)) = shaft.style.stroke else {
+        return None;
+    };
     let family = store.node(binding.family())?;
     let mut scratch = noon_core::SemanticStore::new();
     let point = |p: noon_core::Vec2| (f64::from(p.x), f64::from(p.y));
     let options = GraphOptions {
         directed_edge_buff: Some(0.0),
+        edge_color: color,
         ..GraphOptions::default()
     };
     match binding.dependency() {
@@ -439,7 +444,10 @@ pub(crate) fn portable_anchored_edge(
                 .ok()?;
             (family.members_iter().eq([binding.line()])
                 && shaft.matches_authored_state_of(&expected))
-            .then_some(ConnectionKind::Line)
+            .then_some(ConnectionStyle {
+                kind: ConnectionKind::Line,
+                color,
+            })
         }
         SemanticGraphEdgeDependency::Arrow {
             end_tip,
@@ -477,7 +485,10 @@ pub(crate) fn portable_anchored_edge(
                 && shaft.matches_authored_state_of(&expected.shaft)
                 && tip.matches_authored_state_of(&expected_tip)
                 && same_tip_basis(path, &expected.end_tip))
-            .then_some(ConnectionKind::Arrow)
+            .then_some(ConnectionStyle {
+                kind: ConnectionKind::Arrow,
+                color,
+            })
         }
         SemanticGraphEdgeDependency::Arrow { .. } => None,
     }
@@ -512,6 +523,13 @@ fn same_tip_basis(path: &VectorPath, expected: &VectorPath) -> bool {
         .is_some_and(|(a, b)| (a.0 - b.0).abs() <= 1e-4 && (a.1 - b.1).abs() <= 1e-4)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConnectionPlacement {
+    OwnEndpoints,
+    ReferenceEndpoints,
+    Mount,
+}
+
 impl Scene {
     /// Construct a detached family containing a line or arrow and two
     /// existing endpoint objects. Adding the family enrolls the relationship.
@@ -525,51 +543,149 @@ impl Scene {
         end: &Mobject,
         start_anchor: (f64, f64),
         end_anchor: (f64, f64),
-        kind: ConnectionKind,
+        style: impl Into<ConnectionStyle>,
     ) -> Result<MobjectFamily, GraphAuthoringError> {
-        self.require_object(start)?;
-        self.require_object(end)?;
+        self.build_connection(
+            start,
+            end,
+            start_anchor,
+            end_anchor,
+            style.into(),
+            ConnectionPlacement::OwnEndpoints,
+        )
+    }
+
+    /// Create a detached connector that references its endpoint objects.
+    ///
+    /// The connector owns the line or arrow geometry. Add it to a scene
+    /// containing both endpoint objects, or add all three in one membership
+    /// edit. Anchors use the endpoint objects' local geometry coordinates.
+    pub fn connect_referenced(
+        &mut self,
+        start: &Mobject,
+        end: &Mobject,
+        start_anchor: (f64, f64),
+        end_anchor: (f64, f64),
+        style: impl Into<ConnectionStyle>,
+    ) -> Result<MobjectFamily, GraphAuthoringError> {
+        self.build_connection(
+            start,
+            end,
+            start_anchor,
+            end_anchor,
+            style.into(),
+            ConnectionPlacement::ReferenceEndpoints,
+        )
+    }
+
+    /// Attach an arrow or line to two objects already in this Scene.
+    ///
+    /// The connection is appended in one reversible edit. Endpoint objects
+    /// retain their existing parents, painter order, and identities.
+    pub fn connect_mounted(
+        &mut self,
+        start: &Mobject,
+        end: &Mobject,
+        start_anchor: (f64, f64),
+        end_anchor: (f64, f64),
+        style: impl Into<ConnectionStyle>,
+    ) -> Result<(MobjectFamily, SceneEditReceipt), GraphAuthoringError> {
+        if !self.contains(start)? || !self.contains(end)? {
+            return Err(GraphAuthoringError::InvalidConnection(
+                "both endpoints must already belong to this scene",
+            ));
+        }
+        if !self.foreground_member_ids()?.is_empty() {
+            return Err(GraphAuthoringError::InvalidConnection(
+                "reversible connector placement requires an ordinary painter layer",
+            ));
+        }
+        let family = self.build_connection(
+            start,
+            end,
+            start_anchor,
+            end_anchor,
+            style.into(),
+            ConnectionPlacement::Mount,
+        )?;
+        let receipt = SceneEditReceipt::appended_root_member(self, family.node_id());
+        Ok((family, receipt))
+    }
+
+    /// Resolve a world-space pointer sample to a local planar connection anchor.
+    pub fn connection_anchor_at(
+        &self,
+        object: &Mobject,
+        point: noon_core::Vec2,
+    ) -> Result<noon_core::Vec2, GraphAuthoringError> {
+        self.require_effective_capture()?;
+        let pose = self.connection_endpoint_pose(object)?;
+        if pose.scale.x == 0.0 || pose.scale.y == 0.0 {
+            return Err(GraphAuthoringError::InvalidConnection(
+                "a pointer anchor requires a shape with nonzero planar scale",
+            ));
+        }
+        let point = (f64::from(point.x), f64::from(point.y));
+        let (x, y) = crate::arrow_scale::inverse_transform_point(pose, point, "anchor")?;
+        Ok(noon_core::Vec2::new(x as f32, y as f32))
+    }
+
+    fn connection_endpoint_pose(
+        &self,
+        object: &Mobject,
+    ) -> Result<noon_core::SemanticTransform2_5D, GraphAuthoringError> {
+        self.require_object(object)?;
+        if self
+            .integration_store()
+            .borrow()
+            .is_semantic_graph_line(object.node_id())
+        {
+            return Err(GraphAuthoringError::InvalidConnection(
+                "a connector cannot be an endpoint",
+            ));
+        }
+        let state = self.capture_mobject_state(object)?;
+        if matches!(
+            state.role(),
+            noon_core::SemanticObjectRole::ArrowStartTip
+                | noon_core::SemanticObjectRole::ArrowEndTip
+        ) {
+            return Err(GraphAuthoringError::InvalidConnection(
+                "an arrow tip cannot be an endpoint",
+            ));
+        }
+        if state.content.geometry().is_none() {
+            return Err(GraphAuthoringError::InvalidConnection(
+                "endpoints must have planar geometry",
+            ));
+        }
+        state
+            .transform
+            .as_planar()
+            .ok_or(GraphAuthoringError::InvalidConnection(
+                "endpoints must have planar transforms",
+            ))
+    }
+
+    fn build_connection(
+        &mut self,
+        start: &Mobject,
+        end: &Mobject,
+        start_anchor: (f64, f64),
+        end_anchor: (f64, f64),
+        style: ConnectionStyle,
+        placement: ConnectionPlacement,
+    ) -> Result<MobjectFamily, GraphAuthoringError> {
+        let ConnectionStyle { kind, color } = style;
         if start.node_id() == end.node_id() {
             return Err(GraphAuthoringError::InvalidConnection(
                 "endpoints must be distinct",
             ));
         }
-        {
-            let store = self.integration_store().borrow();
-            if [start, end]
-                .into_iter()
-                .any(|object| store.is_semantic_graph_line(object.node_id()))
-            {
-                return Err(GraphAuthoringError::InvalidConnection(
-                    "a connector cannot be an endpoint",
-                ));
-            }
-        }
         self.require_effective_capture()?;
-        let initial_point = |object, (x, y)| {
+        let initial_point = |object, (x, y)| -> Result<_, GraphAuthoringError> {
             let checked = crate::semantic_mobject::authoring_render_f64;
-            let state = self.capture_mobject_state(object)?;
-            if matches!(
-                state.role(),
-                noon_core::SemanticObjectRole::ArrowStartTip
-                    | noon_core::SemanticObjectRole::ArrowEndTip
-            ) {
-                return Err(GraphAuthoringError::InvalidConnection(
-                    "an arrow tip cannot be an endpoint",
-                ));
-            }
-            if state.content.geometry().is_none() {
-                return Err(GraphAuthoringError::InvalidConnection(
-                    "endpoints must have planar geometry",
-                ));
-            }
-            let pose =
-                state
-                    .transform
-                    .as_planar()
-                    .ok_or(GraphAuthoringError::InvalidConnection(
-                        "endpoints must have planar transforms",
-                    ))?;
+            let pose = self.connection_endpoint_pose(object)?;
             let (x, y) = pose.transform_xy(checked("anchor x", x)?, checked("anchor y", y)?);
             Ok((checked("world anchor x", x)?, checked("world anchor y", y)?))
         };
@@ -584,6 +700,7 @@ impl Scene {
         }
         let options = GraphOptions {
             directed_edge_buff: Some(0.0),
+            edge_color: color,
             ..GraphOptions::default()
         };
         let geometry = PlannedEdgeGeometry::between(kind, start_point, end_point, &options)?;
@@ -593,6 +710,7 @@ impl Scene {
         let edge = topology.add_edge(start_id, end_id, kind == ConnectionKind::Arrow)?;
         let anchors = noon_core::SemanticGraphAnchors::new(start_anchor, end_anchor);
         let store = Rc::clone(self.integration_store());
+        let scene_root = self.root();
         let root = self.with_semantic_publication(|store, publish| {
             let geometry = geometry.prepare(store)?;
             let paths: Vec<_> = geometry.tip_paths().cloned().collect();
@@ -600,16 +718,25 @@ impl Scene {
                 let mut tx = SemanticMutationTransaction::new();
                 let root = tx.create_node(SemanticNodeCreation::family());
                 let staged = geometry.stage(&mut tx, &mut handles.iter().copied());
-                tx.add_member(root, staged.family())
-                    .add_member(root, start.node_id())
-                    .add_member(root, end.node_id());
+                tx.add_member(root, staged.family());
+                match placement {
+                    ConnectionPlacement::Mount => {
+                        tx.add_member(scene_root, root);
+                    }
+                    ConnectionPlacement::OwnEndpoints => {
+                        tx.add_member(root, start.node_id())
+                            .add_member(root, end.node_id());
+                    }
+                    ConnectionPlacement::ReferenceEndpoints => {}
+                }
                 tx.set_graph_declaration(
                     root,
                     SemanticTransactionGraphDeclaration::new(
                         topology,
                         [(start_id, start.node_id()), (end_id, end.node_id())],
                         [staged.binding(edge).with_anchors(Some(anchors))],
-                    ),
+                    )
+                    .with_external_vertices(placement != ConnectionPlacement::OwnEndpoints),
                 );
                 publish(store, tx)?
                     .resolve(root)

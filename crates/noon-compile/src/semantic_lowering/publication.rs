@@ -867,11 +867,11 @@ fn prepare_semantic_publication_with_handled_scalar_signals(
         })
         .collect::<Result<Vec<_>, _>>()?;
 
+    let graph_updates = prepare_graph_updates(prepared, reachability, &possible_exit_nodes)?;
     let possible_exits = possible_exit_nodes
         .into_iter()
         .map(semantic_execution_object_id)
         .collect::<Vec<_>>();
-    let graph_updates = prepare_graph_updates(prepared, reachability)?;
     let anchor_bounds_updates = prepare_anchor_bounds_updates(prepared, index, &entries)?;
     let stats = SemanticPublicationPreparationStats {
         object_states_lowered: entries.len(),
@@ -1040,6 +1040,7 @@ fn collect_prepared_anchor_leaves(
 fn prepare_graph_updates(
     prepared: &PreparedSemanticMutationTransaction<'_>,
     reachability: &SemanticExecutionReachability,
+    possible_exits: &[SemanticNodeId],
 ) -> Result<Vec<PreparedGraphUpdate>, SemanticPublicationLoweringError> {
     let staged = prepared
         .candidate_mutations()
@@ -1050,6 +1051,7 @@ fn prepare_graph_updates(
             _ => None,
         })
         .collect::<HashMap<_, _>>();
+    validate_external_graph_exits(prepared, reachability, possible_exits, &staged)?;
     let mut entering = HashSet::new();
     let mut exiting = HashSet::new();
     for mutation in prepared.candidate_mutations() {
@@ -1112,6 +1114,68 @@ fn prepare_graph_updates(
             })
         })
         .collect()
+}
+
+/// A mounted connection cannot survive the loss of an external endpoint.
+fn validate_external_graph_exits(
+    prepared: &PreparedSemanticMutationTransaction<'_>,
+    reachability: &SemanticExecutionReachability,
+    possible_exits: &[SemanticNodeId],
+    staged: &HashMap<SemanticNodeId, &SemanticTransactionGraphDeclaration>,
+) -> Result<(), SemanticPublicationLoweringError> {
+    let still_mounted = |node: SemanticNodeId| -> Result<bool, SemanticTransactionReadError> {
+        if prepared.node_is_removed(node) {
+            return Ok(false);
+        }
+        let mut pending = vec![SemanticTransactionNodeRef::from(node)];
+        let mut seen = HashSet::new();
+        while let Some(parent) = pending.pop() {
+            if !seen.insert(parent) {
+                continue;
+            }
+            if parent
+                .existing()
+                .is_some_and(|id| reachability.is_execution_root(id))
+            {
+                return Ok(true);
+            }
+            pending.extend(prepared.family_parents(parent)?);
+        }
+        Ok(false)
+    };
+    let store = prepared.store();
+    for &object in possible_exits {
+        for scope in store.semantic_referring_nodes(object) {
+            let edge = if let Some(graph) = staged.get(&scope) {
+                (graph.has_external_vertices()
+                    && graph
+                        .vertices()
+                        .iter()
+                        .any(|&(_, vertex)| vertex.existing() == Some(object)))
+                .then(|| graph.topology().edges().next().expect("validated edge"))
+            } else {
+                store
+                    .node(scope)
+                    .and_then(|node| node.graph_declaration())
+                    .and_then(|graph| {
+                        (graph.has_external_vertices()
+                            && graph.vertices().any(|(_, vertex)| vertex == object))
+                        .then(|| graph.topology().edges().next().expect("validated edge"))
+                    })
+            };
+            if let Some(edge) = edge {
+                if still_mounted(scope)? && !still_mounted(object)? {
+                    return Err(SemanticLoweringError::InvalidGraphDependency {
+                        root: scope,
+                        edge: edge.id,
+                        reason: "remove the connection before detaching its endpoint",
+                    }
+                    .into());
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn collect_prepared_graph_roots(

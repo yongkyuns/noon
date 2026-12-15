@@ -417,20 +417,26 @@ def _associate_published_wrappers(
         wrapper._scene = None
 
 
-def _canonical_connect(scene, start, end, start_anchor, end_anchor, kind):
+def _canonical_connect(scene, start, end, start_anchor, end_anchor, kind, reference_endpoints, color):
     if any(not isinstance(obj, _base.Mobject) or _semantic_handles._is_shared_family(obj)
            for obj in (start, end)):
         raise TypeError("connect requires two planar shape objects")
     if not isinstance(kind, str):
         raise TypeError("kind must be a string")
+    if not isinstance(reference_endpoints, bool):
+        raise TypeError("reference_endpoints must be a bool")
     ax, ay = start_anchor
     bx, by = end_anchor
     context = _context(scene)
+    options = (reference_endpoints,) if reference_endpoints or color is not None else ()
+    if color is not None:
+        options += (color.red, color.green, color.blue, color.alpha)
     handle = engine_call(context.connect, start._semantic_handle, end._semantic_handle,
-                         float(ax), float(ay), float(bx), float(by), kind,
+                         float(ax), float(ay), float(bx), float(by), kind, *options,
                          operation="Scene.connect")
     group = object.__new__(_compat.VGroup)
-    group._semantic_member_wrappers = {_semantic_wrapper_key(obj): obj for obj in (start, end)}
+    if not reference_endpoints:
+        group._semantic_member_wrappers = {_semantic_wrapper_key(obj): obj for obj in (start, end)}
     leaf_type = _compat.Line if kind == "line" else None
     return _semantic_handles._attach_shared_family(group, handle, context, leaf_type=leaf_type)
 

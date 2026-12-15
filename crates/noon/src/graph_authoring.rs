@@ -68,6 +68,19 @@ pub enum ConnectionKind {
     Arrow,
 }
 
+/// Shape and ink of a retained line or arrow connection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ConnectionStyle {
+    pub kind: ConnectionKind,
+    pub color: Color,
+}
+
+impl From<ConnectionKind> for ConnectionStyle {
+    fn from(kind: ConnectionKind) -> Self {
+        Self { kind, color: WHITE }
+    }
+}
+
 impl std::str::FromStr for ConnectionKind {
     type Err = GraphAuthoringError;
 

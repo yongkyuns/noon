@@ -4521,6 +4521,17 @@ fn validate_graph_declaration(
         .into_iter()
         .collect::<HashSet<_>>();
 
+    let external = graph.has_external_vertices();
+    if external
+        && (graph.vertices().len() != 2
+            || graph.edges().len() != 1
+            || graph.edges()[0].anchors().is_none())
+    {
+        return Err(invalid(
+            "external vertices require one authored edge with two local anchors",
+        ));
+    }
+
     let mut vertices_by_id = HashMap::with_capacity(graph.vertices().len());
     let mut semantic_objects = HashSet::new();
     for &(vertex_id, vertex) in graph.vertices() {
@@ -4535,7 +4546,12 @@ fn validate_graph_declaration(
         if removed(vertex) || !semantic_objects.insert(vertex) {
             return Err(invalid("vertices must be distinct live semantic objects"));
         }
-        if !root_members.contains(&vertex) {
+        if external && root_members.contains(&vertex) {
+            return Err(invalid(
+                "a referenced vertex cannot belong directly to the connector",
+            ));
+        }
+        if !external && !root_members.contains(&vertex) {
             return Err(invalid(
                 "every graph vertex must be a direct graph-root member",
             ));
@@ -4560,6 +4576,9 @@ fn validate_graph_declaration(
                 "semantic edge binding names an unknown topology edge",
             ));
         };
+        if external && edge.start == edge.end {
+            return Err(invalid("external connection endpoints must be distinct"));
+        }
         if !edge_ids.insert(binding.id()) {
             return Err(invalid("semantic edge bindings must be unique"));
         }
@@ -4710,16 +4729,15 @@ fn validate_graph_declaration(
         ));
     }
 
-    if root_members.len() != vertices_by_id.len() + edge_families.len()
-        || !vertices_by_id
-            .values()
-            .copied()
-            .chain(edge_families.iter().copied())
-            .all(|member| root_members.contains(&member))
-    {
-        return Err(invalid(
-            "graph root direct membership must contain exactly its vertices and edge families",
-        ));
+    // Each admitted edge family is a direct member. Ordinary graphs also
+    // own each of their vertices. Referenced endpoints keep their own parent.
+    let owned_vertices = if external { 0 } else { vertices_by_id.len() };
+    if root_members.len() != owned_vertices + edge_families.len() {
+        return Err(invalid(if external {
+            "a connector with external vertices owns only its edge family"
+        } else {
+            "graph root direct membership must contain exactly its vertices and edge families"
+        }));
     }
     Ok(())
 }

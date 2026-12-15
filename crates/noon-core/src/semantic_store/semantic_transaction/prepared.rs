@@ -1975,13 +1975,14 @@ impl<'a> PreparedSemanticMutationTransaction<'a> {
                             .with_anchors(edge.anchors())
                         })
                         .collect();
-                    let graph = SemanticGraphDeclaration::from_resolved(
+                    let resolved = SemanticGraphDeclaration::from_resolved(
                         graph.topology().clone(),
                         vertices,
                         edges,
-                    );
+                    )
+                    .with_external_vertices(graph.has_external_vertices());
                     let previous = store
-                        .replace_semantic_graph_declaration(scope, Some(graph))
+                        .replace_semantic_graph_declaration(scope, Some(resolved))
                         .expect("preflighted graph scope remains a family");
                     // Replacements are explicitly validated against the final
                     // transaction overlay. Dropping the prior declaration here

@@ -449,7 +449,17 @@ pub(crate) fn stage_semantic_copy<E: From<AuthoringError>>(
         transaction.set_inset_2d_view(copied[&display], camera, view.capture_own_display);
     }
     for (source_family, graph) in graph_declarations {
-        let vertices = graph.vertices().map(|(id, source)| (id, copied[&source]));
+        let vertices = graph.vertices().map(|(id, source)| {
+            let vertex = copied
+                .get(&source)
+                .copied()
+                .map(noon_core::SemanticTransactionNodeRef::from)
+                .unwrap_or_else(|| {
+                    debug_assert!(graph.has_external_vertices());
+                    source.into()
+                });
+            (id, vertex)
+        });
         let edges = graph.edges().map(|(_, binding)| {
             SemanticTransactionGraphEdgeBinding::map_existing(binding, |source| {
                 copied[&source].into()
@@ -457,7 +467,8 @@ pub(crate) fn stage_semantic_copy<E: From<AuthoringError>>(
         });
         transaction.set_graph_declaration(
             copied[&source_family],
-            SemanticTransactionGraphDeclaration::new(graph.topology().clone(), vertices, edges),
+            SemanticTransactionGraphDeclaration::new(graph.topology().clone(), vertices, edges)
+                .with_external_vertices(graph.has_external_vertices()),
         );
     }
     for (source_family, layout) in table_layouts {
