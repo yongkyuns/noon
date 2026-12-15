@@ -25,6 +25,9 @@ if (existsSync(join(process.cwd(), "web", "node_modules"))) {
 
 const expectedJavascriptSurface = [
   "export class WasmAudioSource",
+  "export class WasmPreparedNarration",
+  "waitForNarrationCue(",
+  "waitForNarrationCueEnd(",
   "export class WasmAudioClipOptions",
   "export class WasmAudioClipHandle",
   "export class WasmWorkerAudioOutput",

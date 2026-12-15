@@ -123,8 +123,79 @@ impl AudioClip {
     }
 }
 
+#[pyclass(
+    name = "PreparedNarration",
+    skip_from_py_object,
+    module = "_noon_native"
+)]
+pub(crate) struct NativePreparedNarration(pub(crate) noon::PreparedNarration);
+
+#[pymethods]
+impl NativePreparedNarration {
+    #[staticmethod]
+    #[pyo3(name = "fromWav")]
+    fn from_wav(wav: &[u8], spoken_text: &str, caption_text: &str) -> PyResult<Self> {
+        noon::PreparedNarration::from_wav(wav, spoken_text, caption_text, vec![])
+            .map(Self)
+            .map_err(narration_error)
+    }
+
+    #[staticmethod]
+    #[pyo3(name = "fromAudio")]
+    fn from_audio(source: &AudioSource, spoken_text: &str, caption_text: &str) -> PyResult<Self> {
+        noon::PreparedNarration::new(source.0.clone(), spoken_text, caption_text, vec![])
+            .map(Self)
+            .map_err(narration_error)
+    }
+
+    #[pyo3(name = "withCues")]
+    fn with_cues(&self, names: Vec<String>, starts: Vec<f64>, ends: Vec<f64>) -> PyResult<Self> {
+        noon::integration::manual_narration_cues(names, starts, ends)
+            .and_then(|cues| self.0.with_cues(cues))
+            .map(Self)
+            .map_err(narration_error)
+    }
+}
+
+#[pyclass(unsendable, skip_from_py_object, module = "_noon_native")]
+pub(crate) struct NativeNarrationHandle(pub(crate) noon::NarrationHandle);
+
+#[pymethods]
+impl NativeNarrationHandle {
+    #[getter(startTime)]
+    fn start_time(&self) -> f64 {
+        self.0.start_time()
+    }
+
+    #[getter(endTime)]
+    fn end_time(&self) -> f64 {
+        self.0.end_time()
+    }
+
+    #[pyo3(name = "cueTime")]
+    fn cue_time(&self, name: &str) -> PyResult<f64> {
+        self.0.cue_time(name).map_err(narration_error)
+    }
+
+    #[pyo3(name = "cueEndTime")]
+    fn cue_end_time(&self, name: &str) -> PyResult<f64> {
+        self.0.cue_end_time(name).map_err(narration_error)
+    }
+
+    #[pyo3(name = "cueSpan")]
+    fn cue_span(&self, from: &str, to: &str) -> PyResult<f64> {
+        self.0.cue_span(from, to).map_err(narration_error)
+    }
+}
+
+fn narration_error(error: noon::NarrationError) -> PyErr {
+    engine_error(noon::AuthoringError::from(error))
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<AudioSource>()?;
+    module.add_class::<NativePreparedNarration>()?;
+    module.add_class::<NativeNarrationHandle>()?;
     module.add_class::<ClipOptions>()?;
     module.add_class::<AudioClip>()
 }

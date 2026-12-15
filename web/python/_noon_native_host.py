@@ -45,6 +45,7 @@ def _arena():
     return arena
 
 noonAudioSource = _native.AudioSource
+noonPreparedNarration = _native.PreparedNarration
 noonAudioClipOptions = _native.ClipOptions
 
 noonImageMapping = _native.ImageMapping

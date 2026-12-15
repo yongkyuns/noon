@@ -154,6 +154,7 @@ pub enum AuthoringError {
     AudioResource(noon_core::AudioResourceError),
     /// A finite authored clip has invalid timing, trim, gain, or fades.
     AudioClip(noon_core::AudioClipError),
+    Narration(crate::NarrationError),
     VideoTiming(noon_core::VideoTimingError),
     /// Authored and published effect generations disagree for a coherent capture.
     EffectCaptureMismatch {
@@ -376,6 +377,7 @@ impl std::fmt::Display for AuthoringError {
             Self::PaintTransition(error) => error.fmt(f),
             Self::AudioResource(error) => error.fmt(f),
             Self::AudioClip(error) => error.fmt(f),
+            Self::Narration(error) => error.fmt(f),
             Self::VideoTiming(error) => error.fmt(f),
             Self::EffectParameter(error) => error.fmt(f),
             Self::GeometryClip(error) => error.fmt(f),
@@ -543,6 +545,7 @@ impl std::error::Error for AuthoringError {
             Self::ImageDecode(error) => Some(error),
             Self::AudioResource(error) => Some(error),
             Self::AudioClip(error) => Some(error),
+            Self::Narration(error) => Some(error),
             Self::VideoTiming(error) => Some(error),
             Self::EffectParameter(error) => Some(error),
             Self::GeometryClip(error) => Some(error),
@@ -611,6 +614,12 @@ impl From<noon_core::GeometryResourceError> for AuthoringError {
 impl From<noon_core::AudioResourceError> for AuthoringError {
     fn from(error: noon_core::AudioResourceError) -> Self {
         Self::AudioResource(error)
+    }
+}
+
+impl From<crate::NarrationError> for AuthoringError {
+    fn from(error: crate::NarrationError) -> Self {
+        Self::Narration(error)
     }
 }
 

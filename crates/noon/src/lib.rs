@@ -254,6 +254,7 @@ mod live_session;
 mod matrix_authoring;
 #[cfg(feature = "latex")]
 mod matrix_display;
+mod narration;
 mod native_signal_authoring;
 #[cfg(feature = "latex")]
 mod numeric_authoring;
@@ -458,6 +459,7 @@ mod image_paint_authoring_tests;
 mod noise_authoring_tests;
 #[cfg(test)]
 mod radial_authoring_tests;
+pub use narration::{NarrationCue, NarrationError, PreparedNarration};
 pub use noon_core::SketchStroke;
 pub use noon_geometry::manim_default_vector_field_ranges_2d;
 pub use noon_geometry::{
@@ -492,9 +494,9 @@ pub use rounded_rectangle_authoring::RoundedRectangleAuthoringError;
 pub use sample_space::{SampleSpace, SampleSpaceError, SampleSpaceOptions};
 pub use scalar_authoring::{TrackerPosition, ValueTracker, ValueTrackerPlay};
 pub use scene::{
-    AuthoredLayoutCenter, EffectiveMobjectLayout, EffectiveMobjectState, MobjectLayout, Scene,
-    SceneExecution, SceneExecutionError, SceneSection, SceneSectionNavigation, SectionNavigation,
-    SectionType,
+    AuthoredLayoutCenter, EffectiveMobjectLayout, EffectiveMobjectState, MobjectLayout,
+    NarrationHandle, Scene, SceneExecution, SceneExecutionError, SceneSection,
+    SceneSectionNavigation, SectionNavigation, SectionType,
 };
 pub use scene_membership::SceneMembershipRequest;
 pub use semantic_mobject::{ManimGeometryOptions, ManimLineEndpoints, ManimNextToArgs, Mobject};
