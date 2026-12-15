@@ -8,6 +8,7 @@ use noon_core::{
     DEFAULT_FRAME_WIDTH,
 };
 
+mod connector;
 mod drawing_dialogs;
 mod grouping;
 mod label;
@@ -16,6 +17,7 @@ mod panels;
 mod points;
 mod source;
 mod stroke;
+use connector::{ConnectorAnchor, KeyboardConnector};
 use drawing_dialogs::{prepare_project, DrawingDialog, OpenFailure};
 use label::LabelDraft;
 use motion::Motion;
@@ -59,6 +61,8 @@ const NUDGE_DIRECTIONS: [(Key, Vec2); 4] = [
 ];
 const TWO_ROW_TOOLBAR_WIDTH: f32 = 538.0;
 const COMPACT_PANEL_TOP: f32 = 142.0;
+const CONNECTOR_TOOL: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::NONE, Key::A);
 const LINE_TOOL: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::NONE, Key::L);
 
@@ -73,6 +77,7 @@ const PALETTE: [(&str, Color); 4] = [
 enum Tool {
     Select,
     Draw(Shape),
+    Connect,
     Freehand,
     Text,
     Hand,
@@ -96,7 +101,9 @@ impl Tool {
     fn cursor(self) -> egui::CursorIcon {
         match self {
             Self::Select => egui::CursorIcon::Default,
-            Self::Draw(_) | Self::Freehand | Self::Text => egui::CursorIcon::Crosshair,
+            Self::Draw(_) | Self::Connect | Self::Freehand | Self::Text => {
+                egui::CursorIcon::Crosshair
+            }
             Self::Hand => egui::CursorIcon::Grab,
         }
     }
@@ -106,6 +113,10 @@ enum Gesture {
     Draw {
         shape: Shape,
         start: Vec2,
+        end: Vec2,
+    },
+    Connect {
+        start: ConnectorAnchor,
         end: Vec2,
     },
     Freehand(StrokeSamples),
@@ -131,6 +142,7 @@ pub(crate) struct Editor {
     selected: Option<Mobject>,
     group_draft: Option<Vec<Mobject>>,
     point_edit: Option<PointEdit>,
+    keyboard_connector: Option<KeyboardConnector>,
     label: Option<LabelDraft>,
     fill: usize,
     sketch: bool,
@@ -178,6 +190,7 @@ impl Editor {
             selected: None,
             group_draft: None,
             point_edit: None,
+            keyboard_connector: None,
             label: None,
             fill: 0,
             sketch: true,
@@ -206,6 +219,7 @@ impl Editor {
             self.status = error.to_string();
         }
         self.gesture = None;
+        self.keyboard_connector = None;
         self.group_draft = None;
         self.motion.endpoint = None;
         self.motion.space_playback_armed = false;
@@ -216,7 +230,14 @@ impl Editor {
             self.cancel_gesture(NativePointerCancellation::Cancelled);
             self.label = None;
             self.point_edit = None;
+            if self.tool == Tool::Connect {
+                self.status.clear();
+            }
             self.tool = tool;
+            if tool == Tool::Connect {
+                self.select(None);
+                self.status = connector::HINT.into();
+            }
         }
     }
 
@@ -283,7 +304,13 @@ impl Editor {
     }
 
     fn selected_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.selected.is_none() || self.tool != Tool::Select || self.gesture.is_some() {
+        if self
+            .selected
+            .as_ref()
+            .is_none_or(|object| self.document.is_connector_line(object))
+            || self.tool != Tool::Select
+            || self.gesture.is_some()
+        {
             return;
         }
         let mut duplicate = false;
@@ -602,6 +629,11 @@ impl Editor {
             return;
         }
         if plain(Key::Escape) {
+            if self.tool == Tool::Connect {
+                self.cancel_gesture(NativePointerCancellation::Cancelled);
+                self.status = connector::HINT.into();
+                return;
+            }
             if self.gesture.is_some() {
                 self.cancel_gesture(NativePointerCancellation::Cancelled);
             } else {
@@ -617,11 +649,14 @@ impl Editor {
         for (tool, key) in Tool::BUTTONS
             .into_iter()
             .map(|(tool, _, key, _)| (tool, key))
-            .chain([(Tool::Draw(Shape::Line), LINE_TOOL.logical_key)])
+            .chain([
+                (Tool::Draw(Shape::Line), LINE_TOOL.logical_key),
+                (Tool::Connect, CONNECTOR_TOOL.logical_key),
+            ])
         {
             if plain(key) {
                 self.change_tool(tool);
-                if matches!(tool, Tool::Draw(_) | Tool::Text) {
+                if matches!(tool, Tool::Draw(_) | Tool::Connect | Tool::Text) {
                     ctx.memory_mut(|memory| memory.request_focus(Self::canvas_id()));
                 }
             }
@@ -754,9 +789,10 @@ impl Editor {
     }
 
     fn shape_menu(&mut self, ui: &mut egui::Ui, narrow: bool) {
-        let selected = Shape::MORE
-            .iter()
-            .any(|&(shape, _)| self.tool == Tool::Draw(shape));
+        let selected = self.tool == Tool::Connect
+            || Shape::MORE
+                .iter()
+                .any(|&(shape, _)| self.tool == Tool::Draw(shape));
         let button = theme::icon(theme::DOWN)
             .min_size(egui::vec2(if narrow { 34.0 } else { 44.0 }, 44.0))
             .selected(selected)
@@ -780,6 +816,20 @@ impl Editor {
                     ui.close();
                     ui.memory_mut(|memory| memory.request_focus(Self::canvas_id()));
                 }
+            }
+            let active = self.tool == Tool::Connect;
+            let title = "Attached arrow";
+            let button = Button::selectable(active, title)
+                .min_size(egui::vec2(112.0, 32.0))
+                .shortcut_text(CONNECTOR_TOOL.logical_key.name());
+            if theme::describe_shortcut(ui.add(button), title, Some(active), CONNECTOR_TOOL)
+                .clicked()
+            {
+                self.change_tool(Tool::Connect);
+                ui.close();
+                ui.memory_mut(|memory| memory.request_focus(Self::canvas_id()));
+                #[cfg(target_arch = "wasm32")]
+                crate::web_accessibility::request_focus(ui.ctx(), Self::canvas_id());
             }
         });
         theme::describe(menu, "More shapes", Some(selected));
@@ -1133,12 +1183,10 @@ impl Editor {
     }
 
     fn properties(&mut self, ui: &mut egui::Ui) {
-        let show_fill = self
-            .selected
-            .as_ref()
-            .map_or(self.tool != Tool::Draw(Shape::Line), |object| {
-                object_kind(object) != "Line"
-            });
+        let show_fill = self.selected.as_ref().map_or(
+            !matches!(self.tool, Tool::Draw(Shape::Line) | Tool::Connect),
+            |object| object_kind(object) != "Line",
+        );
         let fill = self
             .selected
             .as_ref()
@@ -1294,6 +1342,17 @@ impl Editor {
                         self.gesture = Some(Gesture::Draw { shape, start, end });
                     }
                 }
+                Tool::Connect => {
+                    self.keyboard_connector = None;
+                    if let Some((start, end)) = self
+                        .connector_anchor(origin)
+                        .zip(self.canvas.point(pointer))
+                    {
+                        self.gesture = Some(Gesture::Connect { start, end });
+                    } else {
+                        self.status = "Start the arrow on a shape.".into();
+                    }
+                }
                 Tool::Freehand => {
                     self.gesture = Some(Gesture::Freehand(StrokeSamples::new(origin)));
                 }
@@ -1371,6 +1430,18 @@ impl Editor {
                     self.place_shape(shape, start, end);
                 } else {
                     self.gesture = Some(Gesture::Draw { shape, start, end });
+                }
+            }
+            Gesture::Connect { start, end } => {
+                if released {
+                    if let Some(end) = self.connector_anchor(pointer) {
+                        self.place_connector(&start, &end);
+                    } else {
+                        self.status = "End the arrow on another shape.".into();
+                    }
+                } else {
+                    let end = self.canvas.point(pointer).unwrap_or(end);
+                    self.gesture = Some(Gesture::Connect { start, end });
                 }
             }
             Gesture::Move { previous } => {
@@ -1513,6 +1584,8 @@ impl Editor {
             node.set_label("Drawing canvas");
             node.set_description(if self.preview_open() {
                 "Tap Space to play or pause. Hold Space while dragging to pan."
+            } else if self.tool == Tool::Connect {
+                connector::HINT
             } else if self.point_edit.is_some() {
                 "Use square brackets to select points, arrow keys to move, and Enter to apply."
             } else {
@@ -1529,6 +1602,7 @@ impl Editor {
             return;
         }
         self.canvas_input(&response);
+        self.keyboard_connector_input(&response);
         match self.canvas.render(&mut self.document, rect, scale, fill) {
             Ok(texture) => ui.painter().image(
                 texture,
@@ -1620,6 +1694,10 @@ impl Editor {
                     }
                 }
             }
+        } else if let Some(Gesture::Connect { start, end }) = &self.gesture {
+            self.paint_connector(ui, rect, start, *end);
+        } else if let Some(draft) = &self.keyboard_connector {
+            self.paint_keyboard_connector(ui, rect, draft);
         } else if let Some(draft) = &self.group_draft {
             for object in draft {
                 self.outline_object(ui, rect, object);

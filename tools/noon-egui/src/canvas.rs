@@ -362,8 +362,13 @@ impl Canvas {
             .point(point)
             .and_then(|point| frame.pick.as_ref()?.pick_object(point))
             .and_then(|object| session.inspect_scene_object(&frame.pointer, object, &store, None))
-            .map(|target| target.object)
-            .filter(|&target| is_canvas_editable(&store, target)))
+            .and_then(|target| {
+                if is_canvas_editable(&store, target.object) {
+                    Some(target.object)
+                } else {
+                    document.connector_line(target.object)
+                }
+            }))
     }
 
     pub fn press(
