@@ -53,7 +53,7 @@ impl CanvasPointer {
                     .then_some(index)
                 })
         } else {
-            split_quick_drag(ctx, &input.events)
+            split_quick_drag(ctx, &mut input.events)
         };
         if let Some(index) = boundary {
             self.pending = input.events.split_off(index);
@@ -68,7 +68,7 @@ fn pointer_boundary(events: &[Event]) -> Option<usize> {
         .position(|event| matches!(event, Event::PointerButton { .. } | Event::PointerGone))
 }
 
-fn split_quick_drag(ctx: &Context, events: &[Event]) -> Option<usize> {
+fn split_quick_drag(ctx: &Context, events: &mut Vec<Event>) -> Option<usize> {
     let index = pointer_boundary(events)?;
     let Event::PointerButton {
         button: button @ (PointerButton::Primary | PointerButton::Middle),
@@ -82,23 +82,13 @@ fn split_quick_drag(ctx: &Context, events: &[Event]) -> Option<usize> {
     if ctx.dragged_id().is_some() {
         return None;
     }
-    let (origin, travel, boundary) = if pressed {
+    let (origin, motion_start, release) = if pressed {
         if ctx.input(|input| input.pointer.any_down()) {
             return None;
         }
-        let after_press = &events[index + 1..];
-        let release = pointer_boundary(after_press)?;
-        if !matches!(after_press[release], Event::PointerButton { button: released, pressed: false, .. } if released == button)
-        {
-            return None;
-        }
-        let travel = &after_press[..release];
-        let movement = travel
-            .iter()
-            .position(|e| matches!(e, Event::PointerMoved(_)))?;
-        // A complete touch gesture can arrive in one batch. Let egui hit-test
-        // the press at its original position before processing motion.
-        (pos, travel, index + 1 + movement)
+        let after_press = index + 1;
+        let release = after_press + pointer_boundary(&events[after_press..])?;
+        (pos, after_press, release)
     } else {
         if !Editor::canvas_has_pointer_capture(ctx) {
             return None;
@@ -109,13 +99,43 @@ fn split_quick_drag(ctx: &Context, events: &[Event]) -> Option<usize> {
                 .press_origin()
                 .filter(|_| input.pointer.button_down(button))
         })?;
-        (origin, &events[..index], index)
+        (origin, 0, index)
     };
+    let Event::PointerButton {
+        pos: end,
+        button: released,
+        pressed: false,
+        ..
+    } = events[release]
+    else {
+        return None;
+    };
+    if released != button {
+        return None;
+    }
+
     let max_click_dist = ctx.options(|options| options.input_options.max_click_dist);
-    // egui decides whether the press became a drag after processing the
-    // whole batch. A release in that batch clears the pending drag first.
-    travel
-        .iter()
-        .any(|event| matches!(event, Event::PointerMoved(pos) if origin.distance(*pos) > max_click_dist))
-        .then_some(boundary)
+    let travel = &events[motion_start..release];
+    if travel.iter().any(
+        |event| matches!(event, Event::PointerMoved(pos) if origin.distance(*pos) > max_click_dist),
+    ) {
+        // Hit-test the press before motion, then allow a frame for the canvas
+        // to start the drag before egui processes its release.
+        return if pressed {
+            travel
+                .iter()
+                .position(|event| matches!(event, Event::PointerMoved(_)))
+                .map(|offset| motion_start + offset)
+        } else {
+            Some(release)
+        };
+    }
+
+    if origin.distance(end) > max_click_dist {
+        // The release may be the first sample beyond the click threshold.
+        // Feed its position while the button is still held so egui can drag.
+        events.insert(release, Event::PointerMoved(end));
+        return Some(if pressed { release } else { release + 1 });
+    }
+    None
 }

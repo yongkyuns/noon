@@ -379,6 +379,9 @@ impl Editor {
                 return;
             }
         }
+        if self.document.is_connector_line(object) {
+            return;
+        }
         let scene = self.document.execution.scene();
         let tracks = scene.planar_tracks(object).unwrap_or_default();
         let (menu, _) = egui::containers::menu::MenuButton::from_button(theme::primary_icon(
