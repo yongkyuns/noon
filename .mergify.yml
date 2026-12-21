@@ -3,7 +3,6 @@
 # App and enables Merge Queue + Workflow Automation for this repository.
 # Opt-in only: existing PRs do not enter the queue without "merge-train".
 merge_queue:
-  mode: serial
   max_parallel_checks: 2
   status_comments: outcomes
 
