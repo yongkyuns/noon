@@ -24,7 +24,7 @@ noon = { version = "0.1.0", path = "../noon", features = ["prepared-prefix"] }
 noon-core = { version = "0.1.0", path = "../noon-core" }
 noon-render-wgpu = { version = "0.1.0", path = "../noon-render-wgpu", default-features = false, features = ["native"] }
 pollster = "1.0"
-wgpu = { version = "30.0.1", default-features = false, features = ["std"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std"] }
 winit = "0.30.13"
 
 [[example]]
@@ -43,4 +43,4 @@ required-features = ["video-decode", "audio"]
 noon-export = { path = "../noon-export" }
 serde_json = "1"
 half = "2"
-wgpu = { version = "30.0.1", default-features = false, features = ["noop"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["noop"] }
